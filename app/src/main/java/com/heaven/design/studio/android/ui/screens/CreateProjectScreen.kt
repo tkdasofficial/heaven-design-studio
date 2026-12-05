@@ -127,6 +127,7 @@ fun CreateProjectScreen(
                             onValueChange = { v -> onUpdateState { it.copy(name = v) } },
                             label = { Text("Project Name") },
                             singleLine = true,
+                            enabled = !state.isCreating,
                             isError = state.nameError != null,
                             modifier = Modifier.fillMaxWidth().testTag("create_name_input")
                         )
@@ -138,6 +139,7 @@ fun CreateProjectScreen(
                                 Text("Available suggestion:", style = MaterialTheme.typography.bodySmall)
                                 AssistChip(
                                     onClick = { onUpdateState { it.copy(name = suggestion) } },
+                                    enabled = !state.isCreating,
                                     label = { Text("Use '$suggestion'") }
                                 )
                             }
@@ -149,6 +151,7 @@ fun CreateProjectScreen(
                                 ProjectType.entries.forEach { t ->
                                     FilterChip(
                                         selected = state.targetProjectType == t,
+                                        enabled = !state.isCreating,
                                         onClick = { onUpdateState { it.copy(targetProjectType = t) } },
                                         label = { Text(t.label) }
                                     )
@@ -193,6 +196,7 @@ fun CreateProjectScreen(
                                     ).forEach { (label, dims) ->
                                         FilterChip(
                                             selected = state.widthPx == dims.first && state.heightPx == dims.second,
+                                            enabled = !state.isCreating,
                                             onClick = { onUpdateState { it.copy(widthPx = dims.first, heightPx = dims.second) } },
                                             label = { Text(label) }
                                         )
@@ -204,6 +208,7 @@ fun CreateProjectScreen(
                                         onValueChange = { v -> v.toIntOrNull()?.let { w -> onUpdateState { it.copy(widthPx = w, orientation = CanvasOrientation.CUSTOM) } } },
                                         label = { Text("Width (px)") },
                                         singleLine = true,
+                                        enabled = !state.isCreating,
                                         modifier = Modifier.weight(1f)
                                     )
                                     OutlinedTextField(
@@ -211,6 +216,7 @@ fun CreateProjectScreen(
                                         onValueChange = { v -> v.toIntOrNull()?.let { h -> onUpdateState { it.copy(heightPx = h, orientation = CanvasOrientation.CUSTOM) } } },
                                         label = { Text("Height (px)") },
                                         singleLine = true,
+                                        enabled = !state.isCreating,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -220,6 +226,7 @@ fun CreateProjectScreen(
                                     CanvasOrientation.entries.forEach { ori ->
                                         FilterChip(
                                             selected = state.orientation == ori,
+                                            enabled = !state.isCreating,
                                             onClick = {
                                                 onUpdateState { cur ->
                                                     val (w, h) = when (ori) {
@@ -241,13 +248,14 @@ fun CreateProjectScreen(
                                     CanvasBackgroundMode.entries.forEach { bg ->
                                         FilterChip(
                                             selected = state.backgroundMode == bg,
+                                            enabled = !state.isCreating,
                                             onClick = { onUpdateState { it.copy(backgroundMode = bg) } },
                                             label = { Text(bg.label) }
                                         )
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    FilterChip(selected = true, onClick = {}, label = { Text("RGB (8-bit)") })
+                                    FilterChip(selected = true, enabled = !state.isCreating, onClick = {}, label = { Text("RGB (8-bit)") })
                                     CapabilityBadge("CMYK / Linear staged for later")
                                 }
                             } else {
@@ -257,6 +265,7 @@ fun CreateProjectScreen(
                                     SceneTemplate3D.entries.forEach { tpl ->
                                         FilterChip(
                                             selected = state.sceneTemplate == tpl,
+                                            enabled = !state.isCreating,
                                             onClick = {
                                                 onUpdateState {
                                                     it.copy(
@@ -273,18 +282,20 @@ fun CreateProjectScreen(
                                 Text("Scene Units & Viewport Startup", style = MaterialTheme.typography.titleSmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SceneUnits.entries.forEach { u ->
-                                        FilterChip(selected = state.units == u, onClick = { onUpdateState { it.copy(units = u) } }, label = { Text(u.label) })
+                                        FilterChip(selected = state.units == u, enabled = !state.isCreating, onClick = { onUpdateState { it.copy(units = u) } }, label = { Text(u.label) })
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     FilterChip(
                                         selected = state.showGrid,
+                                        enabled = !state.isCreating,
                                         onClick = { onUpdateState { it.copy(showGrid = !it.showGrid) } },
                                         label = { Text("Grid Enabled") }
                                     )
                                     ProjectionMode.entries.forEach { pm ->
                                         FilterChip(
                                             selected = state.viewportMode == pm,
+                                            enabled = !state.isCreating,
                                             onClick = { onUpdateState { it.copy(viewportMode = pm) } },
                                             label = { Text(pm.label) }
                                         )
@@ -295,12 +306,14 @@ fun CreateProjectScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     FilterChip(
                                         selected = state.starterPrimitive == null,
+                                        enabled = !state.isCreating,
                                         onClick = { onUpdateState { it.copy(starterPrimitive = null, sceneTemplate = SceneTemplate3D.EMPTY) } },
                                         label = { Text("None (Empty)") }
                                     )
                                     listOf(PrimitiveType.CUBE, PrimitiveType.UV_SPHERE, PrimitiveType.PLANE, PrimitiveType.CYLINDER).forEach { prim ->
                                         FilterChip(
                                             selected = state.starterPrimitive == prim,
+                                            enabled = !state.isCreating,
                                             onClick = { onUpdateState { it.copy(starterPrimitive = prim) } },
                                             label = { Text(prim.label) }
                                         )
@@ -311,22 +324,71 @@ fun CreateProjectScreen(
                     }
                 }
 
-                // Bottom Action Bar
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = onBackToTypes, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
-                        Text("Back")
+                // Bottom Action & Async Creation Progress Area
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (state.isCreating) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag("create_progress_banner"),
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = state.creationStageMessage.ifEmpty { "Creating project…" },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag("create_stage_message")
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth().height(3.dp)
+                                )
+                            }
+                        }
                     }
-                    Button(
-                        onClick = onCreateSubmit,
-                        enabled = !state.isCreating,
-                        modifier = Modifier.defaultMinSize(minWidth = 180.dp, minHeight = 48.dp).testTag("create_submit_button")
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (state.isCreating) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Creating…")
-                        } else {
-                            Text("Create Project")
+                        OutlinedButton(
+                            onClick = onBackToTypes,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text(if (state.isCreating) "Cancel Create" else "Back")
+                        }
+                        Button(
+                            onClick = onCreateSubmit,
+                            enabled = !state.isCreating,
+                            modifier = Modifier.defaultMinSize(minWidth = 180.dp, minHeight = 48.dp).testTag("create_submit_button")
+                        ) {
+                            if (state.isCreating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Creating…")
+                            } else {
+                                Text("Create Project")
+                            }
                         }
                     }
                 }

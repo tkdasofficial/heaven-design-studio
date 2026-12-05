@@ -46,7 +46,7 @@ fun HeavenStudioApp(
     var showToolSearchDialog by remember { mutableStateOf(false) }
 
     fun navigateToProjectWorkspace(doc: ProjectDocument) {
-        workspaceViewModel.openProject(doc.metadata.id, settings, isNarrowLandscape)
+        workspaceViewModel.openProjectDocument(doc, settings, isNarrowLandscape)
         if (doc.metadata.type.is3D) {
             navController.navigate("workspace_3d/${doc.metadata.id}")
         } else {
@@ -121,7 +121,7 @@ fun HeavenStudioApp(
                     onUpdateState = appViewModel::updateCreateState,
                     onCreateSubmit = {
                         appViewModel.submitCreateProject { createdDoc ->
-                            workspaceViewModel.openProject(createdDoc.metadata.id, settings, isNarrowLandscape)
+                            workspaceViewModel.openProjectDocument(createdDoc, settings, isNarrowLandscape)
                             val dest = if (createdDoc.metadata.type.is3D) {
                                 "workspace_3d/${createdDoc.metadata.id}"
                             } else {
@@ -132,7 +132,10 @@ fun HeavenStudioApp(
                             }
                         }
                     },
-                    onCancel = { navController.popBackStack() }
+                    onCancel = {
+                        appViewModel.cancelCreateProject()
+                        navController.popBackStack()
+                    }
                 )
             }
 

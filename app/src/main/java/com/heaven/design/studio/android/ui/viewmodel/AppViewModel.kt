@@ -8,7 +8,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.heaven.design.studio.android.data.local.*
 import com.heaven.design.studio.android.domain.model.*
+import com.heaven.design.studio.android.domain.service.ProjectCreationOutcome
+import com.heaven.design.studio.android.domain.service.ProjectCreationPipeline
+import com.heaven.design.studio.android.domain.service.ProjectCreationRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -34,6 +39,7 @@ data class CreateProjectUiState(
     val nameError: String? = null,
     val conflictSuggestion: String? = null,
     val isCreating: Boolean = false,
+    val creationStageMessage: String = "",
     val creationError: String? = null,
     // 2D setup
     val widthPx: Int = 1920,
@@ -90,7 +96,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val db = HeavenStudioDatabase.getInstance(application)
     val projectRepository = ProjectRepository(db.projectDao())
     val settingsRepository = SettingsRepository(application)
-    val deviceCapabilities: DeviceCapabilities = DeviceCapabilities.detect(application)
+    private val creationPipeline = ProjectCreationPipeline(projectRepository)
+
+    val deviceCapabilities: DeviceCapabilities
+        get() = DeviceCapabilities.getCachedOrFallback()
+
+    private var createProjectJob: Job? = null
 
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
@@ -177,6 +188,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val exportState: StateFlow<ExportFlowUiState> = _exportState.asStateFlow()
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { DeviceCapabilities.detect(getApplication()) }
+        }
         refreshRecoveryCandidates()
     }
 
@@ -288,6 +302,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     // Create Project Flow (S-02 & S-03)
     fun resetCreateFlow() {
+        createProjectJob?.cancel()
+        createProjectJob = null
         val s = settings.value
         _createState.value = CreateProjectUiState(
             widthPx = s.default2DWidth,
@@ -299,6 +315,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectCreateChoice(choice: CreateChoice) {
+        if (_createState.value.isCreating) return
         val s = settings.value
         val type = when (choice) {
             CreateChoice.DESIGN_2D -> ProjectType.DESIGN_2D
@@ -321,73 +338,112 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun proceedToSetup() {
-        if (_createState.value.selectedChoice != null) {
+        if (_createState.value.selectedChoice != null && !_createState.value.isCreating) {
             _createState.update { it.copy(step = 1) }
         }
     }
 
     fun backToTypeSelection() {
+        cancelCreateProject()
         _createState.update { it.copy(step = 0, creationError = null) }
     }
 
     fun updateCreateState(transform: (CreateProjectUiState) -> CreateProjectUiState) {
+        if (_createState.value.isCreating) return
         _createState.update {
             val next = transform(it)
             next.copy(nameError = null, conflictSuggestion = null, creationError = null)
         }
     }
 
+    fun cancelCreateProject() {
+        createProjectJob?.cancel()
+        createProjectJob = null
+        _createState.update {
+            it.copy(
+                isCreating = false,
+                creationStageMessage = "",
+                creationError = null
+            )
+        }
+    }
+
     fun submitCreateProject(onCreated: (ProjectDocument) -> Unit) {
         val cur = _createState.value
-        if (cur.isCreating) return
-        viewModelScope.launch {
-            _createState.update { it.copy(isCreating = true, nameError = null, conflictSuggestion = null, creationError = null) }
-            when (val res = projectRepository.validateName(cur.name)) {
-                is NameValidationResult.Invalid -> {
-                    _createState.update { it.copy(isCreating = false, nameError = res.reason) }
-                }
-                is NameValidationResult.Conflict -> {
-                    _createState.update {
-                        it.copy(
-                            isCreating = false,
-                            nameError = "Project name already exists.",
-                            conflictSuggestion = res.suggestedAlternative
-                        )
+        if (cur.isCreating || createProjectJob?.isActive == true) return
+
+        val canvas2D = Canvas2DConfig(
+            widthPx = cur.widthPx.coerceIn(16, 8192),
+            heightPx = cur.heightPx.coerceIn(16, 8192),
+            orientation = cur.orientation,
+            dpi = cur.dpi,
+            backgroundMode = cur.backgroundMode,
+            colorMode = cur.colorMode
+        )
+        val config3D = Scene3DConfig(
+            units = cur.units,
+            showGrid = cur.showGrid,
+            showAxes = true,
+            startupViewportMode = cur.viewportMode,
+            starterPrimitive = if (cur.sceneTemplate == SceneTemplate3D.PRIMITIVE_STARTER) {
+                cur.starterPrimitive ?: PrimitiveType.CUBE
+            } else {
+                cur.starterPrimitive
+            }
+        )
+        val request = ProjectCreationRequest(
+            name = cur.name,
+            type = cur.targetProjectType,
+            canvas2D = canvas2D,
+            config3D = config3D
+        )
+
+        _createState.update {
+            it.copy(
+                isCreating = true,
+                creationStageMessage = "Validating project…",
+                nameError = null,
+                conflictSuggestion = null,
+                creationError = null
+            )
+        }
+
+        createProjectJob = viewModelScope.launch {
+            try {
+                when (
+                    val outcome = creationPipeline.execute(request) { stageMsg ->
+                        _createState.update { it.copy(creationStageMessage = stageMsg) }
                     }
-                }
-                NameValidationResult.Valid -> {
-                    runCatching {
-                        val canvas2D = Canvas2DConfig(
-                            widthPx = cur.widthPx.coerceIn(16, 8192),
-                            heightPx = cur.heightPx.coerceIn(16, 8192),
-                            orientation = cur.orientation,
-                            dpi = cur.dpi,
-                            backgroundMode = cur.backgroundMode,
-                            colorMode = cur.colorMode
-                        )
-                        val config3D = Scene3DConfig(
-                            units = cur.units,
-                            showGrid = cur.showGrid,
-                            showAxes = true,
-                            startupViewportMode = cur.viewportMode,
-                            starterPrimitive = if (cur.sceneTemplate == SceneTemplate3D.PRIMITIVE_STARTER) {
-                                cur.starterPrimitive ?: PrimitiveType.CUBE
-                            } else {
-                                cur.starterPrimitive
-                            }
-                        )
-                        projectRepository.createProject(cur.name, cur.targetProjectType, canvas2D, config3D)
-                    }.onSuccess { doc ->
-                        _createState.update { it.copy(isCreating = false) }
-                        onCreated(doc)
-                    }.onFailure { err ->
+                ) {
+                    is ProjectCreationOutcome.ValidationFailed -> {
                         _createState.update {
                             it.copy(
                                 isCreating = false,
-                                creationError = err.localizedMessage ?: "Failed to create local project."
+                                creationStageMessage = "",
+                                nameError = outcome.reason,
+                                conflictSuggestion = outcome.suggestedAlternative
                             )
                         }
                     }
+                    is ProjectCreationOutcome.Error -> {
+                        _createState.update {
+                            it.copy(
+                                isCreating = false,
+                                creationStageMessage = "",
+                                creationError = outcome.message
+                            )
+                        }
+                    }
+                    is ProjectCreationOutcome.Success -> {
+                        _createState.update {
+                            it.copy(isCreating = false, creationStageMessage = "")
+                        }
+                        onCreated(outcome.document)
+                    }
+                }
+            } catch (_: CancellationException) {
+                _createState.update {
+                    it.copy(isCreating = false, creationStageMessage = "")
                 }
             }
         }

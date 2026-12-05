@@ -4,6 +4,9 @@ import com.google.android.filament.Engine
 import com.google.android.filament.Filament
 import com.google.android.filament.Material
 import com.google.android.filament.filamat.MaterialBuilder
+import com.heaven.design.studio.android.diagnostics.PerformanceDiagnostics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,8 +29,22 @@ object FilamentMaterialCatalog {
         val unlitPoint: ByteArray
     )
 
+    fun isWarmed(): Boolean = compiledPayloads != null
+
+    fun prewarmPayloads() {
+        getOrBuildPayloads()
+    }
+
+    suspend fun prewarmPayloadsAsync() {
+        if (compiledPayloads != null) return
+        withContext(Dispatchers.Default) {
+            getOrBuildPayloads()
+        }
+    }
+
     fun ensureNativeInitialized() {
         if (nativeInitialized.compareAndSet(false, true)) {
+            PerformanceDiagnostics.noteSlowCallIfMainThread("Filament.NativeInit")
             Filament.init()
             MaterialBuilder.init()
         }
@@ -37,6 +54,7 @@ object FilamentMaterialCatalog {
         compiledPayloads?.let { return it }
         synchronized(this) {
             compiledPayloads?.let { return it }
+            PerformanceDiagnostics.noteSlowCallIfMainThread("FilamentMaterialCatalog.CompileShaders")
             ensureNativeInitialized()
 
             val pbrShader = """

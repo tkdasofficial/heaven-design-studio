@@ -9,8 +9,11 @@ import androidx.lifecycle.viewModelScope
 import com.heaven.design.studio.android.data.local.HeavenStudioDatabase
 import com.heaven.design.studio.android.data.local.NameValidationResult
 import com.heaven.design.studio.android.data.local.ProjectRepository
+import com.heaven.design.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.design.studio.android.domain.model.*
 import com.heaven.design.studio.android.engine3d.AdaptiveScalabilityConfig
+import com.heaven.design.studio.android.engine3d.FilamentMaterialCatalog
+import com.heaven.design.studio.android.engine3d.LodTier
 import com.heaven.design.studio.android.engine3d.Math3D
 import com.heaven.design.studio.android.engine3d.OfflineReconstructionEngine
 import com.heaven.design.studio.android.engine3d.PrimitiveMeshGenerator
@@ -24,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
@@ -94,7 +98,14 @@ data class Workspace3DUiState(
 class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = ProjectRepository(HeavenStudioDatabase.getInstance(application).projectDao())
-    val deviceCapabilities: DeviceCapabilities = DeviceCapabilities.detect(application)
+    val deviceCapabilities: DeviceCapabilities
+        get() = DeviceCapabilities.getCachedOrFallback()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { DeviceCapabilities.detect(getApplication()) }
+        }
+    }
 
     private val _shell = MutableStateFlow(WorkspaceShellState())
     val shell: StateFlow<WorkspaceShellState> = _shell.asStateFlow()
@@ -131,6 +142,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     private var recoveryJob: Job? = null
     private var interactionResetJob: Job? = null
     private var aiCreateJob: Job? = null
+    private var openProjectJob: Job? = null
     private var continuousUndoArmed = false
 
     fun updateWorldTelemetry(telemetry: WorldRenderTelemetry) {
@@ -216,52 +228,103 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             isInteracting = isInteracting
         )
 
-    fun openProject(projectId: String, settings: AppSettings, isNarrowLandscape: Boolean) {
-        viewModelScope.launch {
-            val doc = repo.getProjectById(projectId) ?: return@launch
-            repo.markOpened(projectId)
-            undoStack.clear()
-            redoStack.clear()
-            continuousUndoArmed = false
-            _isInteracting3D.value = false
-
-            val panelsDefault = when (settings.defaultPanelBehavior) {
-                PanelStartupBehavior.AUTO -> !isNarrowLandscape
-                PanelStartupBehavior.EXPANDED -> true
-                PanelStartupBehavior.COLLAPSED -> false
-            }
-
-            _shell.value = WorkspaceShellState(
-                project = doc,
-                saveState = if (doc.metadata.hasRecoverySnapshot) SaveState.RECOVERED else SaveState.SAVED,
-                lastSavedTimestamp = doc.metadata.modifiedAt,
-                leftPanelOpen = panelsDefault,
-                rightPanelOpen = panelsDefault,
-                bottomPanelOpen = doc.metadata.type.isAnimated,
-                viewportFocusMode = false,
-                contextualToolbarVisible = true
-            )
-
-            aiCreateJob?.cancel()
-            _aiCreate.value = AiCreateUiState()
-            _ui2D.value = Workspace2DUiState(
-                precisionMode = settings.defaultPrecisionMode
-            )
-            _liveCamera3D.value = doc.state3D.camera
-
-            // 3D workspace: Both side panels closed by default for maximum central viewport space
-            _ui3D.value = Workspace3DUiState(
-                activeSidePanel = SidePanel3D.NONE,
-                leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU),
-                rightNavStack = listOf(RightPanelPage3D.MAIN_MENU),
-                activeBottomOp = BottomOp3D.SELECT,
-                mode = if (doc.metadata.type == ProjectType.ANIMATION_3D) Mode3D.ANIMATE else Mode3D.OBJECT,
-                selectedObjectIds = doc.state3D.objects.firstOrNull()?.let { setOf(it.id) } ?: emptySet(),
-                selectionMagnifier = settings.defaultPrecisionMode
-            )
-
-            startAutosaveLoop(settings)
+    fun openProjectDocument(doc: ProjectDocument, settings: AppSettings, isNarrowLandscape: Boolean) {
+        openProjectJob?.cancel()
+        val openSpan = PerformanceDiagnostics.startSpan("Workspace.OpenInMemory")
+        applyOpenedDocument(doc, settings, isNarrowLandscape)
+        val elapsed = PerformanceDiagnostics.endSpan(openSpan)
+        if (doc.metadata.type.is3D) {
+            PerformanceDiagnostics.record3DOpenDuration(elapsed)
+        } else {
+            PerformanceDiagnostics.record2DOpenDuration(elapsed)
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { repo.markOpened(doc.metadata.id) }
+        }
+        if (doc.metadata.type.is3D) {
+            viewModelScope.launch(Dispatchers.Default) {
+                val objs = doc.state3D.objects
+                val preloadCount = minOf(objs.size, 12)
+                val segCap = settings.viewportQuality.maxSegments
+                for (i in 0 until preloadCount) {
+                    PrimitiveMeshGenerator.generateForObject(objs[i], segCap, LodTier.LOD0_HIGH)
+                }
+                FilamentMaterialCatalog.prewarmPayloadsAsync()
+            }
+        }
+    }
+
+    fun openProject(projectId: String, settings: AppSettings, isNarrowLandscape: Boolean) {
+        openProjectJob?.cancel()
+        openProjectJob = viewModelScope.launch {
+            val openSpan = PerformanceDiagnostics.startSpan("Workspace.OpenProject")
+            val doc = repo.getProjectById(projectId) ?: return@launch
+            if (doc.metadata.type.is3D) {
+                withContext(Dispatchers.Default) {
+                    val objs = doc.state3D.objects
+                    val preloadCount = minOf(objs.size, 12)
+                    val segCap = settings.viewportQuality.maxSegments
+                    for (i in 0 until preloadCount) {
+                        PrimitiveMeshGenerator.generateForObject(objs[i], segCap, LodTier.LOD0_HIGH)
+                    }
+                    FilamentMaterialCatalog.prewarmPayloadsAsync()
+                }
+            }
+            applyOpenedDocument(doc, settings, isNarrowLandscape)
+            val elapsed = PerformanceDiagnostics.endSpan(openSpan)
+            if (doc.metadata.type.is3D) {
+                PerformanceDiagnostics.record3DOpenDuration(elapsed)
+            } else {
+                PerformanceDiagnostics.record2DOpenDuration(elapsed)
+            }
+            launch(Dispatchers.IO) {
+                runCatching { repo.markOpened(projectId) }
+            }
+        }
+    }
+
+    private fun applyOpenedDocument(doc: ProjectDocument, settings: AppSettings, isNarrowLandscape: Boolean) {
+        undoStack.clear()
+        redoStack.clear()
+        continuousUndoArmed = false
+        _isInteracting3D.value = false
+
+        val panelsDefault = when (settings.defaultPanelBehavior) {
+            PanelStartupBehavior.AUTO -> !isNarrowLandscape
+            PanelStartupBehavior.EXPANDED -> true
+            PanelStartupBehavior.COLLAPSED -> false
+        }
+
+        _shell.value = WorkspaceShellState(
+            project = doc,
+            saveState = if (doc.metadata.hasRecoverySnapshot) SaveState.RECOVERED else SaveState.SAVED,
+            lastSavedTimestamp = doc.metadata.modifiedAt,
+            leftPanelOpen = panelsDefault,
+            rightPanelOpen = panelsDefault,
+            bottomPanelOpen = doc.metadata.type.isAnimated,
+            viewportFocusMode = false,
+            contextualToolbarVisible = true
+        )
+
+        aiCreateJob?.cancel()
+        _aiCreate.value = AiCreateUiState()
+        _ui2D.value = Workspace2DUiState(
+            precisionMode = settings.defaultPrecisionMode
+        )
+        _liveCamera3D.value = doc.state3D.camera
+
+        // 3D workspace: Both side panels closed by default for maximum central viewport space
+        _ui3D.value = Workspace3DUiState(
+            activeSidePanel = SidePanel3D.NONE,
+            leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU),
+            rightNavStack = listOf(RightPanelPage3D.MAIN_MENU),
+            activeBottomOp = BottomOp3D.SELECT,
+            mode = if (doc.metadata.type == ProjectType.ANIMATION_3D) Mode3D.ANIMATE else Mode3D.OBJECT,
+            selectedObjectIds = doc.state3D.objects.firstOrNull()?.let { setOf(it.id) } ?: emptySet(),
+            selectionMagnifier = settings.defaultPrecisionMode
+        )
+
+        startAutosaveLoop(settings)
     }
 
     private fun startAutosaveLoop(settings: AppSettings) {
@@ -280,6 +343,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun closeProjectSession() {
+        openProjectJob?.cancel()
         autosaveJob?.cancel()
         playbackJob?.cancel()
         recoveryJob?.cancel()
@@ -2099,6 +2163,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        openProjectJob?.cancel()
         autosaveJob?.cancel()
         playbackJob?.cancel()
         recoveryJob?.cancel()

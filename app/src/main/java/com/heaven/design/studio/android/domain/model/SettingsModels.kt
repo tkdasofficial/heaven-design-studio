@@ -115,6 +115,17 @@ data class DeviceCapabilities(
         @Volatile
         private var cached: DeviceCapabilities? = null
 
+        fun getCachedOrFallback(): DeviceCapabilities {
+            return cached ?: DeviceCapabilities(
+                totalRamMb = 4096L,
+                isLowRamDevice = false,
+                cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+                glEsVersion = "3.0",
+                tier = DevicePerformanceTier.MID,
+                recommendedQuality = ViewportQuality.BALANCED
+            )
+        }
+
         fun detect(context: Context): DeviceCapabilities {
             cached?.let { return it }
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager

@@ -1,11 +1,14 @@
 package com.heaven.design.studio.android.data.local
 
+import com.heaven.design.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.design.studio.android.domain.model.*
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -18,43 +21,70 @@ sealed class NameValidationResult {
 class ProjectRepository(
     private val dao: ProjectDao,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val encodeJson: (ProjectDocument) -> String = ProjectJsonCodec::encode,
+    private val decodeJson: (String) -> ProjectDocument = ProjectJsonCodec::decode
 ) {
 
-    val activeProjectsFlow: Flow<List<ProjectDocument>> = dao.observeActiveProjects().map { list ->
-        list.mapNotNull { entity ->
-            runCatching {
-                ProjectJsonCodec.decode(entity.documentJson).let { doc ->
-                    doc.copy(
-                        metadata = doc.metadata.copy(
-                            isArchived = entity.isArchived,
-                            hasRecoverySnapshot = entity.recoveryJson != null,
-                            estimatedBytes = entity.documentJson.length.toLong()
-                        )
-                    )
-                }
-            }.getOrNull()
+    private val mutationMutex = Mutex()
+
+    private data class CachedDecodedDoc(
+        val jsonLength: Int,
+        val jsonHash: Int,
+        val document: ProjectDocument
+    )
+
+    private val decodedDocCache = object : LinkedHashMap<String, CachedDecodedDoc>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDecodedDoc>?): Boolean {
+            return size > 96
         }
+    }
+
+    private fun decodeEntityCached(entity: ProjectEntity, archivedOverride: Boolean? = null): ProjectDocument? {
+        val raw = entity.documentJson
+        val hash = raw.hashCode()
+        val len = raw.length
+        val baseDoc = synchronized(decodedDocCache) {
+            val cached = decodedDocCache[entity.id]
+            if (cached != null && cached.jsonLength == len && cached.jsonHash == hash) {
+                cached.document
+            } else null
+        } ?: runCatching {
+            decodeJson(raw).also { parsed ->
+                synchronized(decodedDocCache) {
+                    decodedDocCache[entity.id] = CachedDecodedDoc(len, hash, parsed)
+                }
+            }
+        }.getOrNull() ?: return null
+
+        val effectiveLastOpened = maxOf(baseDoc.metadata.lastOpenedAt, entity.lastOpenedAt)
+        return baseDoc.copy(
+            metadata = baseDoc.metadata.copy(
+                isArchived = archivedOverride ?: entity.isArchived,
+                lastOpenedAt = effectiveLastOpened,
+                hasRecoverySnapshot = entity.recoveryJson != null,
+                estimatedBytes = len.toLong()
+            )
+        )
+    }
+
+    private fun cacheEncodedDocument(id: String, json: String, doc: ProjectDocument) {
+        synchronized(decodedDocCache) {
+            decodedDocCache[id] = CachedDecodedDoc(json.length, json.hashCode(), doc)
+        }
+    }
+
+    val activeProjectsFlow: Flow<List<ProjectDocument>> = dao.observeActiveProjects().map { list ->
+        list.mapNotNull { entity -> decodeEntityCached(entity) }
     }.flowOn(defaultDispatcher)
 
     val archivedProjectsFlow: Flow<List<ProjectDocument>> = dao.observeArchivedProjects().map { list ->
-        list.mapNotNull { entity ->
-            runCatching {
-                ProjectJsonCodec.decode(entity.documentJson).let { doc ->
-                    doc.copy(
-                        metadata = doc.metadata.copy(
-                            isArchived = true,
-                            hasRecoverySnapshot = entity.recoveryJson != null,
-                            estimatedBytes = entity.documentJson.length.toLong()
-                        )
-                    )
-                }
-            }.getOrNull()
-        }
+        list.mapNotNull { entity -> decodeEntityCached(entity, archivedOverride = true) }
     }.flowOn(defaultDispatcher)
 
     suspend fun validateName(name: String, excludeProjectId: String? = null): NameValidationResult =
         withContext(ioDispatcher) {
+            PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.validateName")
             val trimmed = name.trim()
             if (trimmed.isEmpty()) return@withContext NameValidationResult.Invalid("Project name cannot be empty.")
             if (trimmed.length > 64) return@withContext NameValidationResult.Invalid("Project name must be 64 characters or fewer.")
@@ -62,11 +92,11 @@ class ProjectRepository(
             if (trimmed.any { it in forbiddenChars }) {
                 return@withContext NameValidationResult.Invalid("Name cannot contain / \\ : * ? \" < > | characters.")
             }
-            val existing = dao.findByName(trimmed)
-            if (existing != null && existing.id != excludeProjectId) {
+            val existingId = dao.findIdByName(trimmed)
+            if (existingId != null && existingId != excludeProjectId) {
                 var counter = 2
                 var candidate = "$trimmed ($counter)"
-                while (dao.findByName(candidate) != null) {
+                while (dao.findIdByName(candidate) != null) {
                     counter++
                     candidate = "$trimmed ($counter)"
                 }
@@ -81,6 +111,7 @@ class ProjectRepository(
         canvas2D: Canvas2DConfig,
         config3D: Scene3DConfig
     ): ProjectDocument = withContext(defaultDispatcher) {
+        PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.createProject")
         val now = System.currentTimeMillis()
         val id = UUID.randomUUID().toString()
 
@@ -141,55 +172,46 @@ class ProjectRepository(
             config3D = config3D,
             state3D = initial3DState
         )
-        val json = ProjectJsonCodec.encode(doc)
+        val json = encodeJson(doc)
+        val enrichedDoc = doc.copy(metadata = doc.metadata.copy(estimatedBytes = json.length.toLong()))
+        cacheEncodedDocument(id, json, enrichedDoc)
+
         withContext(ioDispatcher) {
-            dao.upsert(
-                ProjectEntity(
-                    id = id,
-                    name = doc.metadata.name,
-                    typeName = type.name,
-                    createdAt = now,
-                    modifiedAt = now,
-                    lastOpenedAt = now,
-                    isArchived = false,
-                    summaryDims = summaryDims,
-                    itemCount = itemCount,
-                    documentJson = json
+            mutationMutex.withLock {
+                dao.upsert(
+                    ProjectEntity(
+                        id = id,
+                        name = enrichedDoc.metadata.name,
+                        typeName = type.name,
+                        createdAt = now,
+                        modifiedAt = now,
+                        lastOpenedAt = now,
+                        isArchived = false,
+                        summaryDims = summaryDims,
+                        itemCount = itemCount,
+                        documentJson = json
+                    )
                 )
-            )
+            }
         }
-        doc.copy(metadata = doc.metadata.copy(estimatedBytes = json.length.toLong()))
+        enrichedDoc
     }
 
     suspend fun getProjectById(id: String): ProjectDocument? = withContext(ioDispatcher) {
+        PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.getProjectById")
         val entity = dao.getById(id) ?: return@withContext null
         withContext(defaultDispatcher) {
-            runCatching {
-                ProjectJsonCodec.decode(entity.documentJson).let { doc ->
-                    doc.copy(
-                        metadata = doc.metadata.copy(
-                            isArchived = entity.isArchived,
-                            hasRecoverySnapshot = entity.recoveryJson != null,
-                            estimatedBytes = entity.documentJson.length.toLong()
-                        )
-                    )
-                }
-            }.getOrNull()
+            decodeEntityCached(entity)
         }
     }
 
     suspend fun markOpened(id: String) = withContext(ioDispatcher) {
-        val entity = dao.getById(id) ?: return@withContext
-        val now = System.currentTimeMillis()
-        val encoded = withContext(defaultDispatcher) {
-            val decoded = runCatching { ProjectJsonCodec.decode(entity.documentJson) }.getOrNull() ?: return@withContext null
-            val updatedDoc = decoded.copy(metadata = decoded.metadata.copy(lastOpenedAt = now))
-            ProjectJsonCodec.encode(updatedDoc)
-        } ?: return@withContext
-        dao.upsert(entity.copy(lastOpenedAt = now, documentJson = encoded))
+        PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.markOpened")
+        dao.updateLastOpenedAt(id, System.currentTimeMillis())
     }
 
     suspend fun saveProject(doc: ProjectDocument): ProjectDocument = withContext(defaultDispatcher) {
+        PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.saveProject")
         val now = System.currentTimeMillis()
         val itemCount = if (doc.metadata.type.is3D) {
             doc.state3D.objects.size
@@ -209,30 +231,35 @@ class ProjectRepository(
                 hasRecoverySnapshot = false
             )
         )
-        val json = ProjectJsonCodec.encode(updated)
+        val json = encodeJson(updated)
+        val enriched = updated.copy(metadata = updated.metadata.copy(estimatedBytes = json.length.toLong()))
+        cacheEncodedDocument(enriched.metadata.id, json, enriched)
+
         withContext(ioDispatcher) {
-            dao.upsert(
-                ProjectEntity(
-                    id = updated.metadata.id,
-                    name = updated.metadata.name,
-                    typeName = updated.metadata.type.name,
-                    createdAt = updated.metadata.createdAt,
-                    modifiedAt = now,
-                    lastOpenedAt = updated.metadata.lastOpenedAt,
-                    isArchived = updated.metadata.isArchived,
-                    summaryDims = summaryDims,
-                    itemCount = itemCount,
-                    documentJson = json,
-                    recoveryJson = null,
-                    recoveryTimestamp = null
+            mutationMutex.withLock {
+                dao.upsert(
+                    ProjectEntity(
+                        id = enriched.metadata.id,
+                        name = enriched.metadata.name,
+                        typeName = enriched.metadata.type.name,
+                        createdAt = enriched.metadata.createdAt,
+                        modifiedAt = now,
+                        lastOpenedAt = enriched.metadata.lastOpenedAt,
+                        isArchived = enriched.metadata.isArchived,
+                        summaryDims = summaryDims,
+                        itemCount = itemCount,
+                        documentJson = json,
+                        recoveryJson = null,
+                        recoveryTimestamp = null
+                    )
                 )
-            )
+            }
         }
-        updated.copy(metadata = updated.metadata.copy(estimatedBytes = json.length.toLong()))
+        enriched
     }
 
     suspend fun saveRecoverySnapshot(doc: ProjectDocument) = withContext(defaultDispatcher) {
-        val json = ProjectJsonCodec.encode(doc)
+        val json = encodeJson(doc)
         withContext(ioDispatcher) {
             dao.updateRecovery(doc.metadata.id, json, System.currentTimeMillis())
         }
@@ -244,7 +271,7 @@ class ProjectRepository(
             entities.mapNotNull { entity ->
                 val recJson = entity.recoveryJson ?: return@mapNotNull null
                 runCatching {
-                    ProjectJsonCodec.decode(recJson).let { doc ->
+                    decodeJson(recJson).let { doc ->
                         doc.copy(metadata = doc.metadata.copy(hasRecoverySnapshot = true))
                     }
                 }.getOrNull()
@@ -257,64 +284,80 @@ class ProjectRepository(
     }
 
     suspend fun renameProject(id: String, newName: String) = withContext(ioDispatcher) {
-        val entity = dao.getById(id) ?: return@withContext
-        val now = System.currentTimeMillis()
-        val encoded = withContext(defaultDispatcher) {
-            val doc = ProjectJsonCodec.decode(entity.documentJson)
-            val updatedDoc = doc.copy(metadata = doc.metadata.copy(name = newName.trim(), modifiedAt = now))
-            ProjectJsonCodec.encode(updatedDoc)
-        }
-        dao.upsert(
-            entity.copy(
-                name = newName.trim(),
-                modifiedAt = now,
-                documentJson = encoded
+        mutationMutex.withLock {
+            val entity = dao.getById(id) ?: return@withLock
+            val now = System.currentTimeMillis()
+            val trimmed = newName.trim()
+            val encoded = withContext(defaultDispatcher) {
+                val doc = decodeJson(entity.documentJson)
+                val updatedDoc = doc.copy(metadata = doc.metadata.copy(name = trimmed, modifiedAt = now))
+                encodeJson(updatedDoc).also { json ->
+                    cacheEncodedDocument(id, json, updatedDoc)
+                }
+            }
+            dao.upsert(
+                entity.copy(
+                    name = trimmed,
+                    modifiedAt = now,
+                    documentJson = encoded
+                )
             )
-        )
+        }
     }
 
     suspend fun duplicateProject(sourceId: String, newName: String): ProjectDocument? = withContext(ioDispatcher) {
-        val entity = dao.getById(sourceId) ?: return@withContext null
-        val (copyDoc, json, now) = withContext(defaultDispatcher) {
-            val sourceDoc = ProjectJsonCodec.decode(entity.documentJson)
-            val ts = System.currentTimeMillis()
-            val newId = UUID.randomUUID().toString()
-            val doc = sourceDoc.copy(
-                metadata = sourceDoc.metadata.copy(
-                    id = newId,
-                    name = newName.trim(),
-                    createdAt = ts,
-                    modifiedAt = ts,
-                    lastOpenedAt = ts,
+        mutationMutex.withLock {
+            val entity = dao.getById(sourceId) ?: return@withLock null
+            val (copyDoc, json, now) = withContext(defaultDispatcher) {
+                val sourceDoc = decodeJson(entity.documentJson)
+                val ts = System.currentTimeMillis()
+                val newId = UUID.randomUUID().toString()
+                val doc = sourceDoc.copy(
+                    metadata = sourceDoc.metadata.copy(
+                        id = newId,
+                        name = newName.trim(),
+                        createdAt = ts,
+                        modifiedAt = ts,
+                        lastOpenedAt = ts,
+                        isArchived = false,
+                        hasRecoverySnapshot = false
+                    )
+                )
+                Triple(doc, encodeJson(doc), ts)
+            }
+            val enriched = copyDoc.copy(metadata = copyDoc.metadata.copy(estimatedBytes = json.length.toLong()))
+            cacheEncodedDocument(enriched.metadata.id, json, enriched)
+            dao.upsert(
+                ProjectEntity(
+                    id = enriched.metadata.id,
+                    name = enriched.metadata.name,
+                    typeName = enriched.metadata.type.name,
+                    createdAt = now,
+                    modifiedAt = now,
+                    lastOpenedAt = now,
                     isArchived = false,
-                    hasRecoverySnapshot = false
+                    summaryDims = enriched.metadata.summaryDims,
+                    itemCount = enriched.metadata.itemCount,
+                    documentJson = json
                 )
             )
-            Triple(doc, ProjectJsonCodec.encode(doc), ts)
+            enriched
         }
-        dao.upsert(
-            ProjectEntity(
-                id = copyDoc.metadata.id,
-                name = copyDoc.metadata.name,
-                typeName = copyDoc.metadata.type.name,
-                createdAt = now,
-                modifiedAt = now,
-                lastOpenedAt = now,
-                isArchived = false,
-                summaryDims = copyDoc.metadata.summaryDims,
-                itemCount = copyDoc.metadata.itemCount,
-                documentJson = json
-            )
-        )
-        copyDoc
     }
 
     suspend fun archiveProject(id: String, archived: Boolean) = withContext(ioDispatcher) {
-        dao.setArchived(id, archived, System.currentTimeMillis())
+        mutationMutex.withLock {
+            dao.setArchived(id, archived, System.currentTimeMillis())
+        }
     }
 
     suspend fun deleteProject(id: String) = withContext(ioDispatcher) {
-        dao.deleteById(id)
+        mutationMutex.withLock {
+            synchronized(decodedDocCache) {
+                decodedDocCache.remove(id)
+            }
+            dao.deleteById(id)
+        }
     }
 
     suspend fun importNativeProject(doc: ProjectDocument, replaceExistingId: String?): ProjectDocument =
@@ -337,23 +380,27 @@ class ProjectRepository(
                     hasRecoverySnapshot = false
                 )
             )
-            val json = ProjectJsonCodec.encode(imported)
+            val json = encodeJson(imported)
+            val enriched = imported.copy(metadata = imported.metadata.copy(estimatedBytes = json.length.toLong()))
+            cacheEncodedDocument(targetId, json, enriched)
             withContext(ioDispatcher) {
-                dao.upsert(
-                    ProjectEntity(
-                        id = targetId,
-                        name = imported.metadata.name,
-                        typeName = imported.metadata.type.name,
-                        createdAt = imported.metadata.createdAt,
-                        modifiedAt = now,
-                        lastOpenedAt = now,
-                        isArchived = false,
-                        summaryDims = imported.metadata.summaryDims,
-                        itemCount = imported.metadata.itemCount,
-                        documentJson = json
+                mutationMutex.withLock {
+                    dao.upsert(
+                        ProjectEntity(
+                            id = targetId,
+                            name = enriched.metadata.name,
+                            typeName = enriched.metadata.type.name,
+                            createdAt = enriched.metadata.createdAt,
+                            modifiedAt = now,
+                            lastOpenedAt = now,
+                            isArchived = false,
+                            summaryDims = enriched.metadata.summaryDims,
+                            itemCount = enriched.metadata.itemCount,
+                            documentJson = json
+                        )
                     )
-                )
+                }
             }
-            imported
+            enriched
         }
 }

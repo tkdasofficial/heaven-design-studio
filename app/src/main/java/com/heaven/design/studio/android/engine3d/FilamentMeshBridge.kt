@@ -43,6 +43,15 @@ internal class FilamentMeshGpuCache(private val engine: Engine) {
     private val cache = LinkedHashMap<String, GpuMeshAsset>(64, 0.75f, true)
     private val retiredAssets = ArrayList<GpuMeshAsset>(16)
 
+    fun getCached(
+        obj: SceneObject3D,
+        maxSegmentsCap: Int,
+        lodTier: LodTier
+    ): GpuMeshAsset? {
+        val sig = PrimitiveMeshGenerator.meshSignature(obj, maxSegmentsCap, lodTier)
+        return cache[sig]
+    }
+
     fun getOrCreate(
         obj: SceneObject3D,
         maxSegmentsCap: Int,

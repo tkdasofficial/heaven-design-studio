@@ -1,6 +1,10 @@
 package com.heaven.design.studio.android.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -49,6 +53,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -680,13 +685,16 @@ private fun Canvas2DViewport(
     val imagePathsToPreload = remember(currentFrameForPreload) {
         currentFrameForPreload?.layers?.flatMap { l -> l.images.map { it.filePath } }?.distinct().orEmpty()
     }
-    LaunchedEffect(imagePathsToPreload) {
+    val decodeCapPx = remember(doc.canvas2D.widthPx, doc.canvas2D.heightPx) {
+        maxOf(doc.canvas2D.widthPx, doc.canvas2D.heightPx).coerceIn(512, 1600)
+    }
+    LaunchedEffect(imagePathsToPreload, decodeCapPx) {
         val missing = imagePathsToPreload.filter { it.isNotBlank() && imageCache.get(it) == null }
         if (missing.isEmpty()) return@LaunchedEffect
         var loadedAny = false
         withContext(Dispatchers.IO) {
             for (relPath in missing) {
-                val decoded = decodeStudioImage2D(File(context.filesDir, relPath), 2048)
+                val decoded = decodeStudioImage2D(File(context.filesDir, relPath), decodeCapPx)
                 if (decoded != null) {
                     imageCache.put(relPath, decoded)
                     loadedAny = true
@@ -928,29 +936,8 @@ private fun Canvas2DViewport(
                     CanvasBackgroundMode.SOLID_WHITE -> drawRect(Color.White, Offset(left, top), Size(cw, ch))
                     CanvasBackgroundMode.SOLID_DARK -> drawRect(Color(0xFF1A1A1E), Offset(left, top), Size(cw, ch))
                     else -> {
-                        drawRect(Color(0xFF242424), Offset(left, top), Size(cw, ch))
-                        // Adaptive tile size so checkerboard covers 100% of visible artboard without truncation
-                        val minTileForBudget = maxOf(cw, ch) / 48f
-                        val tile = maxOf(24f * baseScale, minTileForBudget, 12f)
-                        val startCol = floor(((0f - left).coerceAtLeast(0f)) / tile).toInt()
-                        val endCol = ceil(((size.width - left).coerceAtMost(cw)) / tile).toInt()
-                        val startRow = floor(((0f - top).coerceAtLeast(0f)) / tile).toInt()
-                        val endRow = ceil(((size.height - top).coerceAtMost(ch)) / tile).toInt()
-                        for (r in startRow..endRow) {
-                            for (c in startCol..endCol) {
-                                if ((r + c) % 2 == 0) {
-                                    val rx = left + c * tile
-                                    val ry = top + r * tile
-                                    if (rx < left + cw && ry < top + ch) {
-                                        drawRect(
-                                            Color(0xFF343434),
-                                            Offset(rx, ry),
-                                            Size(minOf(tile, left + cw - rx), minOf(tile, top + ch - ry))
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        val tile = (24f * baseScale).coerceIn(10f, 96f)
+                        pathCache.drawCheckerboard(this, left, top, cw, ch, tile)
                     }
                 }
 
@@ -1037,7 +1024,7 @@ private fun Canvas2DViewport(
 
             // 3. Selection Outlines & Live Drag Preview (Unclipped so corner handles remain visible)
             state2D.frames.getOrNull(state2D.currentFrameIndex)?.let { cur ->
-                draw2DSelectionHandles(cur, left, top, baseScale, ui2D.selectedElementId, textMeasurer)
+                draw2DSelectionHandles(cur, left, top, baseScale, ui2D.selectedElementId, textMeasurer, pathCache)
             }
 
             val ds = dragStartCanvas
@@ -1211,7 +1198,8 @@ private fun DrawScope.draw2DSelectionHandles(
     top: Float,
     scale: Float,
     selectedId: String?,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    pathCache: Cached2DPathPool
 ) {
     if (selectedId == null) return
     frame.layers.asReversed().forEach { layer ->
@@ -1236,13 +1224,7 @@ private fun DrawScope.draw2DSelectionHandles(
         }
         layer.texts.forEach { tx ->
             if (tx.id == selectedId) {
-                val measured = textMeasurer.measure(
-                    text = tx.text,
-                    style = TextStyle(
-                        fontSize = (tx.fontSizeSp * scale).coerceAtLeast(8f).sp,
-                        fontWeight = if (tx.bold) FontWeight.Bold else FontWeight.Normal
-                    )
-                )
+                val measured = pathCache.elementTextLayout(tx, scale, 1f, textMeasurer)
                 val txPos = Offset(left + tx.x * scale, top + tx.y * scale)
                 drawRect(
                     Color(0xFF38BDF8),
@@ -1286,8 +1268,17 @@ private fun frameContainsEraserStroke(frame: Frame2D?): Boolean {
 
 private class Cached2DPathPool {
     private data class CachedEntry(val signature: Int, val path: Path)
+    private data class TextCacheKey(
+        val id: String,
+        val textHash: Int,
+        val fontSizeQuarterSp: Int,
+        val bold: Boolean,
+        val colorArgb: Long,
+        val alphaByte: Int
+    )
     private val map = LinkedHashMap<String, CachedEntry>(128, 0.75f, true)
     private val rulerLabels = HashMap<Int, TextLayoutResult>(64)
+    private val elementTextLayouts = LinkedHashMap<TextCacheKey, TextLayoutResult>(64, 0.75f, true)
     private val rulerLabelStyle = TextStyle(
         color = Color(0xFFA8A8A8),
         fontSize = 8.5.sp,
@@ -1296,11 +1287,63 @@ private class Cached2DPathPool {
     val layerPaint = Paint()
     val scratchPath = Path()
 
+    private val checkerTilePx = 32
+    private val checkerMatrix = Matrix()
+    private val checkerPaint: android.graphics.Paint by lazy {
+        val bmp = Bitmap.createBitmap(checkerTilePx * 2, checkerTilePx * 2, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint()
+        p.color = 0xFF242424.toInt()
+        c.drawRect(0f, 0f, (checkerTilePx * 2).toFloat(), (checkerTilePx * 2).toFloat(), p)
+        p.color = 0xFF343434.toInt()
+        c.drawRect(0f, 0f, checkerTilePx.toFloat(), checkerTilePx.toFloat(), p)
+        c.drawRect(checkerTilePx.toFloat(), checkerTilePx.toFloat(), (checkerTilePx * 2).toFloat(), (checkerTilePx * 2).toFloat(), p)
+        val shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        android.graphics.Paint().apply {
+            this.shader = shader
+            isFilterBitmap = false
+        }
+    }
+
+    fun drawCheckerboard(scope: DrawScope, left: Float, top: Float, cw: Float, ch: Float, tileSize: Float) {
+        val shader = checkerPaint.shader
+        val s = (tileSize / checkerTilePx.toFloat()).coerceAtLeast(0.1f)
+        checkerMatrix.reset()
+        checkerMatrix.setScale(s, s)
+        checkerMatrix.postTranslate(left, top)
+        shader.setLocalMatrix(checkerMatrix)
+        scope.drawContext.canvas.nativeCanvas.drawRect(left, top, left + cw, top + ch, checkerPaint)
+    }
+
     fun rulerLabel(value: Int, textMeasurer: TextMeasurer): TextLayoutResult {
         if (rulerLabels.size > 512) rulerLabels.clear()
         return rulerLabels.getOrPut(value) {
             textMeasurer.measure(value.toString(), rulerLabelStyle)
         }
+    }
+
+    fun elementTextLayout(
+        tx: TextElement2D,
+        scale: Float,
+        alpha: Float,
+        textMeasurer: TextMeasurer
+    ): TextLayoutResult {
+        val clampedSp = (tx.fontSizeSp * scale).coerceAtLeast(8f)
+        val qSp = (clampedSp * 4f).roundToInt()
+        val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
+        val key = TextCacheKey(tx.id, tx.text.hashCode(), qSp, tx.bold, tx.colorArgb, alphaByte)
+        elementTextLayouts[key]?.let { return it }
+        if (elementTextLayouts.size >= 128) {
+            elementTextLayouts.keys.firstOrNull()?.let { elementTextLayouts.remove(it) }
+        }
+        return textMeasurer.measure(
+            text = tx.text,
+            style = TextStyle(
+                color = Color(tx.colorArgb).copy(alpha = alpha),
+                fontSize = clampedSp.sp,
+                fontWeight = if (tx.bold) FontWeight.Bold else FontWeight.Normal
+            )
+        ).also { elementTextLayouts[key] = it }
     }
 
     fun strokePath(stroke: Stroke2D): Path {
@@ -1491,14 +1534,7 @@ private fun DrawScope.draw2DFrame(
         }
 
         layer.texts.forEach { tx ->
-            val measured = textMeasurer.measure(
-                text = tx.text,
-                style = TextStyle(
-                    color = Color(tx.colorArgb).copy(alpha = a),
-                    fontSize = (tx.fontSizeSp * scale).coerceAtLeast(8f).sp,
-                    fontWeight = if (tx.bold) FontWeight.Bold else FontWeight.Normal
-                )
-            )
+            val measured = pathCache.elementTextLayout(tx, scale, a, textMeasurer)
             val txPos = Offset(left + tx.x * scale, top + tx.y * scale)
             drawText(measured, topLeft = txPos)
         }

@@ -24,6 +24,7 @@ import com.google.android.filament.VertexBuffer
 import com.google.android.filament.Viewport
 import com.google.android.filament.android.UiHelper
 import com.google.android.filament.View as FilamentView
+import com.heaven.design.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.design.studio.android.domain.model.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -45,14 +46,16 @@ internal class FilamentViewportHost(
 ) {
     val textureView: TextureView = TextureView(context)
 
+    private val hostCreatedNs = System.nanoTime()
+
     private val engine: Engine
     private val renderer: Renderer
     private val scene: Scene
     private val view: FilamentView
     private val cameraEntity: Int
     private val camera: Camera
-    private val colorGrading: ColorGrading
-    private val indirectLight: IndirectLight
+    private var colorGrading: ColorGrading? = null
+    private var indirectLight: IndirectLight? = null
     private val materials: FilamentMaterialCatalog.EngineMaterials
     private val meshCache: FilamentMeshGpuCache
     private val uiHelper: UiHelper
@@ -62,6 +65,9 @@ internal class FilamentViewportHost(
     private var viewportH = 1
     private var isPaused = false
     private var isDisposed = false
+    private var firstFramePresented = false
+    private var firstFrameRecorded = false
+    private var secondaryEnvironmentReady = false
 
     @Volatile
     private var state: Viewport3DRenderState = initialState
@@ -83,23 +89,24 @@ internal class FilamentViewportHost(
         if (!isDisposed) pendingTelemetry.getAndSet(null)?.let(onTelemetry)
     }
 
-    // 3-point Studio Lights
+    // 3-point Studio Lights (key initialized immediately; fill & rim staged lazily on first render)
     private val keyLightEntity: Int
-    private val fillLightEntity: Int
-    private val rimLightEntity: Int
+    private var fillLightEntity: Int = 0
+    private var rimLightEntity: Int = 0
     private var lastKeyDirX = Float.NaN
     private var lastKeyDirY = Float.NaN
     private var lastKeyDirZ = Float.NaN
 
-    // Floor Grid GPU Assets (persistent capacity, updated only when anchor/step changes)
+    // Floor Grid GPU Assets (lazily allocated only when grid is enabled)
     private val gridRange = 10
     private val gridSegmentsPerLine = 8
     private val gridLineCount = (gridRange * 2 + 1) * 2
     private val gridMaxVerts = gridLineCount * gridSegmentsPerLine * 2
-    private val gridEntity: Int
-    private val gridVb: VertexBuffer
-    private val gridIb: IndexBuffer
-    private val gridMatInst: MaterialInstance
+    private var gridResourcesReady = false
+    private var gridEntity: Int = 0
+    private var gridVb: VertexBuffer? = null
+    private var gridIb: IndexBuffer? = null
+    private var gridMatInst: MaterialInstance? = null
     private val gridPosArray = FloatArray(gridMaxVerts * 3)
     private val gridColArray = ByteArray(gridMaxVerts * 4)
     private var lastGridStep = Double.NaN
@@ -108,11 +115,12 @@ internal class FilamentViewportHost(
     private var lastGridYPlane = Float.NaN
     private var gridAdded = false
 
-    // World Ground Axes GPU Assets (8 vertices total)
-    private val axesEntity: Int
-    private val axesVb: VertexBuffer
-    private val axesIb: IndexBuffer
-    private val axesMatInst: MaterialInstance
+    // World Ground Axes GPU Assets (lazily allocated only when axes are enabled)
+    private var axesResourcesReady = false
+    private var axesEntity: Int = 0
+    private var axesVb: VertexBuffer? = null
+    private var axesIb: IndexBuffer? = null
+    private var axesMatInst: MaterialInstance? = null
     private val axesPosArray = FloatArray(8 * 3)
     private val axesColArray = ByteArray(8 * 4)
     private var lastAxesSnapX = Float.NaN
@@ -123,11 +131,12 @@ internal class FilamentViewportHost(
     private var lastAxesSpan = Float.NaN
     private var axesAdded = false
 
-    // Static RGB Selection Pivot Gizmo (transformed via TransformManager, zero buffer uploads)
-    private val gizmoEntity: Int
-    private val gizmoVb: VertexBuffer
-    private val gizmoIb: IndexBuffer
-    private val gizmoMatInst: MaterialInstance
+    // Static RGB Selection Pivot Gizmo (lazily allocated only when an object is selected in Object Mode)
+    private var gizmoResourcesReady = false
+    private var gizmoEntity: Int = 0
+    private var gizmoVb: VertexBuffer? = null
+    private var gizmoIb: IndexBuffer? = null
+    private var gizmoMatInst: MaterialInstance? = null
     private val gizmoMatrixScratch = FloatArray(16)
     private var gizmoAdded = false
 
@@ -156,6 +165,7 @@ internal class FilamentViewportHost(
     private var lastAppliedQuality: ViewportQuality? = null
     private var lastAppliedResScale = Float.NaN
     private var lastAppliedDisplayMode: ViewportDisplayMode? = null
+    private var lastAppliedPolish = false
     private var lastAppliedBgArgb = Long.MIN_VALUE
     private val clearOptions = Renderer.ClearOptions()
 
@@ -170,6 +180,7 @@ internal class FilamentViewportHost(
     }
 
     init {
+        val initSpan = PerformanceDiagnostics.startSpan("FilamentViewportHost.init")
         FilamentMaterialCatalog.ensureNativeInitialized()
         engine = Engine.Builder()
             .backend(Engine.Backend.OPENGL)
@@ -188,13 +199,64 @@ internal class FilamentViewportHost(
         view.camera = camera
         view.blendMode = FilamentView.BlendMode.TRANSLUCENT
 
-        colorGrading = ColorGrading.Builder()
-            .toneMapper(ToneMapper.ACESLegacy())
-            .build(engine)
-        view.colorGrading = colorGrading
-
         materials = FilamentMaterialCatalog.instantiateForEngine(engine)
         meshCache = FilamentMeshGpuCache(engine)
+
+        // Stage A: Essential key directional light only; secondary IBL, fill/rim lights,
+        // grid/axes/gizmo buffers, ACES LUT, MSAA, and PCF shadows are staged lazily.
+        keyLightEntity = em.create()
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(1.0f, 0.98f, 0.95f)
+            .intensity(92_000f)
+            .direction(-0.46f, -0.78f, -0.42f)
+            .castShadows(true)
+            .build(engine, keyLightEntity)
+        scene.addEntity(keyLightEntity)
+
+        applyViewSettings(initialState, allowDeferredPolish = false)
+
+        // Attach UiHelper to TextureView so rounded clips & HUD overlays compose seamlessly
+        uiHelper = UiHelper(UiHelper.ContextErrorPolicy.CHECK).apply {
+            isOpaque = true
+            renderCallback = object : UiHelper.RendererCallback {
+                override fun onNativeWindowChanged(surface: Surface) {
+                    swapChain?.let { engine.destroySwapChain(it) }
+                    swapChain = engine.createSwapChain(surface, swapChainFlags)
+                    sceneDirty = true
+                    settleFramesRemaining = 2
+                    requestRender()
+                }
+
+                override fun onDetachedFromSurface() {
+                    swapChain?.let {
+                        engine.destroySwapChain(it)
+                        swapChain = null
+                    }
+                    // Non-blocking flush avoids Main-thread GL driver stalls during navigation transitions
+                    if (!isDisposed) {
+                        engine.flush()
+                    }
+                }
+
+                override fun onResized(width: Int, height: Int) {
+                    viewportW = width.coerceAtLeast(1)
+                    viewportH = height.coerceAtLeast(1)
+                    view.viewport = Viewport(0, 0, viewportW, viewportH)
+                    sceneDirty = true
+                    settleFramesRemaining = 2
+                    requestRender()
+                }
+            }
+            attachTo(textureView)
+        }
+        val initMs = PerformanceDiagnostics.endSpan(initSpan)
+        PerformanceDiagnostics.recordFilamentInitDuration(initMs)
+    }
+
+    private fun ensureSecondaryEnvironment() {
+        if (secondaryEnvironmentReady || isDisposed) return
+        secondaryEnvironmentReady = true
+        val em = engine.entityManager
 
         // Procedural 3-band Spherical Harmonics Studio IBL (zero .ktx asset overhead)
         val studioSh = floatArrayOf(
@@ -217,16 +279,6 @@ internal class FilamentViewportHost(
             .build(engine)
         scene.indirectLight = indirectLight
 
-        // 3-Point Studio Directional Lights
-        keyLightEntity = em.create()
-        LightManager.Builder(LightManager.Type.DIRECTIONAL)
-            .color(1.0f, 0.98f, 0.95f)
-            .intensity(92_000f)
-            .direction(-0.46f, -0.78f, -0.42f)
-            .castShadows(true)
-            .build(engine, keyLightEntity)
-        scene.addEntity(keyLightEntity)
-
         fillLightEntity = em.create()
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
             .color(0.84f, 0.90f, 1.0f)
@@ -244,60 +296,78 @@ internal class FilamentViewportHost(
             .castShadows(false)
             .build(engine, rimLightEntity)
         scene.addEntity(rimLightEntity)
+    }
 
-        // Pre-allocate Floor Grid GPU buffers
+    private fun ensureGridResources() {
+        if (gridResourcesReady || isDisposed) return
+        gridResourcesReady = true
+        val em = engine.entityManager
         gridEntity = em.create()
-        gridVb = VertexBuffer.Builder()
+        val vb = VertexBuffer.Builder()
             .vertexCount(gridMaxVerts)
             .bufferCount(2)
             .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
             .attribute(VertexBuffer.VertexAttribute.COLOR, 1, VertexBuffer.AttributeType.UBYTE4, 0, 4)
             .normalized(VertexBuffer.VertexAttribute.COLOR)
             .build(engine)
-        gridIb = buildSequentialIndexBuffer(gridMaxVerts)
-        gridMatInst = materials.unlitLine.createInstance("GridMat").apply {
+        val ib = buildSequentialIndexBuffer(gridMaxVerts)
+        val mat = materials.unlitLine.createInstance("GridMat").apply {
             setParameter("tintColor", 1f, 1f, 1f, 1f)
             setParameter("useVertexColor", 1f)
             setDepthWrite(false)
             setDepthCulling(true)
         }
         RenderableManager.Builder(1)
-            .geometry(0, RenderableManager.PrimitiveType.LINES, gridVb, gridIb)
-            .material(0, gridMatInst)
+            .geometry(0, RenderableManager.PrimitiveType.LINES, vb, ib)
+            .material(0, mat)
             .boundingBox(Box(floatArrayOf(0f, 0f, 0f), floatArrayOf(1e6f, 1e6f, 1e6f)))
             .culling(false)
             .castShadows(false)
             .receiveShadows(false)
             .priority(1)
             .build(engine, gridEntity)
+        gridVb = vb
+        gridIb = ib
+        gridMatInst = mat
+    }
 
-        // Pre-allocate World Ground Axes GPU buffers
+    private fun ensureAxesResources() {
+        if (axesResourcesReady || isDisposed) return
+        axesResourcesReady = true
+        val em = engine.entityManager
         axesEntity = em.create()
-        axesVb = VertexBuffer.Builder()
+        val vb = VertexBuffer.Builder()
             .vertexCount(8)
             .bufferCount(2)
             .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
             .attribute(VertexBuffer.VertexAttribute.COLOR, 1, VertexBuffer.AttributeType.UBYTE4, 0, 4)
             .normalized(VertexBuffer.VertexAttribute.COLOR)
             .build(engine)
-        axesIb = buildSequentialIndexBuffer(8)
-        axesMatInst = materials.unlitLine.createInstance("AxesMat").apply {
+        val ib = buildSequentialIndexBuffer(8)
+        val mat = materials.unlitLine.createInstance("AxesMat").apply {
             setParameter("tintColor", 1f, 1f, 1f, 1f)
             setParameter("useVertexColor", 1f)
             setDepthWrite(false)
             setDepthCulling(true)
         }
         RenderableManager.Builder(1)
-            .geometry(0, RenderableManager.PrimitiveType.LINES, axesVb, axesIb)
-            .material(0, axesMatInst)
+            .geometry(0, RenderableManager.PrimitiveType.LINES, vb, ib)
+            .material(0, mat)
             .boundingBox(Box(floatArrayOf(0f, 0f, 0f), floatArrayOf(1e6f, 1e6f, 1e6f)))
             .culling(false)
             .castShadows(false)
             .receiveShadows(false)
             .priority(2)
             .build(engine, axesEntity)
+        axesVb = vb
+        axesIb = ib
+        axesMatInst = mat
+    }
 
-        // Pre-allocate Static RGB Selection Pivot Gizmo
+    private fun ensureGizmoResources() {
+        if (gizmoResourcesReady || isDisposed) return
+        gizmoResourcesReady = true
+        val em = engine.entityManager
         gizmoEntity = em.create()
         val gizmoPos = floatArrayOf(
             0f, 0f, 0f, 1f, 0f, 0f,
@@ -312,25 +382,25 @@ internal class FilamentViewportHost(
             0x47.toByte(), 0x94.toByte(), 0xFA.toByte(), 0xFF.toByte(),
             0x47.toByte(), 0x94.toByte(), 0xFA.toByte(), 0xFF.toByte()
         )
-        gizmoVb = VertexBuffer.Builder()
+        val vb = VertexBuffer.Builder()
             .vertexCount(6)
             .bufferCount(2)
             .attribute(VertexBuffer.VertexAttribute.POSITION, 0, VertexBuffer.AttributeType.FLOAT3, 0, 12)
             .attribute(VertexBuffer.VertexAttribute.COLOR, 1, VertexBuffer.AttributeType.UBYTE4, 0, 4)
             .normalized(VertexBuffer.VertexAttribute.COLOR)
             .build(engine)
-        gizmoVb.setBufferAt(engine, 0, directFloatBuffer(gizmoPos, gizmoPos.size))
-        gizmoVb.setBufferAt(engine, 1, directByteBuffer(gizmoCol, gizmoCol.size))
-        gizmoIb = buildSequentialIndexBuffer(6)
-        gizmoMatInst = materials.unlitLine.createInstance("GizmoMat").apply {
+        vb.setBufferAt(engine, 0, directFloatBuffer(gizmoPos, gizmoPos.size))
+        vb.setBufferAt(engine, 1, directByteBuffer(gizmoCol, gizmoCol.size))
+        val ib = buildSequentialIndexBuffer(6)
+        val mat = materials.unlitLine.createInstance("GizmoMat").apply {
             setParameter("tintColor", 1f, 1f, 1f, 1f)
             setParameter("useVertexColor", 1f)
             setDepthWrite(false)
             setDepthCulling(false)
         }
         RenderableManager.Builder(1)
-            .geometry(0, RenderableManager.PrimitiveType.LINES, gizmoVb, gizmoIb)
-            .material(0, gizmoMatInst)
+            .geometry(0, RenderableManager.PrimitiveType.LINES, vb, ib)
+            .material(0, mat)
             .boundingBox(Box(floatArrayOf(0.5f, 0.5f, 0.5f), floatArrayOf(1f, 1f, 1f)))
             .culling(false)
             .castShadows(false)
@@ -338,40 +408,9 @@ internal class FilamentViewportHost(
             .priority(7)
             .build(engine, gizmoEntity)
         engine.transformManager.create(gizmoEntity)
-
-        applyViewSettings(initialState)
-
-        // Attach UiHelper to TextureView so rounded clips & HUD overlays compose seamlessly
-        uiHelper = UiHelper(UiHelper.ContextErrorPolicy.CHECK).apply {
-            isOpaque = true
-            renderCallback = object : UiHelper.RendererCallback {
-                override fun onNativeWindowChanged(surface: Surface) {
-                    swapChain?.let { engine.destroySwapChain(it) }
-                    swapChain = engine.createSwapChain(surface, swapChainFlags)
-                    sceneDirty = true
-                    settleFramesRemaining = 2
-                    requestRender()
-                }
-
-                override fun onDetachedFromSurface() {
-                    swapChain?.let {
-                        engine.destroySwapChain(it)
-                        swapChain = null
-                    }
-                    engine.flushAndWait()
-                }
-
-                override fun onResized(width: Int, height: Int) {
-                    viewportW = width.coerceAtLeast(1)
-                    viewportH = height.coerceAtLeast(1)
-                    view.viewport = Viewport(0, 0, viewportW, viewportH)
-                    sceneDirty = true
-                    settleFramesRemaining = 2
-                    requestRender()
-                }
-            }
-            attachTo(textureView)
-        }
+        gizmoVb = vb
+        gizmoIb = ib
+        gizmoMatInst = mat
     }
 
     fun updateCamera(cameraState: Camera3DState) {
@@ -434,37 +473,62 @@ internal class FilamentViewportHost(
         }
         slotPool.clear()
 
-        if (gridAdded) scene.removeEntity(gridEntity)
-        engine.destroyEntity(gridEntity)
-        engine.destroyMaterialInstance(gridMatInst)
-        engine.destroyVertexBuffer(gridVb)
-        engine.destroyIndexBuffer(gridIb)
-        em.destroy(gridEntity)
+        if (gridResourcesReady) {
+            if (gridAdded) scene.removeEntity(gridEntity)
+            engine.destroyEntity(gridEntity)
+            gridMatInst?.let { engine.destroyMaterialInstance(it) }
+            gridVb?.let { engine.destroyVertexBuffer(it) }
+            gridIb?.let { engine.destroyIndexBuffer(it) }
+            em.destroy(gridEntity)
+            gridResourcesReady = false
+        }
 
-        if (axesAdded) scene.removeEntity(axesEntity)
-        engine.destroyEntity(axesEntity)
-        engine.destroyMaterialInstance(axesMatInst)
-        engine.destroyVertexBuffer(axesVb)
-        engine.destroyIndexBuffer(axesIb)
-        em.destroy(axesEntity)
+        if (axesResourcesReady) {
+            if (axesAdded) scene.removeEntity(axesEntity)
+            engine.destroyEntity(axesEntity)
+            axesMatInst?.let { engine.destroyMaterialInstance(it) }
+            axesVb?.let { engine.destroyVertexBuffer(it) }
+            axesIb?.let { engine.destroyIndexBuffer(it) }
+            em.destroy(axesEntity)
+            axesResourcesReady = false
+        }
 
-        if (gizmoAdded) scene.removeEntity(gizmoEntity)
-        engine.destroyEntity(gizmoEntity)
-        engine.destroyMaterialInstance(gizmoMatInst)
-        engine.destroyVertexBuffer(gizmoVb)
-        engine.destroyIndexBuffer(gizmoIb)
-        em.destroy(gizmoEntity)
+        if (gizmoResourcesReady) {
+            if (gizmoAdded) scene.removeEntity(gizmoEntity)
+            engine.destroyEntity(gizmoEntity)
+            gizmoMatInst?.let { engine.destroyMaterialInstance(it) }
+            gizmoVb?.let { engine.destroyVertexBuffer(it) }
+            gizmoIb?.let { engine.destroyIndexBuffer(it) }
+            em.destroy(gizmoEntity)
+            gizmoResourcesReady = false
+        }
 
-        listOf(keyLightEntity, fillLightEntity, rimLightEntity).forEach { le ->
-            scene.removeEntity(le)
-            engine.destroyEntity(le)
-            em.destroy(le)
+        scene.removeEntity(keyLightEntity)
+        engine.destroyEntity(keyLightEntity)
+        em.destroy(keyLightEntity)
+        if (fillLightEntity != 0) {
+            scene.removeEntity(fillLightEntity)
+            engine.destroyEntity(fillLightEntity)
+            em.destroy(fillLightEntity)
+            fillLightEntity = 0
+        }
+        if (rimLightEntity != 0) {
+            scene.removeEntity(rimLightEntity)
+            engine.destroyEntity(rimLightEntity)
+            em.destroy(rimLightEntity)
+            rimLightEntity = 0
         }
 
         meshCache.destroyAll()
         materials.destroy()
-        engine.destroyIndirectLight(indirectLight)
-        engine.destroyColorGrading(colorGrading)
+        indirectLight?.let {
+            engine.destroyIndirectLight(it)
+            indirectLight = null
+        }
+        colorGrading?.let {
+            engine.destroyColorGrading(it)
+            colorGrading = null
+        }
         engine.destroyCameraComponent(cameraEntity)
         engine.destroyEntity(cameraEntity)
         em.destroy(cameraEntity)
@@ -486,7 +550,8 @@ internal class FilamentViewportHost(
         if (!renderPending && settleFramesRemaining <= 0) return
 
         val current = state
-        applyViewSettings(current)
+        ensureSecondaryEnvironment()
+        applyViewSettings(current, allowDeferredPolish = firstFramePresented)
 
         val activeCam = liveCameraOverride ?: current.scene.camera
         val effectiveScene = if (activeCam === current.scene.camera) {
@@ -540,16 +605,29 @@ internal class FilamentViewportHost(
 
         updateKeyLight(effectiveScene, origin, cam)
         updateGridAndAxes(effectiveScene, origin, cam)
-        val primarySelectedMatrix = syncSceneEntities(current, effectiveScene, plan)
+        val (primarySelectedMatrix, remainingMeshUploads) = syncSceneEntities(current, effectiveScene, plan)
         updatePivotGizmo(current, primarySelectedMatrix, cam.distance)
         sceneDirty = false
 
-        renderPending = false
+        renderPending = remainingMeshUploads
         if (renderer.beginFrame(sc, frameTimeNanos)) {
             renderer.render(view)
             renderer.endFrame()
             meshCache.flushRetired()
-            if (settleFramesRemaining > 0) {
+            if (!firstFrameRecorded) {
+                firstFrameRecorded = true
+                PerformanceDiagnostics.record3DFirstFrameLatency(
+                    ((System.nanoTime() - hostCreatedNs) / 1_000_000L).coerceAtLeast(0L)
+                )
+            }
+            if (!firstFramePresented) {
+                // Stage C: Apply ACES ToneMapping ColorGrading, MSAA, and PCF shadows on the next frame
+                firstFramePresented = true
+                settleFramesRemaining = maxOf(settleFramesRemaining, 1)
+                requestNextVsync()
+            } else if (remainingMeshUploads) {
+                requestNextVsync()
+            } else if (settleFramesRemaining > 0) {
                 settleFramesRemaining--
                 if (settleFramesRemaining > 0) requestNextVsync()
             }
@@ -567,7 +645,7 @@ internal class FilamentViewportHost(
         }
     }
 
-    private fun applyViewSettings(current: Viewport3DRenderState) {
+    private fun applyViewSettings(current: Viewport3DRenderState, allowDeferredPolish: Boolean) {
         val bgArgb = current.scene.environment.backgroundArgb
         if (bgArgb != lastAppliedBgArgb) {
             lastAppliedBgArgb = bgArgb
@@ -585,17 +663,27 @@ internal class FilamentViewportHost(
         val displayMode = current.scene.displayMode
         if (qualityTier == lastAppliedQuality &&
             abs(resScale - lastAppliedResScale) < 0.01f &&
-            displayMode == lastAppliedDisplayMode
+            displayMode == lastAppliedDisplayMode &&
+            allowDeferredPolish == lastAppliedPolish
         ) {
             return
         }
         lastAppliedQuality = qualityTier
         lastAppliedResScale = resScale
         lastAppliedDisplayMode = displayMode
+        lastAppliedPolish = allowDeferredPolish
+
+        if (allowDeferredPolish && colorGrading == null) {
+            val cg = ColorGrading.Builder()
+                .toneMapper(ToneMapper.ACESLegacy())
+                .build(engine)
+            colorGrading = cg
+            view.colorGrading = cg
+        }
 
         view.antiAliasing = FilamentView.AntiAliasing.FXAA
         view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply {
-            enabled = qualityTier != ViewportQuality.LOW_BATTERY
+            enabled = allowDeferredPolish && qualityTier != ViewportQuality.LOW_BATTERY
             sampleCount = if (qualityTier == ViewportQuality.HIGH) 4 else 2
         }
         view.dynamicResolutionOptions = view.dynamicResolutionOptions.apply {
@@ -615,14 +703,16 @@ internal class FilamentViewportHost(
             }
         }
         view.renderQuality = view.renderQuality.apply {
-            hdrColorBuffer = if (qualityTier == ViewportQuality.LOW_BATTERY) {
+            hdrColorBuffer = if (!allowDeferredPolish || qualityTier == ViewportQuality.LOW_BATTERY) {
                 FilamentView.QualityLevel.MEDIUM
             } else {
                 FilamentView.QualityLevel.HIGH
             }
         }
-        val enableShadows = displayMode == ViewportDisplayMode.RENDERED_PREVIEW ||
-            (qualityTier == ViewportQuality.HIGH && displayMode != ViewportDisplayMode.WIREFRAME && displayMode != ViewportDisplayMode.X_RAY)
+        val enableShadows = allowDeferredPolish && (
+            displayMode == ViewportDisplayMode.RENDERED_PREVIEW ||
+                (qualityTier == ViewportQuality.HIGH && displayMode != ViewportDisplayMode.WIREFRAME && displayMode != ViewportDisplayMode.X_RAY)
+            )
         view.setShadowingEnabled(enableShadows)
         if (enableShadows) {
             view.setShadowType(FilamentView.ShadowType.PCF)
@@ -655,6 +745,7 @@ internal class FilamentViewportHost(
         val halfSpan = (gridRange * step).toFloat()
 
         if (sceneDoc.showGrid) {
+            ensureGridResources()
             if (!gridAdded) {
                 scene.addEntity(gridEntity)
                 gridAdded = true
@@ -728,8 +819,8 @@ internal class FilamentViewportHost(
                     vIdx++
                 }
 
-                gridVb.setBufferAt(engine, 0, directFloatBuffer(gridPosArray, gridMaxVerts * 3))
-                gridVb.setBufferAt(engine, 1, directByteBuffer(gridColArray, gridMaxVerts * 4))
+                gridVb?.setBufferAt(engine, 0, directFloatBuffer(gridPosArray, gridMaxVerts * 3))
+                gridVb?.setBufferAt(engine, 1, directByteBuffer(gridColArray, gridMaxVerts * 4))
             }
         } else if (gridAdded) {
             scene.removeEntity(gridEntity)
@@ -737,6 +828,7 @@ internal class FilamentViewportHost(
         }
 
         if (sceneDoc.showAxes) {
+            ensureAxesResources()
             if (!axesAdded) {
                 scene.addEntity(axesEntity)
                 axesAdded = true
@@ -781,8 +873,8 @@ internal class FilamentViewportHost(
                     axesColArray[cBase] = 0; axesColArray[cBase + 1] = 0; axesColArray[cBase + 2] = 0; axesColArray[cBase + 3] = 0
                     vIdx++
                 }
-                axesVb.setBufferAt(engine, 0, directFloatBuffer(axesPosArray, 24))
-                axesVb.setBufferAt(engine, 1, directByteBuffer(axesColArray, 32))
+                axesVb?.setBufferAt(engine, 0, directFloatBuffer(axesPosArray, 24))
+                axesVb?.setBufferAt(engine, 1, directByteBuffer(axesColArray, 32))
             }
         } else if (axesAdded) {
             scene.removeEntity(axesEntity)
@@ -794,7 +886,7 @@ internal class FilamentViewportHost(
         current: Viewport3DRenderState,
         effectiveScene: Workspace3DDocument,
         plan: LargeWorldFramePlan
-    ): FloatArray? {
+    ): Pair<FloatArray?, Boolean> {
         for (slot in slotPool.values) {
             slot.usedThisFrame = false
         }
@@ -816,16 +908,36 @@ internal class FilamentViewportHost(
         var primarySelectedMatrix: FloatArray? = null
         val tm = engine.transformManager
         val em = EntityManager.get()
+        var uncachedBuildsThisFrame = 0
+        val maxUncachedBuildsPerFrame = 6
+        var remainingUploads = false
 
         for (bIdx in plan.batches.indices) {
             val batch = plan.batches[bIdx]
             val obj = batch.prototypeObj
-            val meshAsset = meshCache.getOrCreate(
-                obj = obj,
-                maxSegmentsCap = current.maxSegmentsCap,
-                lodTier = batch.lodTier,
-                cacheLimit = current.adaptiveConfig.meshCacheLimit
-            )
+            val cachedAsset = meshCache.getCached(obj, current.maxSegmentsCap, batch.lodTier)
+            val meshAsset = if (cachedAsset != null) {
+                cachedAsset
+            } else if (uncachedBuildsThisFrame < maxUncachedBuildsPerFrame) {
+                uncachedBuildsThisFrame++
+                meshCache.getOrCreate(
+                    obj = obj,
+                    maxSegmentsCap = current.maxSegmentsCap,
+                    lodTier = batch.lodTier,
+                    cacheLimit = current.adaptiveConfig.meshCacheLimit
+                )
+            } else {
+                remainingUploads = true
+                for (iIdx in batch.instances.indices) {
+                    val inst = batch.instances[iIdx]
+                    val prefix = "${inst.objectId}#${inst.instanceIndex}#"
+                    slotPool["${prefix}tri"]?.let { it.usedThisFrame = true }
+                    slotPool["${prefix}wire"]?.let { it.usedThisFrame = true }
+                    slotPool["${prefix}pts"]?.let { it.usedThisFrame = true }
+                    slotPool["${prefix}norm"]?.let { it.usedThisFrame = true }
+                }
+                continue
+            }
 
             val mat = obj.materialId?.let { matsById[it] }
             val useMatColor = display == ViewportDisplayMode.MATERIAL_PREVIEW || display == ViewportDisplayMode.RENDERED_PREVIEW
@@ -1068,7 +1180,7 @@ internal class FilamentViewportHost(
             }
         }
 
-        return primarySelectedMatrix
+        return primarySelectedMatrix to remainingUploads
     }
 
     private inline fun acquireSlot(
@@ -1097,6 +1209,7 @@ internal class FilamentViewportHost(
         cameraDistance: Double
     ) {
         if (primarySelectedMatrix != null && current.activeMode == Mode3D.OBJECT) {
+            ensureGizmoResources()
             val scale = (cameraDistance * 0.14).coerceIn(0.6, 500.0).toFloat()
             gizmoMatrixScratch[0] = scale; gizmoMatrixScratch[1] = 0f; gizmoMatrixScratch[2] = 0f; gizmoMatrixScratch[3] = 0f
             gizmoMatrixScratch[4] = 0f; gizmoMatrixScratch[5] = scale; gizmoMatrixScratch[6] = 0f; gizmoMatrixScratch[7] = 0f

@@ -1,9 +1,17 @@
 package com.heaven.design.studio.android.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "projects")
+@Entity(
+    tableName = "projects",
+    indices = [
+        Index(value = ["isArchived", "modifiedAt"], name = "idx_projects_archived_modified"),
+        Index(value = ["name"], name = "idx_projects_name"),
+        Index(value = ["recoveryTimestamp"], name = "idx_projects_recovery")
+    ]
+)
 data class ProjectEntity(
     @PrimaryKey val id: String,
     val name: String,

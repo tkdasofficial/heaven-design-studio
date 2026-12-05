@@ -23,11 +23,17 @@ interface ProjectDao {
     @Query("SELECT * FROM projects WHERE LOWER(name) = LOWER(:name) LIMIT 1")
     suspend fun findByName(name: String): ProjectEntity?
 
+    @Query("SELECT id FROM projects WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findIdByName(name: String): String?
+
     @Query("SELECT * FROM projects WHERE recoveryJson IS NOT NULL ORDER BY recoveryTimestamp DESC")
     suspend fun getProjectsWithRecovery(): List<ProjectEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: ProjectEntity)
+
+    @Query("UPDATE projects SET lastOpenedAt = :lastOpenedAt WHERE id = :id")
+    suspend fun updateLastOpenedAt(id: String, lastOpenedAt: Long)
 
     @Query("UPDATE projects SET isArchived = :archived, modifiedAt = :modifiedAt WHERE id = :id")
     suspend fun setArchived(id: String, archived: Boolean, modifiedAt: Long)
