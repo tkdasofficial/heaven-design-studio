@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "com.heaven.design.studio.android"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.heavenstudio.kxmvqr"
+    applicationId = "com.heaven.design.studio.android"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -121,6 +121,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.filament.android)
+  implementation(libs.filamat.android)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)
@@ -142,3 +144,12 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+tasks.register<Copy>("copyDebugApkToOutputs") {
+  dependsOn("assembleDebug")
+  from(layout.buildDirectory.dir("outputs/apk/debug")) {
+    include("*.apk", "output-metadata.json")
+  }
+  into(rootProject.layout.projectDirectory.dir("outputs/debug"))
+}
+
