@@ -1,0 +1,328 @@
+package com.example.data.local
+
+import com.example.domain.model.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+sealed class NameValidationResult {
+    data object Valid : NameValidationResult()
+    data class Invalid(val reason: String) : NameValidationResult()
+    data class Conflict(val suggestedAlternative: String) : NameValidationResult()
+}
+
+class ProjectRepository(private val dao: ProjectDao) {
+
+    val activeProjectsFlow: Flow<List<ProjectDocument>> = dao.observeActiveProjects().map { list ->
+        list.mapNotNull { entity ->
+            runCatching {
+                ProjectJsonCodec.decode(entity.documentJson).let { doc ->
+                    doc.copy(
+                        metadata = doc.metadata.copy(
+                            isArchived = entity.isArchived,
+                            hasRecoverySnapshot = entity.recoveryJson != null,
+                            estimatedBytes = entity.documentJson.toByteArray().size.toLong()
+                        )
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+
+    val archivedProjectsFlow: Flow<List<ProjectDocument>> = dao.observeArchivedProjects().map { list ->
+        list.mapNotNull { entity ->
+            runCatching {
+                ProjectJsonCodec.decode(entity.documentJson).let { doc ->
+                    doc.copy(
+                        metadata = doc.metadata.copy(
+                            isArchived = true,
+                            hasRecoverySnapshot = entity.recoveryJson != null,
+                            estimatedBytes = entity.documentJson.toByteArray().size.toLong()
+                        )
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+
+    suspend fun validateName(name: String, excludeProjectId: String? = null): NameValidationResult {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return NameValidationResult.Invalid("Project name cannot be empty.")
+        if (trimmed.length > 64) return NameValidationResult.Invalid("Project name must be 64 characters or fewer.")
+        val forbiddenChars = charArrayOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
+        if (trimmed.any { it in forbiddenChars }) {
+            return NameValidationResult.Invalid("Name cannot contain / \\ : * ? \" < > | characters.")
+        }
+        val existing = dao.findByName(trimmed)
+        if (existing != null && existing.id != excludeProjectId) {
+            var counter = 2
+            var candidate = "$trimmed ($counter)"
+            while (dao.findByName(candidate) != null) {
+                counter++
+                candidate = "$trimmed ($counter)"
+            }
+            return NameValidationResult.Conflict(candidate)
+        }
+        return NameValidationResult.Valid
+    }
+
+    suspend fun createProject(
+        name: String,
+        type: ProjectType,
+        canvas2D: Canvas2DConfig,
+        config3D: Scene3DConfig
+    ): ProjectDocument {
+        val now = System.currentTimeMillis()
+        val id = UUID.randomUUID().toString()
+
+        val initial3DState = if (type.is3D) {
+            val starterObjects = if (config3D.starterPrimitive != null) {
+                listOf(
+                    SceneObject3D(
+                        id = "obj_starter_1",
+                        name = config3D.starterPrimitive.label,
+                        kind = ObjectKind3D.MESH,
+                        primitiveType = config3D.starterPrimitive,
+                        paramA = config3D.starterPrimitive.defaultParamA,
+                        paramB = config3D.starterPrimitive.defaultParamB
+                    )
+                )
+            } else {
+                emptyList()
+            }
+            Workspace3DDocument(
+                objects = starterObjects,
+                showGrid = config3D.showGrid,
+                showAxes = config3D.showAxes,
+                camera = Camera3DState(projection = config3D.startupViewportMode)
+            )
+        } else {
+            Workspace3DDocument()
+        }
+
+        val initial2DState = if (!type.is3D) {
+            Workspace2DDocument(
+                showGrid = canvas2D.backgroundMode == CanvasBackgroundMode.GRID_PREVIEW || canvas2D.backgroundMode == CanvasBackgroundMode.TRANSPARENT_CHECKER
+            )
+        } else {
+            Workspace2DDocument()
+        }
+
+        val summaryDims = if (type.is3D) {
+            config3D.units.label
+        } else {
+            "${canvas2D.widthPx}×${canvas2D.heightPx}"
+        }
+        val itemCount = if (type.is3D) initial3DState.objects.size else initial2DState.frames.firstOrNull()?.layers?.size ?: 1
+
+        val doc = ProjectDocument(
+            metadata = ProjectMetadata(
+                id = id,
+                name = name.trim(),
+                type = type,
+                createdAt = now,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isArchived = false,
+                summaryDims = summaryDims,
+                itemCount = itemCount
+            ),
+            canvas2D = canvas2D,
+            state2D = initial2DState,
+            config3D = config3D,
+            state3D = initial3DState
+        )
+        val json = ProjectJsonCodec.encode(doc)
+        dao.upsert(
+            ProjectEntity(
+                id = id,
+                name = doc.metadata.name,
+                typeName = type.name,
+                createdAt = now,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isArchived = false,
+                summaryDims = summaryDims,
+                itemCount = itemCount,
+                documentJson = json
+            )
+        )
+        return doc.copy(metadata = doc.metadata.copy(estimatedBytes = json.toByteArray().size.toLong()))
+    }
+
+    suspend fun getProjectById(id: String): ProjectDocument? {
+        val entity = dao.getById(id) ?: return null
+        return runCatching {
+            ProjectJsonCodec.decode(entity.documentJson).let { doc ->
+                doc.copy(
+                    metadata = doc.metadata.copy(
+                        isArchived = entity.isArchived,
+                        hasRecoverySnapshot = entity.recoveryJson != null,
+                        estimatedBytes = entity.documentJson.toByteArray().size.toLong()
+                    )
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun markOpened(id: String) {
+        val entity = dao.getById(id) ?: return
+        val now = System.currentTimeMillis()
+        val decoded = runCatching { ProjectJsonCodec.decode(entity.documentJson) }.getOrNull() ?: return
+        val updatedDoc = decoded.copy(metadata = decoded.metadata.copy(lastOpenedAt = now))
+        dao.upsert(entity.copy(lastOpenedAt = now, documentJson = ProjectJsonCodec.encode(updatedDoc)))
+    }
+
+    suspend fun saveProject(doc: ProjectDocument): ProjectDocument {
+        val now = System.currentTimeMillis()
+        val itemCount = if (doc.metadata.type.is3D) {
+            doc.state3D.objects.size
+        } else {
+            doc.state2D.frames.firstOrNull()?.layers?.size ?: 1
+        }
+        val summaryDims = if (doc.metadata.type.is3D) {
+            doc.config3D.units.label
+        } else {
+            "${doc.canvas2D.widthPx}×${doc.canvas2D.heightPx}"
+        }
+        val updated = doc.copy(
+            metadata = doc.metadata.copy(
+                modifiedAt = now,
+                summaryDims = summaryDims,
+                itemCount = itemCount,
+                hasRecoverySnapshot = false
+            )
+        )
+        val json = ProjectJsonCodec.encode(updated)
+        dao.upsert(
+            ProjectEntity(
+                id = updated.metadata.id,
+                name = updated.metadata.name,
+                typeName = updated.metadata.type.name,
+                createdAt = updated.metadata.createdAt,
+                modifiedAt = now,
+                lastOpenedAt = updated.metadata.lastOpenedAt,
+                isArchived = updated.metadata.isArchived,
+                summaryDims = summaryDims,
+                itemCount = itemCount,
+                documentJson = json,
+                recoveryJson = null,
+                recoveryTimestamp = null
+            )
+        )
+        return updated.copy(metadata = updated.metadata.copy(estimatedBytes = json.toByteArray().size.toLong()))
+    }
+
+    suspend fun saveRecoverySnapshot(doc: ProjectDocument) {
+        val json = ProjectJsonCodec.encode(doc)
+        dao.updateRecovery(doc.metadata.id, json, System.currentTimeMillis())
+    }
+
+    suspend fun getRecoveryCandidates(): List<ProjectDocument> {
+        return dao.getProjectsWithRecovery().mapNotNull { entity ->
+            val recJson = entity.recoveryJson ?: return@mapNotNull null
+            runCatching {
+                ProjectJsonCodec.decode(recJson).let { doc ->
+                    doc.copy(metadata = doc.metadata.copy(hasRecoverySnapshot = true))
+                }
+            }.getOrNull()
+        }
+    }
+
+    suspend fun discardRecoverySnapshot(id: String) {
+        dao.updateRecovery(id, null, null)
+    }
+
+    suspend fun renameProject(id: String, newName: String) {
+        val entity = dao.getById(id) ?: return
+        val doc = ProjectJsonCodec.decode(entity.documentJson)
+        val now = System.currentTimeMillis()
+        val updatedDoc = doc.copy(metadata = doc.metadata.copy(name = newName.trim(), modifiedAt = now))
+        dao.upsert(
+            entity.copy(
+                name = newName.trim(),
+                modifiedAt = now,
+                documentJson = ProjectJsonCodec.encode(updatedDoc)
+            )
+        )
+    }
+
+    suspend fun duplicateProject(sourceId: String, newName: String): ProjectDocument? {
+        val entity = dao.getById(sourceId) ?: return null
+        val sourceDoc = ProjectJsonCodec.decode(entity.documentJson)
+        val now = System.currentTimeMillis()
+        val newId = UUID.randomUUID().toString()
+        val copyDoc = sourceDoc.copy(
+            metadata = sourceDoc.metadata.copy(
+                id = newId,
+                name = newName.trim(),
+                createdAt = now,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isArchived = false,
+                hasRecoverySnapshot = false
+            )
+        )
+        val json = ProjectJsonCodec.encode(copyDoc)
+        dao.upsert(
+            ProjectEntity(
+                id = newId,
+                name = copyDoc.metadata.name,
+                typeName = copyDoc.metadata.type.name,
+                createdAt = now,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isArchived = false,
+                summaryDims = copyDoc.metadata.summaryDims,
+                itemCount = copyDoc.metadata.itemCount,
+                documentJson = json
+            )
+        )
+        return copyDoc
+    }
+
+    suspend fun archiveProject(id: String, archived: Boolean) {
+        dao.setArchived(id, archived, System.currentTimeMillis())
+    }
+
+    suspend fun deleteProject(id: String) {
+        dao.deleteById(id)
+    }
+
+    suspend fun importNativeProject(doc: ProjectDocument, replaceExistingId: String?): ProjectDocument {
+        val now = System.currentTimeMillis()
+        val targetId = replaceExistingId ?: UUID.randomUUID().toString()
+        val finalName = if (replaceExistingId != null) doc.metadata.name else {
+            when (val res = validateName(doc.metadata.name)) {
+                is NameValidationResult.Conflict -> res.suggestedAlternative
+                else -> doc.metadata.name
+            }
+        }
+        val imported = doc.copy(
+            metadata = doc.metadata.copy(
+                id = targetId,
+                name = finalName,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isArchived = false,
+                hasRecoverySnapshot = false
+            )
+        )
+        val json = ProjectJsonCodec.encode(imported)
+        dao.upsert(
+            ProjectEntity(
+                id = targetId,
+                name = imported.metadata.name,
+                typeName = imported.metadata.type.name,
+                createdAt = imported.metadata.createdAt,
+                modifiedAt = now,
+                lastOpenedAt = now,
+                isArchived = false,
+                summaryDims = imported.metadata.summaryDims,
+                itemCount = imported.metadata.itemCount,
+                documentJson = json
+            )
+        )
+        return imported
+    }
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Heaven Studio</string>
+    <string name="brand_wordmark">HEAVEN STUDIO</string>
+    <string name="my_projects">My Projects</string>
+    <string name="create_new_project">Create New Project</string>
+    <string name="import_project">Import Project</string>
+    <string name="archive_projects">Archive Projects</string>
+    <string name="settings_title">Settings</string>
+    <string name="search_projects_hint">Search projects by name or type…</string>
+    <string name="search_tools_hint">Search tools, primitives, modifiers, commands…</string>
+    <string name="help_shortcuts_title">Help &amp; Shortcuts</string>
+    <string name="export_project_title">Export Project</string>
+    <string name="empty_library_title">Your local workspace is empty</string>
+    <string name="empty_library_subtitle">Create a blank 2D or 3D project to start designing from scratch, or open the import flow to inspect a local file.</string>
+</resources>
