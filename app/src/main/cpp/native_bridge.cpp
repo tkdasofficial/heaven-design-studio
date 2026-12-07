@@ -1,0 +1,359 @@
+#include "studio_renderer.h"
+
+#include <android/native_window_jni.h>
+#include <jni.h>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace {
+
+heaven::StudioRenderer* fromHandle(jlong handle) {
+    return reinterpret_cast<heaven::StudioRenderer*>(static_cast<uintptr_t>(handle));
+}
+
+std::string jstringToStdString(JNIEnv* env, jstring jstr) {
+    if (!jstr) return {};
+    const char* chars = env->GetStringUTFChars(jstr, nullptr);
+    if (!chars) return {};
+    std::string out(chars);
+    env->ReleaseStringUTFChars(jstr, chars);
+    return out;
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeCreate(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/
+) {
+    auto* renderer = new heaven::StudioRenderer();
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(renderer));
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeDestroy(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* renderer = fromHandle(handle);
+    if (!renderer) return;
+    renderer->shutdown();
+    delete renderer;
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceAvailable(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jobject surface
+) {
+    auto* renderer = fromHandle(handle);
+    if (!renderer || !surface) return;
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+    if (window) {
+        renderer->setSurface(window);
+        ANativeWindow_release(window);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceDestroyed(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* renderer = fromHandle(handle);
+    if (renderer) renderer->clearSurface();
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceResized(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jint width,
+    jint height
+) {
+    auto* renderer = fromHandle(handle);
+    if (renderer) renderer->onViewportResized(width, height);
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeSetPaused(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle,
+    jboolean paused
+) {
+    auto* renderer = fromHandle(handle);
+    if (renderer) renderer->setPaused(paused == JNI_TRUE);
+}
+
+JNIEXPORT jbooleanArray JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeFindMissingMeshes(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jobjectArray signatures
+) {
+    auto* renderer = fromHandle(handle);
+    jsize count = signatures ? env->GetArrayLength(signatures) : 0;
+    jbooleanArray result = env->NewBooleanArray(count);
+    if (!renderer || count <= 0) return result;
+
+    std::vector<std::string> sigVec;
+    sigVec.reserve(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+        auto jstr = static_cast<jstring>(env->GetObjectArrayElement(signatures, i));
+        sigVec.push_back(jstringToStdString(env, jstr));
+        if (jstr) env->DeleteLocalRef(jstr);
+    }
+
+    std::vector<bool> missing = renderer->findMissingMeshes(sigVec);
+    std::vector<jboolean> jbools(static_cast<size_t>(count), JNI_FALSE);
+    for (jsize i = 0; i < count; ++i) {
+        jbools[static_cast<size_t>(i)] = missing[static_cast<size_t>(i)] ? JNI_TRUE : JNI_FALSE;
+    }
+    env->SetBooleanArrayRegion(result, 0, count, jbools.data());
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jstring signature,
+    jfloatArray vertices,
+    jfloatArray normals,
+    jfloatArray vertexColors,
+    jshortArray triIndices,
+    jshortArray wireIndices
+) {
+    auto* renderer = fromHandle(handle);
+    if (!renderer || !signature || !vertices || !normals) return;
+
+    heaven::PendingMeshData data;
+    data.signature = jstringToStdString(env, signature);
+
+    jsize vLen = env->GetArrayLength(vertices);
+    jsize vCount = vLen / 3;
+    if (vCount <= 0) return;
+
+    data.vertices.resize(static_cast<size_t>(vCount) * 3);
+    env->GetFloatArrayRegion(vertices, 0, vCount * 3, data.vertices.data());
+
+    jsize nLen = env->GetArrayLength(normals);
+    data.normals.resize(static_cast<size_t>(vCount) * 3, 0.0f);
+    if (nLen >= vCount * 3) {
+        env->GetFloatArrayRegion(normals, 0, vCount * 3, data.normals.data());
+    } else {
+        for (jsize i = 0; i < vCount; ++i) {
+            data.normals[static_cast<size_t>(i) * 3 + 1] = 1.0f;
+        }
+    }
+
+    data.colors.resize(static_cast<size_t>(vCount) * 4, 0xFF);
+    if (vertexColors) {
+        jsize cLen = env->GetArrayLength(vertexColors);
+        if (cLen >= vCount * 3) {
+            std::vector<float> vcTmp(static_cast<size_t>(vCount) * 3);
+            env->GetFloatArrayRegion(vertexColors, 0, vCount * 3, vcTmp.data());
+            for (jsize i = 0; i < vCount; ++i) {
+                size_t s = static_cast<size_t>(i) * 3;
+                size_t d = static_cast<size_t>(i) * 4;
+                auto toByte = [](float f) -> uint8_t {
+                    if (!std::isfinite(f)) return 255;
+                    float clamped = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+                    return static_cast<uint8_t>(clamped * 255.0f + 0.5f);
+                };
+                data.colors[d] = toByte(vcTmp[s]);
+                data.colors[d + 1] = toByte(vcTmp[s + 1]);
+                data.colors[d + 2] = toByte(vcTmp[s + 2]);
+                data.colors[d + 3] = 255;
+            }
+        }
+    }
+
+    if (triIndices) {
+        jsize tLen = env->GetArrayLength(triIndices);
+        if (tLen > 0) {
+            data.triIndices.resize(static_cast<size_t>(tLen));
+            env->GetShortArrayRegion(triIndices, 0, tLen, reinterpret_cast<jshort*>(data.triIndices.data()));
+        }
+    }
+
+    if (wireIndices) {
+        jsize wLen = env->GetArrayLength(wireIndices);
+        if (wLen > 0) {
+            data.wireIndices.resize(static_cast<size_t>(wLen));
+            env->GetShortArrayRegion(wireIndices, 0, wLen, reinterpret_cast<jshort*>(data.wireIndices.data()));
+        }
+    }
+
+    renderer->queueMeshUpload(std::move(data));
+}
+
+JNIEXPORT void JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jlong sequence,
+    jint qualityTier,
+    jint displayMode,
+    jfloat resolutionScale,
+    jfloat bgR,
+    jfloat bgG,
+    jfloat bgB,
+    jfloatArray viewMatrix,
+    jfloatArray projMatrix,
+    jfloat eyeX,
+    jfloat eyeY,
+    jfloat eyeZ,
+    jfloat targetRelX,
+    jfloat targetRelY,
+    jfloat targetRelZ,
+    jdouble targetWorldX,
+    jdouble targetWorldZ,
+    jdouble originX,
+    jdouble originY,
+    jdouble originZ,
+    jdouble camDistance,
+    jfloat keyDirX,
+    jfloat keyDirY,
+    jfloat keyDirZ,
+    jfloat ambientStrength,
+    jboolean showGrid,
+    jboolean showAxes,
+    jboolean showGizmo,
+    jfloat gizmoX,
+    jfloat gizmoY,
+    jfloat gizmoZ,
+    jfloat gizmoScale,
+    jint meshCacheLimit,
+    jobjectArray batchMeshSigs,
+    jintArray batchIntParams,
+    jint batchIntStride,
+    jfloatArray batchFloatParams,
+    jint batchFloatStride,
+    jfloatArray instanceMatrices,
+    jint instanceMatricesFloatCount
+) {
+    auto* renderer = fromHandle(handle);
+    if (!renderer || !viewMatrix || !projMatrix) return;
+
+    heaven::RenderFramePacket packet;
+    packet.sequence = static_cast<uint64_t>(sequence);
+    packet.qualityTier = qualityTier;
+    packet.displayMode = displayMode;
+    packet.resolutionScale = resolutionScale;
+    packet.bgR = bgR;
+    packet.bgG = bgG;
+    packet.bgB = bgB;
+
+    env->GetFloatArrayRegion(viewMatrix, 0, 16, packet.viewMatrix);
+    env->GetFloatArrayRegion(projMatrix, 0, 16, packet.projMatrix);
+
+    packet.cameraEyeRel[0] = eyeX;
+    packet.cameraEyeRel[1] = eyeY;
+    packet.cameraEyeRel[2] = eyeZ;
+    packet.cameraTargetRel[0] = targetRelX;
+    packet.cameraTargetRel[1] = targetRelY;
+    packet.cameraTargetRel[2] = targetRelZ;
+    packet.cameraTargetWorldX = targetWorldX;
+    packet.cameraTargetWorldZ = targetWorldZ;
+    packet.originX = originX;
+    packet.originY = originY;
+    packet.originZ = originZ;
+    packet.cameraDistance = camDistance;
+
+    packet.keyLightDir[0] = keyDirX;
+    packet.keyLightDir[1] = keyDirY;
+    packet.keyLightDir[2] = keyDirZ;
+    packet.ambientStrength = ambientStrength;
+
+    packet.showGrid = (showGrid == JNI_TRUE);
+    packet.showAxes = (showAxes == JNI_TRUE);
+    packet.showGizmo = (showGizmo == JNI_TRUE);
+    packet.gizmoPos[0] = gizmoX;
+    packet.gizmoPos[1] = gizmoY;
+    packet.gizmoPos[2] = gizmoZ;
+    packet.gizmoScale = gizmoScale;
+    packet.meshCacheLimit = meshCacheLimit;
+
+    if (instanceMatrices && instanceMatricesFloatCount > 0) {
+        packet.instanceMatrices.resize(static_cast<size_t>(instanceMatricesFloatCount));
+        env->GetFloatArrayRegion(instanceMatrices, 0, instanceMatricesFloatCount, packet.instanceMatrices.data());
+    }
+
+    jsize batchCount = batchMeshSigs ? env->GetArrayLength(batchMeshSigs) : 0;
+    if (batchCount > 0 && batchIntParams && batchFloatParams && batchIntStride >= 3 && batchFloatStride >= 15) {
+        std::vector<jint> intBuf(static_cast<size_t>(batchCount) * batchIntStride);
+        std::vector<jfloat> floatBuf(static_cast<size_t>(batchCount) * batchFloatStride);
+        env->GetIntArrayRegion(batchIntParams, 0, batchCount * batchIntStride, intBuf.data());
+        env->GetFloatArrayRegion(batchFloatParams, 0, batchCount * batchFloatStride, floatBuf.data());
+
+        packet.batches.reserve(static_cast<size_t>(batchCount));
+        for (jsize i = 0; i < batchCount; ++i) {
+            auto jSig = static_cast<jstring>(env->GetObjectArrayElement(batchMeshSigs, i));
+            std::string sig = jstringToStdString(env, jSig);
+            if (jSig) env->DeleteLocalRef(jSig);
+
+            size_t iBase = static_cast<size_t>(i) * batchIntStride;
+            size_t fBase = static_cast<size_t>(i) * batchFloatStride;
+            int32_t flags = intBuf[iBase + 2];
+
+            heaven::RenderBatchCommand cmd;
+            cmd.meshSignature = std::move(sig);
+            cmd.instanceCount = intBuf[iBase];
+            cmd.matrixFloatOffset = static_cast<uint32_t>(intBuf[iBase + 1]);
+
+            cmd.baseColorR = floatBuf[fBase + 0];
+            cmd.baseColorG = floatBuf[fBase + 1];
+            cmd.baseColorB = floatBuf[fBase + 2];
+            cmd.alpha = floatBuf[fBase + 3];
+            cmd.metallic = floatBuf[fBase + 4];
+            cmd.roughness = floatBuf[fBase + 5];
+            cmd.emissionR = floatBuf[fBase + 6];
+            cmd.emissionG = floatBuf[fBase + 7];
+            cmd.emissionB = floatBuf[fBase + 8];
+            cmd.useVertexColor = floatBuf[fBase + 9];
+            cmd.wireR = floatBuf[fBase + 10];
+            cmd.wireG = floatBuf[fBase + 11];
+            cmd.wireB = floatBuf[fBase + 12];
+            cmd.wireA = floatBuf[fBase + 13];
+
+            cmd.drawTriangles = (flags & (1 << 0)) != 0;
+            cmd.isTransparent = (flags & (1 << 1)) != 0;
+            cmd.doubleSided = (flags & (1 << 2)) != 0;
+            cmd.castShadows = (flags & (1 << 3)) != 0;
+            cmd.drawWire = (flags & (1 << 4)) != 0;
+            cmd.drawPoints = (flags & (1 << 5)) != 0;
+            cmd.drawNormals = (flags & (1 << 6)) != 0;
+
+            packet.batches.push_back(std::move(cmd));
+        }
+    }
+
+    renderer->submitFrame(std::move(packet));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeHasPresentedFirstFrame(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* renderer = fromHandle(handle);
+    return (renderer && renderer->hasPresentedFirstFrame()) ? JNI_TRUE : JNI_FALSE;
+}
+
+} // extern "C"

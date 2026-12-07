@@ -12,9 +12,9 @@ import com.heaven.design.studio.android.data.local.ProjectRepository
 import com.heaven.design.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.design.studio.android.domain.model.*
 import com.heaven.design.studio.android.engine3d.AdaptiveScalabilityConfig
-import com.heaven.design.studio.android.engine3d.FilamentMaterialCatalog
 import com.heaven.design.studio.android.engine3d.LodTier
 import com.heaven.design.studio.android.engine3d.Math3D
+import com.heaven.design.studio.android.engine3d.NativeRendererBridge
 import com.heaven.design.studio.android.engine3d.OfflineReconstructionEngine
 import com.heaven.design.studio.android.engine3d.PrimitiveMeshGenerator
 import com.heaven.design.studio.android.engine3d.Vec3
@@ -249,7 +249,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 for (i in 0 until preloadCount) {
                     PrimitiveMeshGenerator.generateForObject(objs[i], segCap, LodTier.LOD0_HIGH)
                 }
-                FilamentMaterialCatalog.prewarmPayloadsAsync()
+                NativeRendererBridge.prewarmAsync()
             }
         }
     }
@@ -267,7 +267,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     for (i in 0 until preloadCount) {
                         PrimitiveMeshGenerator.generateForObject(objs[i], segCap, LodTier.LOD0_HIGH)
                     }
-                    FilamentMaterialCatalog.prewarmPayloadsAsync()
+                    NativeRendererBridge.prewarmAsync()
                 }
             }
             applyOpenedDocument(doc, settings, isNarrowLandscape)

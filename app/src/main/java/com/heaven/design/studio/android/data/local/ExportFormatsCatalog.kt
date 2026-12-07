@@ -70,8 +70,10 @@ object ExportFormatsCatalog {
         ExportFormatSpec("img_seq", "Image Sequence (PNG)", "png", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, false, "Per-frame PNG image sequence (batch render engine planned).")
     )
 
-    val supported3DImportExtensions = setOf("glb", "gltf", "obj", "fbx", "stl", "ply", "usd", "usdz", "3mf", "dae", "abc", "blend")
-    val supported2DImportExtensions = setOf("png", "jpg", "jpeg", "webp", "svg", "bmp", "tiff", "tif", "tga", "exr", "psd")
-    val supportedAnimImportExtensions = setOf("bvh", "gif", "mp4")
+    val supported3DImportExtensions = setOf("obj", "stl", "ply", "glb", "gltf")
+    val planned3DImportExtensions = setOf("fbx", "usd", "usdz", "3mf", "dae", "abc", "blend")
+    val supported2DImportExtensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
+    val planned2DImportExtensions = setOf("svg", "tiff", "tif", "tga", "exr", "psd")
+    val plannedAnimImportExtensions = setOf("bvh", "mp4")
     val supportedProjectExtensions = setOf("hstudio", "json")
 }

@@ -7,7 +7,7 @@ import android.util.Log
 import com.heaven.design.studio.android.BuildConfig
 import com.heaven.design.studio.android.data.local.HeavenStudioDatabase
 import com.heaven.design.studio.android.domain.model.DeviceCapabilities
-import com.heaven.design.studio.android.engine3d.FilamentMaterialCatalog
+import com.heaven.design.studio.android.engine3d.NativeRendererBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,7 +30,7 @@ object PerformanceDiagnostics {
     private val lastProjectCreateMs = AtomicLong(-1L)
     private val last2DOpenMs = AtomicLong(-1L)
     private val last3DOpenMs = AtomicLong(-1L)
-    private val lastFilamentInitMs = AtomicLong(-1L)
+    private val lastNativeRendererInitMs = AtomicLong(-1L)
     private val last3DFirstFrameMs = AtomicLong(-1L)
     private val mainThreadViolationCount = AtomicLong(0L)
 
@@ -40,7 +40,7 @@ object PerformanceDiagnostics {
         val lastProjectCreateMs: Long,
         val last2DOpenMs: Long,
         val last3DOpenMs: Long,
-        val lastFilamentInitMs: Long,
+        val lastNativeRendererInitMs: Long,
         val last3DFirstFrameMs: Long,
         val mainThreadViolations: Long
     )
@@ -71,15 +71,15 @@ object PerformanceDiagnostics {
     }
 
     /**
-     * Kicks off background warm-up for native Filament shader payloads, device capability inspection,
+     * Kicks off background warm-up for native C++ OpenGL ES 3.0 renderer library, device capability inspection,
      * and Room database instance preparation without touching the Main thread.
      */
     fun prewarmAppInBackground(appContext: Context) {
         if (!prewarmStarted.compareAndSet(false, true)) return
         val safeContext = appContext.applicationContext
         prewarmScope.launch(Dispatchers.Default) {
-            val shaderSpan = startSpan("Startup.PrewarmFilamentMaterials")
-            runCatching { FilamentMaterialCatalog.prewarmPayloads() }
+            val shaderSpan = startSpan("Startup.PrewarmNativeRenderer")
+            runCatching { NativeRendererBridge.ensureNativeLoaded() }
             endSpan(shaderSpan)
         }
         prewarmScope.launch(Dispatchers.IO) {
@@ -125,9 +125,9 @@ object PerformanceDiagnostics {
         logDebug("Metric.Workspace3DOpen=${ms}ms")
     }
 
-    fun recordFilamentInitDuration(ms: Long) {
-        lastFilamentInitMs.set(ms)
-        logDebug("Metric.FilamentInit=${ms}ms")
+    fun recordNativeRendererInitDuration(ms: Long) {
+        lastNativeRendererInitMs.set(ms)
+        logDebug("Metric.NativeRendererInit=${ms}ms")
     }
 
     fun record3DFirstFrameLatency(ms: Long) {
@@ -139,7 +139,7 @@ object PerformanceDiagnostics {
         lastProjectCreateMs = lastProjectCreateMs.get(),
         last2DOpenMs = last2DOpenMs.get(),
         last3DOpenMs = last3DOpenMs.get(),
-        lastFilamentInitMs = lastFilamentInitMs.get(),
+        lastNativeRendererInitMs = lastNativeRendererInitMs.get(),
         last3DFirstFrameMs = last3DFirstFrameMs.get(),
         mainThreadViolations = mainThreadViolationCount.get()
     )
@@ -148,7 +148,7 @@ object PerformanceDiagnostics {
         lastProjectCreateMs.set(-1L)
         last2DOpenMs.set(-1L)
         last3DOpenMs.set(-1L)
-        lastFilamentInitMs.set(-1L)
+        lastNativeRendererInitMs.set(-1L)
         last3DFirstFrameMs.set(-1L)
         mainThreadViolationCount.set(0L)
     }

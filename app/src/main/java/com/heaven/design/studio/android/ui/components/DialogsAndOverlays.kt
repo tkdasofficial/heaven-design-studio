@@ -194,7 +194,7 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
-// S-04: Import Project / File Flow (UI Only + Honest SAF Local File Inspection)
+// S-04: Import Project / File Flow (Local SAF File Inspection & Offline Import)
 @Composable
 fun ImportFlowDialog(
     state: ImportFlowUiState,
@@ -226,7 +226,7 @@ fun ImportFlowDialog(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.FileOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text("Import Project / File", style = MaterialTheme.typography.titleLarge)
-                        CapabilityBadge("UI Flow / Local Inspection", isWarning = true)
+                        CapabilityBadge("Offline Local Import", isWarning = false)
                     }
                     StudioIconButton(Icons.Outlined.Close, "Close Import", "import_close_button", onDismiss)
                 }
@@ -257,6 +257,7 @@ fun ImportFlowDialog(
                     ) {
                         Button(
                             onClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                            enabled = !state.isInspecting && state.uiState != ImportUiState.IMPORTING,
                             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("import_browse_files_button")
                         ) {
                             Icon(Icons.Outlined.FolderOpen, contentDescription = null)
@@ -264,23 +265,27 @@ fun ImportFlowDialog(
                             Text("Browse Local Files")
                         }
 
-                        when (state.uiState) {
+                        if (state.isInspecting) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Text("Inspecting selected file…", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        } else when (state.uiState) {
                             ImportUiState.NO_FILE_SELECTED -> {
                                 Text(
-                                    "Select a local .hstudio project file or inspect a 3D model, 2D image, or animation file for compatibility.",
+                                    if (state.category == ImportCategory.PROJECT_FILE) {
+                                        "Select a local .hstudio or .json project archive to restore all layers, 3D geometry, materials, and keyframes."
+                                    } else {
+                                        "Select a 3D mesh (.obj, .stl, .ply, .glb, .gltf) or a 2D image (.png, .jpg, .webp, .bmp, .gif) to import directly into a new editable project."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    "Note: No preloaded sample assets or external asset packs are bundled in this build.",
-                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             ImportUiState.IMPORTING -> {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                    Text("Inspecting and importing local project…", style = MaterialTheme.typography.bodyMedium)
+                                    Text("Importing asset into local project library…", style = MaterialTheme.typography.bodyMedium)
                                 }
                             }
                             ImportUiState.COMPLETED -> {
@@ -344,10 +349,10 @@ fun ImportFlowDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("Format Compatibility Reference", style = MaterialTheme.typography.titleSmall)
-                        FormatRefBlock("Native Project (Supported Now)", ".hstudio (HEAVEN DESIGN STUDIO JSON project archive)")
-                        FormatRefBlock("3D Models (Engine Planned)", "GLB, GLTF, OBJ (geometry-only), FBX, STL (3D-print), PLY, USD, USDZ, 3MF, DAE, ABC, BLEND")
-                        FormatRefBlock("2D Images (Engine Planned)", "PNG, JPG/JPEG, WebP, SVG, BMP, TIFF, TGA, EXR, PSD")
-                        FormatRefBlock("Animation / Motion (Planned)", "FBX Anim, GLTF Anim, BVH, Alembic, GIF, MP4, Image Sequence")
+                        FormatRefBlock("Native Projects (Supported)", ".hstudio, .json (HEAVEN DESIGN STUDIO archive)")
+                        FormatRefBlock("3D Models (Supported)", "OBJ, STL (ASCII & Binary), PLY (ASCII), GLB, self-contained GLTF")
+                        FormatRefBlock("2D Images (Supported)", "PNG, JPG / JPEG, WebP, BMP, GIF (creates an editable 2D canvas project)")
+                        FormatRefBlock("Planned (Not Yet Supported)", "FBX, BLEND, USD / USDZ, 3MF, DAE, ABC, SVG, PSD, TIFF, EXR, TGA, BVH, MP4")
                     }
                 }
 
@@ -360,14 +365,14 @@ fun ImportFlowDialog(
                     if (state.uiState == ImportUiState.COMPLETED && state.importedProjectId != null) {
                         Button(
                             onClick = { onOpenImported(state.importedProjectId) },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("import_open_project_button")
                         ) {
                             Text("Open Imported Project")
                         }
                     } else {
                         Button(
                             onClick = onImportClick,
-                            enabled = state.uiState == ImportUiState.READY || state.uiState == ImportUiState.COMPATIBILITY_WARNING,
+                            enabled = !state.isInspecting && (state.uiState == ImportUiState.READY || state.uiState == ImportUiState.COMPATIBILITY_WARNING),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("import_execute_button")
                         ) {
                             Text("Import")
@@ -400,7 +405,7 @@ fun ExportDialog(
     val fmt = state.selectedFormat
     val createDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(
-            if (fmt.id == "png") "image/png" else "application/json"
+            if (fmt.id == "png") "image/png" else "application/octet-stream"
         )
     ) { uri ->
         if (uri != null) onExportNativeUri(uri)

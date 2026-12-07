@@ -1,0 +1,1355 @@
+#include "studio_renderer.h"
+
+#include <android/log.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+
+#define LOG_TAG "HeavenRenderer"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+namespace heaven {
+
+namespace {
+
+constexpr const char* kPbrVertexSrc = R"(#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec4 aModelCol0;
+layout(location = 4) in vec4 aModelCol1;
+layout(location = 5) in vec4 aModelCol2;
+layout(location = 6) in vec4 aModelCol3;
+
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform mat4 uLightSpaceMatrix;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec4 vVertexColor;
+out vec4 vLightSpacePos;
+
+void main() {
+    mat4 model = mat4(aModelCol0, aModelCol1, aModelCol2, aModelCol3);
+    vec4 worldPos = model * vec4(aPos, 1.0);
+    vWorldPos = worldPos.xyz;
+
+    mat3 m3 = mat3(model);
+    float det = determinant(m3);
+    mat3 normalMat = abs(det) > 1e-8 ? transpose(inverse(m3)) : m3;
+    vec3 n = normalMat * aNormal;
+    float nLen = length(n);
+    vWorldNormal = nLen > 1e-5 ? (n / nLen) : vec3(0.0, 1.0, 0.0);
+
+    vVertexColor = aColor;
+    vLightSpacePos = uLightSpaceMatrix * worldPos;
+    gl_Position = uProj * uView * worldPos;
+}
+)";
+
+constexpr const char* kPbrFragmentSrc = R"(#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec4 vVertexColor;
+in vec4 vLightSpacePos;
+
+uniform vec3 uCameraPos;
+uniform vec3 uKeyLightDir;
+uniform vec3 uKeyLightColor;
+uniform vec3 uFillLightDir;
+uniform vec3 uFillLightColor;
+uniform vec3 uRimLightDir;
+uniform vec3 uRimLightColor;
+uniform float uAmbientStrength;
+
+uniform int uShadowsEnabled;
+uniform sampler2D uShadowMap;
+uniform vec2 uShadowTexelSize;
+
+uniform vec4 uBaseColorFactor;
+uniform float uMetallic;
+uniform float uRoughness;
+uniform vec3 uEmissionColor;
+uniform float uUseVertexColor;
+uniform int uDoubleSided;
+
+out vec4 fragColor;
+
+const float PI = 3.14159265359;
+
+float distributionGGX(vec3 N, vec3 H, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float NdotH = max(dot(N, H), 0.0);
+    float NdotH2 = NdotH * NdotH;
+    float denom = (NdotH2 * (a2 - 1.0) + 1.0);
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+float geometrySchlickGGX(float NdotV, float roughness) {
+    float r = (roughness + 1.0);
+    float k = (r * r) * 0.125;
+    return NdotV / max(NdotV * (1.0 - k) + k, 1e-5);
+}
+
+float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
+    float NdotV = max(dot(N, V), 0.0);
+    float NdotL = max(dot(N, L), 0.0);
+    return geometrySchlickGGX(NdotV, roughness) * geometrySchlickGGX(NdotL, roughness);
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 F0) {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 evalDirLight(vec3 N, vec3 V, vec3 lightDirFromLight, vec3 radiance, vec3 albedo, float metallic, float roughness, vec3 F0) {
+    vec3 L = normalize(-lightDirFromLight);
+    float NdotL = max(dot(N, L), 0.0);
+    if (NdotL <= 0.0) return vec3(0.0);
+
+    vec3 H = normalize(V + L);
+    float NDF = distributionGGX(N, H, roughness);
+    float G = geometrySmith(N, V, L, roughness);
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+
+    vec3 num = NDF * G * F;
+    float denom = 4.0 * max(dot(N, V), 0.0) * NdotL + 0.0001;
+    vec3 specular = num / denom;
+
+    vec3 kS = F;
+    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+    return (kD * albedo / PI + specular) * radiance * NdotL;
+}
+
+float computeShadowPCF(vec4 lightSpacePos, vec3 N, vec3 keyDirFromLight) {
+    vec3 projCoords = lightSpacePos.xyz / max(lightSpacePos.w, 1e-5);
+    projCoords = projCoords * 0.5 + 0.5;
+    if (projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0 || projCoords.z > 1.0) {
+        return 1.0;
+    }
+    vec3 L = normalize(-keyDirFromLight);
+    float bias = max(0.0035 * (1.0 - max(dot(N, L), 0.0)), 0.0010);
+    float currentDepth = projCoords.z - bias;
+
+    float lit = 0.0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float pcfDepth = texture(uShadowMap, projCoords.xy + vec2(float(x), float(y)) * uShadowTexelSize).r;
+            lit += (currentDepth <= pcfDepth) ? 1.0 : 0.0;
+        }
+    }
+    return mix(0.28, 1.0, lit / 9.0);
+}
+
+vec3 acesFilmicToneMap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+void main() {
+    vec3 N = normalize(vWorldNormal);
+    if (uDoubleSided == 1 && !gl_FrontFacing) {
+        N = -N;
+    }
+
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    vec3 vcLin = pow(max(vVertexColor.rgb, vec3(0.0)), vec3(2.2));
+    vec3 baseLin = pow(max(uBaseColorFactor.rgb, vec3(0.0)), vec3(2.2));
+    vec3 albedo = baseLin * mix(vec3(1.0), vcLin, clamp(uUseVertexColor, 0.0, 1.0));
+
+    float metallic = clamp(uMetallic, 0.0, 1.0);
+    float roughness = clamp(uRoughness, 0.08, 1.0);
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+
+    float shadowFactor = 1.0;
+    if (uShadowsEnabled == 1) {
+        shadowFactor = computeShadowPCF(vLightSpacePos, N, uKeyLightDir);
+    }
+
+    vec3 Lo = vec3(0.0);
+    Lo += evalDirLight(N, V, uKeyLightDir, uKeyLightColor, albedo, metallic, roughness, F0) * shadowFactor;
+    Lo += evalDirLight(N, V, uFillLightDir, uFillLightColor, albedo, metallic, roughness, F0);
+    Lo += evalDirLight(N, V, uRimLightDir, uRimLightColor, albedo, metallic, roughness, F0);
+
+    // Studio Hemisphere IBL diffuse + subtle glossy sky/ground reflection
+    float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 skyIrrad = vec3(0.58, 0.62, 0.70);
+    vec3 groundIrrad = vec3(0.22, 0.22, 0.24);
+    vec3 ambientDiffuse = mix(groundIrrad, skyIrrad, hemi) * albedo * (1.0 - metallic) * uAmbientStrength;
+
+    vec3 R = reflect(-V, N);
+    float reflHemi = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 envSpec = mix(vec3(0.16, 0.17, 0.19), vec3(0.75, 0.80, 0.90), pow(reflHemi, 1.5));
+    vec3 F_env = fresnelSchlick(max(dot(N, V), 0.0), F0);
+    vec3 ambientSpecular = envSpec * F_env * (1.0 - roughness * 0.72) * (0.45 + 0.55 * uAmbientStrength);
+
+    vec3 color = ambientDiffuse + ambientSpecular + Lo + uEmissionColor;
+    color = acesFilmicToneMap(color);
+    color = pow(color, vec3(1.0 / 2.2));
+
+    fragColor = vec4(color, clamp(uBaseColorFactor.a, 0.0, 1.0));
+}
+)";
+
+constexpr const char* kShadowVertexSrc = R"(#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 3) in vec4 aModelCol0;
+layout(location = 4) in vec4 aModelCol1;
+layout(location = 5) in vec4 aModelCol2;
+layout(location = 6) in vec4 aModelCol3;
+
+uniform mat4 uLightSpaceMatrix;
+
+void main() {
+    mat4 model = mat4(aModelCol0, aModelCol1, aModelCol2, aModelCol3);
+    gl_Position = uLightSpaceMatrix * model * vec4(aPos, 1.0);
+}
+)";
+
+constexpr const char* kShadowFragmentSrc = R"(#version 300 es
+precision highp float;
+void main() {
+    // Depth written automatically to depth attachment
+}
+)";
+
+constexpr const char* kUnlitVertexSrc = R"(#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec4 aModelCol0;
+layout(location = 4) in vec4 aModelCol1;
+layout(location = 5) in vec4 aModelCol2;
+layout(location = 6) in vec4 aModelCol3;
+
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform mat4 uModel;
+uniform int uUseInstanceMatrix;
+uniform float uPointSize;
+
+out vec4 vColor;
+
+void main() {
+    mat4 model = (uUseInstanceMatrix == 1)
+        ? mat4(aModelCol0, aModelCol1, aModelCol2, aModelCol3)
+        : uModel;
+    vColor = aColor;
+    gl_PointSize = uPointSize;
+    gl_Position = uProj * uView * model * vec4(aPos, 1.0);
+}
+)";
+
+constexpr const char* kUnlitFragmentSrc = R"(#version 300 es
+precision highp float;
+
+in vec4 vColor;
+
+uniform vec4 uTintColor;
+uniform float uUseVertexColor;
+
+out vec4 fragColor;
+
+void main() {
+    vec4 base = mix(vec4(1.0), vColor, clamp(uUseVertexColor, 0.0, 1.0));
+    vec4 c = uTintColor * base;
+    if (c.a <= 0.002) discard;
+    fragColor = c;
+}
+)";
+
+constexpr const char* kResolveVertexSrc = R"(#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+
+out vec2 vUv;
+
+void main() {
+    vUv = aUv;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+)";
+
+constexpr const char* kResolveFragmentSrc = R"(#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+in vec2 vUv;
+
+uniform sampler2D uSceneTex;
+uniform vec2 uTexelSize;
+uniform int uEnableFxaa;
+
+out vec4 fragColor;
+
+float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+void main() {
+    vec4 center = texture(uSceneTex, vUv);
+    if (uEnableFxaa == 0) {
+        fragColor = center;
+        return;
+    }
+
+    vec3 rgbNW = texture(uSceneTex, vUv + vec2(-1.0, -1.0) * uTexelSize).rgb;
+    vec3 rgbNE = texture(uSceneTex, vUv + vec2( 1.0, -1.0) * uTexelSize).rgb;
+    vec3 rgbSW = texture(uSceneTex, vUv + vec2(-1.0,  1.0) * uTexelSize).rgb;
+    vec3 rgbSE = texture(uSceneTex, vUv + vec2( 1.0,  1.0) * uTexelSize).rgb;
+    vec3 rgbM  = center.rgb;
+
+    float lumaNW = luma(rgbNW);
+    float lumaNE = luma(rgbNE);
+    float lumaSW = luma(rgbSW);
+    float lumaSE = luma(rgbSE);
+    float lumaM  = luma(rgbM);
+
+    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+
+    float contrast = lumaMax - lumaMin;
+    if (contrast < max(0.04, lumaMax * 0.10)) {
+        fragColor = center;
+        return;
+    }
+
+    vec2 dir;
+    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+
+    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * uTexelSize;
+
+    vec3 rgbA = 0.5 * (
+        texture(uSceneTex, vUv + dir * (1.0 / 3.0 - 0.5)).rgb +
+        texture(uSceneTex, vUv + dir * (2.0 / 3.0 - 0.5)).rgb
+    );
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (
+        texture(uSceneTex, vUv + dir * -0.5).rgb +
+        texture(uSceneTex, vUv + dir *  0.5).rgb
+    );
+
+    float lumaB = luma(rgbB);
+    vec3 finalRgb = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+    fragColor = vec4(finalRgb, center.a);
+}
+)";
+
+double computeGridStep(double camDist) {
+    double raw = std::max(camDist / 8.0, 1.0);
+    double pow10 = std::pow(10.0, std::floor(std::log10(raw)));
+    if (raw / pow10 >= 5.0) return pow10 * 5.0;
+    if (raw / pow10 >= 2.0) return pow10 * 2.0;
+    return pow10;
+}
+
+uint8_t fadeGridAlpha(float dx, float dz, float invHalfSpan, float baseAlpha) {
+    float r = std::sqrt(dx * dx + dz * dz) * invHalfSpan;
+    float t = std::clamp((r - 0.35f) / 0.65f, 0.0f, 1.0f);
+    float smooth = t * t * (3.0f - 2.0f * t);
+    int a = static_cast<int>(baseAlpha * (1.0f - smooth) * 255.0f + 0.5f);
+    return static_cast<uint8_t>(std::clamp(a, 0, 255));
+}
+
+} // namespace
+
+StudioRenderer::StudioRenderer() {
+    gridPosScratch_.resize(static_cast<size_t>(kGridMaxVerts) * 3, 0.0f);
+    gridColScratch_.resize(static_cast<size_t>(kGridMaxVerts) * 4, 0);
+    running_ = true;
+    thread_ = std::thread(&StudioRenderer::renderLoop, this);
+}
+
+StudioRenderer::~StudioRenderer() {
+    shutdown();
+}
+
+void StudioRenderer::shutdown() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!running_) return;
+        running_ = false;
+        cv_.notify_all();
+    }
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+    if (pendingWindow_) {
+        ANativeWindow_release(pendingWindow_);
+        pendingWindow_ = nullptr;
+    }
+    if (activeWindow_) {
+        ANativeWindow_release(activeWindow_);
+        activeWindow_ = nullptr;
+    }
+}
+
+void StudioRenderer::setSurface(ANativeWindow* window) {
+    if (!window) return;
+    ANativeWindow_acquire(window);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (pendingWindow_) {
+        ANativeWindow_release(pendingWindow_);
+    }
+    pendingWindow_ = window;
+    pendingWidth_ = std::max(1, ANativeWindow_getWidth(window));
+    pendingHeight_ = std::max(1, ANativeWindow_getHeight(window));
+    surfaceChanged_ = true;
+    surfaceClearRequested_ = false;
+    cv_.notify_all();
+}
+
+void StudioRenderer::clearSurface() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (!running_) return;
+    if (pendingWindow_) {
+        ANativeWindow_release(pendingWindow_);
+        pendingWindow_ = nullptr;
+    }
+    surfaceClearRequested_ = true;
+    surfaceChanged_ = true;
+    cv_.notify_all();
+    surfaceSyncCv_.wait(lock, [this]() {
+        return !running_ || (!surfaceClearRequested_ && activeWindow_ == nullptr);
+    });
+}
+
+void StudioRenderer::onViewportResized(int width, int height) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pendingWidth_ = std::max(1, width);
+    pendingHeight_ = std::max(1, height);
+    framePending_ = true;
+    cv_.notify_all();
+}
+
+void StudioRenderer::setPaused(bool paused) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    paused_ = paused;
+    if (!paused) {
+        cv_.notify_all();
+    }
+}
+
+std::vector<bool> StudioRenderer::findMissingMeshes(const std::vector<std::string>& signatures) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<bool> missing(signatures.size(), false);
+    for (size_t i = 0; i < signatures.size(); ++i) {
+        if (knownMeshSigs_.find(signatures[i]) == knownMeshSigs_.end()) {
+            missing[i] = true;
+        }
+    }
+    return missing;
+}
+
+void StudioRenderer::queueMeshUpload(PendingMeshData&& mesh) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (knownMeshSigs_.find(mesh.signature) != knownMeshSigs_.end()) {
+        return;
+    }
+    knownMeshSigs_.insert(mesh.signature);
+    pendingMeshes_.push_back(std::move(mesh));
+    framePending_ = true;
+    cv_.notify_all();
+}
+
+void StudioRenderer::submitFrame(RenderFramePacket&& packet) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    latestFrame_ = std::move(packet);
+    hasLatestFrame_ = true;
+    framePending_ = true;
+    cv_.notify_all();
+}
+
+void StudioRenderer::renderLoop() {
+    while (true) {
+        bool needSurfaceSwap = false;
+        bool needSurfaceClear = false;
+        ANativeWindow* newWindow = nullptr;
+        int targetW = 1;
+        int targetH = 1;
+        bool shouldRender = false;
+        RenderFramePacket frameCopy;
+
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [this]() {
+                return !running_ || surfaceChanged_ || (!paused_ && framePending_ && hasLatestFrame_ && activeWindow_ != nullptr);
+            });
+
+            if (!running_) {
+                break;
+            }
+
+            if (surfaceChanged_) {
+                surfaceChanged_ = false;
+                if (surfaceClearRequested_) {
+                    needSurfaceClear = true;
+                } else if (pendingWindow_ != nullptr) {
+                    newWindow = pendingWindow_;
+                    pendingWindow_ = nullptr;
+                    needSurfaceSwap = true;
+                }
+            }
+
+            targetW = pendingWidth_;
+            targetH = pendingHeight_;
+
+            if (!needSurfaceClear && !paused_ && framePending_ && hasLatestFrame_ &&
+                (activeWindow_ != nullptr || newWindow != nullptr)) {
+                frameCopy = latestFrame_;
+                framePending_ = false;
+                shouldRender = true;
+            }
+        }
+
+        if (needSurfaceClear) {
+            destroyFramebuffers();
+            destroyShadowMap();
+            gl_.destroyWindowSurface();
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (activeWindow_) {
+                    ANativeWindow_release(activeWindow_);
+                    activeWindow_ = nullptr;
+                }
+                surfaceClearRequested_ = false;
+            }
+            surfaceSyncCv_.notify_all();
+            continue;
+        }
+
+        if (needSurfaceSwap && newWindow != nullptr) {
+            if (activeWindow_) {
+                gl_.destroyWindowSurface();
+                ANativeWindow_release(activeWindow_);
+                activeWindow_ = nullptr;
+            }
+            if (gl_.createWindowSurface(newWindow)) {
+                activeWindow_ = newWindow;
+                ensureGlResources();
+            } else {
+                ANativeWindow_release(newWindow);
+                LOGE("Failed to create EGL window surface");
+                continue;
+            }
+        }
+
+        if (!shouldRender || !gl_.hasSurface()) {
+            continue;
+        }
+
+        if (!gl_.makeCurrent()) {
+            continue;
+        }
+
+        if (!ensureGlResources()) {
+            continue;
+        }
+
+        auto t0 = std::chrono::steady_clock::now();
+
+        processPendingMeshes(8, frameCopy.meshCacheLimit);
+
+        int drawW = std::max(1, targetW > 1 ? targetW : gl_.width());
+        int drawH = std::max(1, targetH > 1 ? targetH : gl_.height());
+        ensureFramebuffers(drawW, drawH, frameCopy.resolutionScale, frameCopy.qualityTier);
+
+        renderFrameInternal(frameCopy);
+
+        if (gl_.swapBuffers()) {
+            firstFramePresented_.store(true, std::memory_order_release);
+        }
+
+        auto t1 = std::chrono::steady_clock::now();
+        int64_t elapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+        lastFrameRenderUs_.store(elapsedUs, std::memory_order_release);
+    }
+
+    destroyGlResources();
+    gl_.destroy();
+}
+
+bool StudioRenderer::ensureGlResources() {
+    if (glResourcesReady_) return true;
+
+    if (!pbrShader_.compileAndLink(kPbrVertexSrc, kPbrFragmentSrc, "StudioPBR") ||
+        !shadowShader_.compileAndLink(kShadowVertexSrc, kShadowFragmentSrc, "ShadowDepth") ||
+        !unlitShader_.compileAndLink(kUnlitVertexSrc, kUnlitFragmentSrc, "UnlitLinePoint") ||
+        !resolveShader_.compileAndLink(kResolveVertexSrc, kResolveFragmentSrc, "ResolveFXAA")) {
+        LOGE("Failed to compile one or more OpenGL ES 3.0 shaders");
+        return false;
+    }
+
+    pbrViewLoc_ = pbrShader_.uniformLocation("uView");
+    pbrProjLoc_ = pbrShader_.uniformLocation("uProj");
+    pbrLightSpaceLoc_ = pbrShader_.uniformLocation("uLightSpaceMatrix");
+    pbrCamPosLoc_ = pbrShader_.uniformLocation("uCameraPos");
+    pbrKeyDirLoc_ = pbrShader_.uniformLocation("uKeyLightDir");
+    pbrKeyColLoc_ = pbrShader_.uniformLocation("uKeyLightColor");
+    pbrFillDirLoc_ = pbrShader_.uniformLocation("uFillLightDir");
+    pbrFillColLoc_ = pbrShader_.uniformLocation("uFillLightColor");
+    pbrRimDirLoc_ = pbrShader_.uniformLocation("uRimLightDir");
+    pbrRimColLoc_ = pbrShader_.uniformLocation("uRimLightColor");
+    pbrAmbientLoc_ = pbrShader_.uniformLocation("uAmbientStrength");
+    pbrShadowsEnabledLoc_ = pbrShader_.uniformLocation("uShadowsEnabled");
+    pbrShadowMapLoc_ = pbrShader_.uniformLocation("uShadowMap");
+    pbrShadowTexelLoc_ = pbrShader_.uniformLocation("uShadowTexelSize");
+    pbrBaseColorLoc_ = pbrShader_.uniformLocation("uBaseColorFactor");
+    pbrMetallicLoc_ = pbrShader_.uniformLocation("uMetallic");
+    pbrRoughnessLoc_ = pbrShader_.uniformLocation("uRoughness");
+    pbrEmissionLoc_ = pbrShader_.uniformLocation("uEmissionColor");
+    pbrUseVcLoc_ = pbrShader_.uniformLocation("uUseVertexColor");
+    pbrDoubleSidedLoc_ = pbrShader_.uniformLocation("uDoubleSided");
+
+    shadowLightSpaceLoc_ = shadowShader_.uniformLocation("uLightSpaceMatrix");
+
+    unlitViewLoc_ = unlitShader_.uniformLocation("uView");
+    unlitProjLoc_ = unlitShader_.uniformLocation("uProj");
+    unlitModelLoc_ = unlitShader_.uniformLocation("uModel");
+    unlitUseInstLoc_ = unlitShader_.uniformLocation("uUseInstanceMatrix");
+    unlitTintLoc_ = unlitShader_.uniformLocation("uTintColor");
+    unlitUseVcLoc_ = unlitShader_.uniformLocation("uUseVertexColor");
+    unlitPointSizeLoc_ = unlitShader_.uniformLocation("uPointSize");
+
+    resolveTexLoc_ = resolveShader_.uniformLocation("uSceneTex");
+    resolveTexelLoc_ = resolveShader_.uniformLocation("uTexelSize");
+    resolveFxaaLoc_ = resolveShader_.uniformLocation("uEnableFxaa");
+
+    glGenBuffers(1, &instanceVbo_);
+
+    // Fullscreen quad VAO for resolve/FXAA
+    const float quadVerts[] = {
+        -1.0f, -1.0f, 0.0f, 0.0f,
+         1.0f, -1.0f, 1.0f, 0.0f,
+        -1.0f,  1.0f, 0.0f, 1.0f,
+         1.0f,  1.0f, 1.0f, 1.0f
+    };
+    glGenVertexArrays(1, &quadVao_);
+    glGenBuffers(1, &quadVbo_);
+    glBindVertexArray(quadVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, quadVbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quadVerts), quadVerts, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<const void*>(2 * sizeof(float)));
+    glBindVertexArray(0);
+
+    // Dynamic Grid VAO
+    glGenVertexArrays(1, &gridVao_);
+    glGenBuffers(1, &gridPosVbo_);
+    glGenBuffers(1, &gridColVbo_);
+    glBindVertexArray(gridVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, gridPosVbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kGridMaxVerts * 3 * sizeof(float)), nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    glBindBuffer(GL_ARRAY_BUFFER, gridColVbo_);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(kGridMaxVerts * 4 * sizeof(uint8_t)), nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4 * sizeof(uint8_t), nullptr);
+    glBindVertexArray(0);
+
+    // Dynamic Axes VAO
+    glGenVertexArrays(1, &axesVao_);
+    glGenBuffers(1, &axesPosVbo_);
+    glGenBuffers(1, &axesColVbo_);
+    glBindVertexArray(axesVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, axesPosVbo_);
+    glBufferData(GL_ARRAY_BUFFER, 8 * 3 * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    glBindBuffer(GL_ARRAY_BUFFER, axesColVbo_);
+    glBufferData(GL_ARRAY_BUFFER, 8 * 4 * sizeof(uint8_t), nullptr, GL_DYNAMIC_DRAW);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4 * sizeof(uint8_t), nullptr);
+    glBindVertexArray(0);
+
+    // Static RGB Selection Pivot Gizmo VAO
+    const float gizmoPos[] = {
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f
+    };
+    const uint8_t gizmoCol[] = {
+        0xF2, 0x4D, 0x4D, 0xFF, 0xF2, 0x4D, 0x4D, 0xFF,
+        0x40, 0xD9, 0x6B, 0xFF, 0x40, 0xD9, 0x6B, 0xFF,
+        0x47, 0x94, 0xFA, 0xFF, 0x47, 0x94, 0xFA, 0xFF
+    };
+    glGenVertexArrays(1, &gizmoVao_);
+    glGenBuffers(1, &gizmoPosVbo_);
+    glGenBuffers(1, &gizmoColVbo_);
+    glBindVertexArray(gizmoVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, gizmoPosVbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(gizmoPos), gizmoPos, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+    glBindBuffer(GL_ARRAY_BUFFER, gizmoColVbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(gizmoCol), gizmoCol, GL_STATIC_DRAW);
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4 * sizeof(uint8_t), nullptr);
+    glBindVertexArray(0);
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    glResourcesReady_ = true;
+    LOGI("OpenGL ES 3.0 StudioRenderer initialized (GL_VERSION=%s)",
+         reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+    return true;
+}
+
+void StudioRenderer::destroyGlResources() {
+    if (!glResourcesReady_) return;
+    if (gl_.hasSurface()) {
+        gl_.makeCurrent();
+    }
+
+    destroyFramebuffers();
+    destroyShadowMap();
+    meshCache_.destroyAll();
+
+    if (instanceVbo_) { glDeleteBuffers(1, &instanceVbo_); instanceVbo_ = 0; }
+    if (quadVao_) { glDeleteVertexArrays(1, &quadVao_); quadVao_ = 0; }
+    if (quadVbo_) { glDeleteBuffers(1, &quadVbo_); quadVbo_ = 0; }
+
+    if (gridVao_) { glDeleteVertexArrays(1, &gridVao_); gridVao_ = 0; }
+    if (gridPosVbo_) { glDeleteBuffers(1, &gridPosVbo_); gridPosVbo_ = 0; }
+    if (gridColVbo_) { glDeleteBuffers(1, &gridColVbo_); gridColVbo_ = 0; }
+
+    if (axesVao_) { glDeleteVertexArrays(1, &axesVao_); axesVao_ = 0; }
+    if (axesPosVbo_) { glDeleteBuffers(1, &axesPosVbo_); axesPosVbo_ = 0; }
+    if (axesColVbo_) { glDeleteBuffers(1, &axesColVbo_); axesColVbo_ = 0; }
+
+    if (gizmoVao_) { glDeleteVertexArrays(1, &gizmoVao_); gizmoVao_ = 0; }
+    if (gizmoPosVbo_) { glDeleteBuffers(1, &gizmoPosVbo_); gizmoPosVbo_ = 0; }
+    if (gizmoColVbo_) { glDeleteBuffers(1, &gizmoColVbo_); gizmoColVbo_ = 0; }
+
+    pbrShader_.destroy();
+    shadowShader_.destroy();
+    unlitShader_.destroy();
+    resolveShader_.destroy();
+
+    glResourcesReady_ = false;
+}
+
+void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, int qualityTier) {
+    float clampedScale = std::clamp(resScale, 0.55f, 1.0f);
+    int scaledW = std::max(1, static_cast<int>(std::round(width * clampedScale)));
+    int scaledH = std::max(1, static_cast<int>(std::round(height * clampedScale)));
+
+    GLint maxSamples = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+    int desiredSamples = (qualityTier == 2) ? 4 : (qualityTier == 1 ? 2 : 0);
+    int targetSamples = (maxSamples >= 2 && desiredSamples >= 2) ? std::min(desiredSamples, maxSamples) : 0;
+
+    if (offscreenAvailable_ && scaledW == fboW_ && scaledH == fboH_ && targetSamples == fboSamples_) {
+        return;
+    }
+
+    destroyFramebuffers();
+    fboW_ = scaledW;
+    fboH_ = scaledH;
+    fboSamples_ = targetSamples;
+
+    // Resolve texture FBO
+    glGenFramebuffers(1, &resolveFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, resolveFbo_);
+
+    glGenTextures(1, &resolveColorTex_);
+    glBindTexture(GL_TEXTURE_2D, resolveColorTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, fboW_, fboH_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, resolveColorTex_, 0);
+
+    if (fboSamples_ <= 1) {
+        glGenRenderbuffers(1, &resolveDepthRb_);
+        glBindRenderbuffer(GL_RENDERBUFFER, resolveDepthRb_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, fboW_, fboH_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, resolveDepthRb_);
+    }
+
+    GLenum resolveStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (resolveStatus != GL_FRAMEBUFFER_COMPLETE) {
+        LOGW("Resolve FBO incomplete (0x%x), falling back to default swapchain FBO", resolveStatus);
+        destroyFramebuffers();
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return;
+    }
+
+    if (fboSamples_ >= 2) {
+        glGenFramebuffers(1, &msaaFbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, msaaFbo_);
+
+        glGenRenderbuffers(1, &msaaColorRb_);
+        glBindRenderbuffer(GL_RENDERBUFFER, msaaColorRb_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, fboSamples_, GL_RGBA8, fboW_, fboH_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, msaaColorRb_);
+
+        glGenRenderbuffers(1, &msaaDepthRb_);
+        glBindRenderbuffer(GL_RENDERBUFFER, msaaDepthRb_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, fboSamples_, GL_DEPTH24_STENCIL8, fboW_, fboH_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, msaaDepthRb_);
+
+        GLenum msaaStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (msaaStatus != GL_FRAMEBUFFER_COMPLETE) {
+            LOGW("MSAA FBO (%dx) incomplete (0x%x), disabling MSAA", fboSamples_, msaaStatus);
+            glDeleteFramebuffers(1, &msaaFbo_); msaaFbo_ = 0;
+            glDeleteRenderbuffers(1, &msaaColorRb_); msaaColorRb_ = 0;
+            glDeleteRenderbuffers(1, &msaaDepthRb_); msaaDepthRb_ = 0;
+            fboSamples_ = 0;
+
+            glBindFramebuffer(GL_FRAMEBUFFER, resolveFbo_);
+            glGenRenderbuffers(1, &resolveDepthRb_);
+            glBindRenderbuffer(GL_RENDERBUFFER, resolveDepthRb_);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, fboW_, fboH_);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, resolveDepthRb_);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+                destroyFramebuffers();
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                return;
+            }
+        }
+    }
+
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    offscreenAvailable_ = true;
+}
+
+void StudioRenderer::destroyFramebuffers() {
+    if (msaaFbo_) { glDeleteFramebuffers(1, &msaaFbo_); msaaFbo_ = 0; }
+    if (msaaColorRb_) { glDeleteRenderbuffers(1, &msaaColorRb_); msaaColorRb_ = 0; }
+    if (msaaDepthRb_) { glDeleteRenderbuffers(1, &msaaDepthRb_); msaaDepthRb_ = 0; }
+    if (resolveFbo_) { glDeleteFramebuffers(1, &resolveFbo_); resolveFbo_ = 0; }
+    if (resolveColorTex_) { glDeleteTextures(1, &resolveColorTex_); resolveColorTex_ = 0; }
+    if (resolveDepthRb_) { glDeleteRenderbuffers(1, &resolveDepthRb_); resolveDepthRb_ = 0; }
+    fboW_ = 0;
+    fboH_ = 0;
+    fboSamples_ = 0;
+    offscreenAvailable_ = false;
+}
+
+void StudioRenderer::ensureShadowMap(int size) {
+    if (shadowAvailable_ && shadowSize_ == size) return;
+    destroyShadowMap();
+
+    shadowSize_ = size;
+    glGenFramebuffers(1, &shadowFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+
+    glGenTextures(1, &shadowTex_);
+    glBindTexture(GL_TEXTURE_2D, shadowTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex_, 0);
+    GLenum noneDraw = GL_NONE;
+    glDrawBuffers(1, &noneDraw);
+    glReadBuffer(GL_NONE);
+
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (status == GL_FRAMEBUFFER_COMPLETE) {
+        shadowAvailable_ = true;
+    } else {
+        LOGW("Shadow map FBO incomplete (0x%x), disabling shadows", status);
+        destroyShadowMap();
+    }
+}
+
+void StudioRenderer::destroyShadowMap() {
+    if (shadowFbo_) { glDeleteFramebuffers(1, &shadowFbo_); shadowFbo_ = 0; }
+    if (shadowTex_) { glDeleteTextures(1, &shadowTex_); shadowTex_ = 0; }
+    shadowSize_ = 0;
+    shadowAvailable_ = false;
+}
+
+void StudioRenderer::processPendingMeshes(size_t maxUploadsPerFrame, int cacheLimit) {
+    std::vector<PendingMeshData> batch;
+    bool moreRemaining = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        while (!pendingMeshes_.empty() && batch.size() < maxUploadsPerFrame) {
+            batch.push_back(std::move(pendingMeshes_.front()));
+            pendingMeshes_.pop_front();
+        }
+        moreRemaining = !pendingMeshes_.empty();
+    }
+
+    size_t safeLimit = static_cast<size_t>(std::max(cacheLimit, 32));
+    for (auto& mesh : batch) {
+        meshCache_.upload(std::move(mesh), instanceVbo_, safeLimit);
+    }
+
+    std::vector<std::string> evicted;
+    meshCache_.evictIfNeeded(safeLimit, &evicted);
+    if (!evicted.empty() || moreRemaining) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (const auto& sig : evicted) {
+            knownMeshSigs_.erase(sig);
+        }
+        if (moreRemaining) {
+            framePending_ = true;
+        }
+    }
+}
+
+void StudioRenderer::uploadInstanceMatrices(const float* data, int32_t instanceCount) {
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVbo_);
+    glBufferData(
+        GL_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(instanceCount) * 16 * sizeof(float),
+        data,
+        GL_STREAM_DRAW
+    );
+}
+
+void StudioRenderer::updateGridGeometry(const RenderFramePacket& frame) {
+    double step = computeGridStep(frame.cameraDistance);
+    float snapX = static_cast<float>(std::floor(frame.cameraTargetWorldX / step) * step - frame.originX);
+    float snapZ = static_cast<float>(std::floor(frame.cameraTargetWorldZ / step) * step - frame.originZ);
+    float yPlane = static_cast<float>(-frame.originY);
+    float halfSpan = static_cast<float>(kGridRange * step);
+
+    bool changed = (lastGridStep_ != step) ||
+        std::fabs(lastGridSnapX_ - snapX) > 1e-4f ||
+        std::fabs(lastGridSnapZ_ - snapZ) > 1e-4f ||
+        std::fabs(lastGridYPlane_ - yPlane) > 1e-4f;
+
+    if (!changed) return;
+
+    lastGridStep_ = step;
+    lastGridSnapX_ = snapX;
+    lastGridSnapZ_ = snapZ;
+    lastGridYPlane_ = yPlane;
+
+    float invHalfSpan = 1.0f / std::max(halfSpan, 0.001f);
+    int vIdx = 0;
+
+    auto pushSeg = [&](float x0, float z0, float x1, float z1, uint8_t cByte, float baseA) {
+        uint8_t a0 = fadeGridAlpha(x0 - snapX, z0 - snapZ, invHalfSpan, baseA);
+        uint8_t a1 = fadeGridAlpha(x1 - snapX, z1 - snapZ, invHalfSpan, baseA);
+        size_t pBase = static_cast<size_t>(vIdx) * 3;
+        gridPosScratch_[pBase] = x0;     gridPosScratch_[pBase + 1] = yPlane; gridPosScratch_[pBase + 2] = z0;
+        gridPosScratch_[pBase + 3] = x1; gridPosScratch_[pBase + 4] = yPlane; gridPosScratch_[pBase + 5] = z1;
+        size_t cBase = static_cast<size_t>(vIdx) * 4;
+        gridColScratch_[cBase] = cByte;     gridColScratch_[cBase + 1] = cByte; gridColScratch_[cBase + 2] = cByte; gridColScratch_[cBase + 3] = a0;
+        gridColScratch_[cBase + 4] = cByte; gridColScratch_[cBase + 5] = cByte; gridColScratch_[cBase + 6] = cByte; gridColScratch_[cBase + 7] = a1;
+        vIdx += 2;
+    };
+
+    const uint8_t minorByte = 0x48;
+    const uint8_t majorByte = 0x5E;
+    long long baseIdxX = static_cast<long long>(std::floor(frame.cameraTargetWorldX / step));
+    long long baseIdxZ = static_cast<long long>(std::floor(frame.cameraTargetWorldZ / step));
+
+    for (int i = -kGridRange; i <= kGridRange; ++i) {
+        float off = static_cast<float>(i * step);
+        bool isMajorX = ((baseIdxX + i) % 5LL) == 0LL;
+        bool isMajorZ = ((baseIdxZ + i) % 5LL) == 0LL;
+
+        float gx = snapX + off;
+        uint8_t cxByte = isMajorX ? majorByte : minorByte;
+        float ax = isMajorX ? 0.72f : 0.40f;
+        for (int s = 0; s < kGridSegmentsPerLine; ++s) {
+            float f0 = -1.0f + 2.0f * s / kGridSegmentsPerLine;
+            float f1 = -1.0f + 2.0f * (s + 1) / kGridSegmentsPerLine;
+            pushSeg(gx, snapZ + f0 * halfSpan, gx, snapZ + f1 * halfSpan, cxByte, ax);
+        }
+
+        float gz = snapZ + off;
+        uint8_t czByte = isMajorZ ? majorByte : minorByte;
+        float az = isMajorZ ? 0.72f : 0.40f;
+        for (int s = 0; s < kGridSegmentsPerLine; ++s) {
+            float f0 = -1.0f + 2.0f * s / kGridSegmentsPerLine;
+            float f1 = -1.0f + 2.0f * (s + 1) / kGridSegmentsPerLine;
+            pushSeg(snapX + f0 * halfSpan, gz, snapX + f1 * halfSpan, gz, czByte, az);
+        }
+    }
+
+    while (vIdx < kGridMaxVerts) {
+        size_t pBase = static_cast<size_t>(vIdx) * 3;
+        gridPosScratch_[pBase] = snapX; gridPosScratch_[pBase + 1] = yPlane; gridPosScratch_[pBase + 2] = snapZ;
+        size_t cBase = static_cast<size_t>(vIdx) * 4;
+        gridColScratch_[cBase] = 0; gridColScratch_[cBase + 1] = 0; gridColScratch_[cBase + 2] = 0; gridColScratch_[cBase + 3] = 0;
+        vIdx++;
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, gridPosVbo_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(gridPosScratch_.size() * sizeof(float)), gridPosScratch_.data());
+    glBindBuffer(GL_ARRAY_BUFFER, gridColVbo_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, static_cast<GLsizeiptr>(gridColScratch_.size() * sizeof(uint8_t)), gridColScratch_.data());
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void StudioRenderer::updateAxesGeometry(const RenderFramePacket& frame) {
+    double step = computeGridStep(frame.cameraDistance);
+    float snapX = static_cast<float>(std::floor(frame.cameraTargetWorldX / step) * step - frame.originX);
+    float snapZ = static_cast<float>(std::floor(frame.cameraTargetWorldZ / step) * step - frame.originZ);
+    float yPlane = static_cast<float>(-frame.originY);
+    float halfSpan = static_cast<float>(kGridRange * step);
+    float span = halfSpan * 0.95f;
+
+    bool changed = std::fabs(lastAxesSnapX_ - snapX) > 1e-4f ||
+        std::fabs(lastAxesSnapZ_ - snapZ) > 1e-4f ||
+        std::fabs(lastAxesYPlane_ - yPlane) > 1e-4f ||
+        lastAxesOriginX_ != frame.originX ||
+        lastAxesOriginZ_ != frame.originZ ||
+        std::fabs(lastAxesSpan_ - span) > 1e-4f;
+
+    if (!changed) return;
+
+    lastAxesSnapX_ = snapX;
+    lastAxesSnapZ_ = snapZ;
+    lastAxesYPlane_ = yPlane;
+    lastAxesOriginX_ = frame.originX;
+    lastAxesOriginZ_ = frame.originZ;
+    lastAxesSpan_ = span;
+
+    float worldZ0 = static_cast<float>(-frame.originZ);
+    float worldX0 = static_cast<float>(-frame.originX);
+    int vIdx = 0;
+
+    auto pushAxis = [&](float x0, float z0, float x1, float z1, uint8_t r, uint8_t g, uint8_t b, uint8_t a0, uint8_t a1) {
+        size_t pBase = static_cast<size_t>(vIdx) * 3;
+        axesPosScratch_[pBase] = x0;     axesPosScratch_[pBase + 1] = yPlane + 0.002f; axesPosScratch_[pBase + 2] = z0;
+        axesPosScratch_[pBase + 3] = x1; axesPosScratch_[pBase + 4] = yPlane + 0.002f; axesPosScratch_[pBase + 5] = z1;
+        size_t cBase = static_cast<size_t>(vIdx) * 4;
+        axesColScratch_[cBase] = r;     axesColScratch_[cBase + 1] = g; axesColScratch_[cBase + 2] = b; axesColScratch_[cBase + 3] = a0;
+        axesColScratch_[cBase + 4] = r; axesColScratch_[cBase + 5] = g; axesColScratch_[cBase + 6] = b; axesColScratch_[cBase + 7] = a1;
+        vIdx += 2;
+    };
+
+    if (std::fabs(worldZ0 - snapZ) < halfSpan) {
+        pushAxis(snapX - span, worldZ0, snapX, worldZ0, 0xE6, 0x4D, 0x4D, 0x00, 0xD9);
+        pushAxis(snapX, worldZ0, snapX + span, worldZ0, 0xE6, 0x4D, 0x4D, 0xD9, 0x00);
+    }
+    if (std::fabs(worldX0 - snapX) < halfSpan) {
+        pushAxis(worldX0, snapZ - span, worldX0, snapZ, 0x47, 0x8F, 0xF2, 0x00, 0xD9);
+        pushAxis(worldX0, snapZ, worldX0, snapZ + span, 0x47, 0x8F, 0xF2, 0xD9, 0x00);
+    }
+    while (vIdx < 8) {
+        size_t pBase = static_cast<size_t>(vIdx) * 3;
+        axesPosScratch_[pBase] = snapX; axesPosScratch_[pBase + 1] = yPlane; axesPosScratch_[pBase + 2] = snapZ;
+        size_t cBase = static_cast<size_t>(vIdx) * 4;
+        axesColScratch_[cBase] = 0; axesColScratch_[cBase + 1] = 0; axesColScratch_[cBase + 2] = 0; axesColScratch_[cBase + 3] = 0;
+        vIdx++;
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, axesPosVbo_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(axesPosScratch_), axesPosScratch_);
+    glBindBuffer(GL_ARRAY_BUFFER, axesColVbo_);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(axesColScratch_), axesColScratch_);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
+    // 1. Determine shadow pass eligibility (RENDERED_PREVIEW or HIGH quality non-wireframe/xray)
+    bool wantShadows = (frame.displayMode == 3) ||
+        (frame.qualityTier == 2 && frame.displayMode != 0 && frame.displayMode != 4);
+
+    Mat4 lightSpaceMatrix = Mat4::identity();
+    if (wantShadows) {
+        int desiredShadowRes = (frame.qualityTier == 2) ? 1536 : 1024;
+        ensureShadowMap(desiredShadowRes);
+    }
+    bool shadowsActive = wantShadows && shadowAvailable_;
+
+    if (shadowsActive) {
+        Vec3 keyDir = Vec3(frame.keyLightDir[0], frame.keyLightDir[1], frame.keyLightDir[2]).normalized();
+        Vec3 focus(frame.cameraTargetRel[0], frame.cameraTargetRel[1], frame.cameraTargetRel[2]);
+        float radius = static_cast<float>(std::clamp(frame.cameraDistance * 1.4, 8.0, 220.0));
+        Vec3 lightPos = focus - keyDir * (radius * 2.0f);
+        Vec3 up = (std::fabs(keyDir.y) > 0.95f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
+        Mat4 lightView = Mat4::lookAt(lightPos, focus, up);
+        Mat4 lightProj = Mat4::ortho(-radius, radius, -radius, radius, 0.5f, radius * 4.5f);
+        lightSpaceMatrix = Mat4::multiply(lightProj, lightView);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+        glViewport(0, 0, shadowSize_, shadowSize_);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        glClear(GL_DEPTH_BUFFER_BIT);
+
+        glEnable(GL_CULL_FACE);
+        glCullFace(GL_FRONT);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(2.0f, 4.0f);
+
+        shadowShader_.use();
+        glUniformMatrix4fv(shadowLightSpaceLoc_, 1, GL_FALSE, lightSpaceMatrix.m);
+
+        for (const auto& batch : frame.batches) {
+            if (!batch.drawTriangles || !batch.castShadows || batch.isTransparent || batch.instanceCount <= 0) continue;
+            GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+            if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
+            if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+            if (batch.doubleSided) {
+                glDisable(GL_CULL_FACE);
+            } else {
+                glEnable(GL_CULL_FACE);
+                glCullFace(GL_FRONT);
+            }
+            uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+            glBindVertexArray(mesh->triVao);
+            glDrawElementsInstanced(GL_TRIANGLES, mesh->triIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+        }
+
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glCullFace(GL_BACK);
+        glBindVertexArray(0);
+    }
+
+    // 2. Bind target scene framebuffer (MSAA FBO -> Resolve FBO -> Default Swapchain)
+    int sceneW = offscreenAvailable_ ? fboW_ : gl_.width();
+    int sceneH = offscreenAvailable_ ? fboH_ : gl_.height();
+    GLuint targetFbo = 0;
+    if (offscreenAvailable_) {
+        targetFbo = (msaaFbo_ != 0) ? msaaFbo_ : resolveFbo_;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+    glViewport(0, 0, sceneW, sceneH);
+    glClearColor(frame.bgR, frame.bgG, frame.bgB, 1.0f);
+    glDepthMask(GL_TRUE);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+    // 3. Pass A: Opaque PBR Meshes
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDisable(GL_BLEND);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.0f, 1.0f);
+
+    pbrShader_.use();
+    glUniformMatrix4fv(pbrViewLoc_, 1, GL_FALSE, frame.viewMatrix);
+    glUniformMatrix4fv(pbrProjLoc_, 1, GL_FALSE, frame.projMatrix);
+    glUniformMatrix4fv(pbrLightSpaceLoc_, 1, GL_FALSE, lightSpaceMatrix.m);
+    glUniform3fv(pbrCamPosLoc_, 1, frame.cameraEyeRel);
+
+    glUniform3fv(pbrKeyDirLoc_, 1, frame.keyLightDir);
+    glUniform3f(pbrKeyColLoc_, 2.85f, 2.79f, 2.70f);
+    glUniform3f(pbrFillDirLoc_, 0.72f, -0.34f, 0.60f);
+    glUniform3f(pbrFillColLoc_, 0.92f, 0.99f, 1.12f);
+    glUniform3f(pbrRimDirLoc_, -0.25f, -0.45f, 0.85f);
+    glUniform3f(pbrRimColLoc_, 0.85f, 0.88f, 0.96f);
+    glUniform1f(pbrAmbientLoc_, std::clamp(frame.ambientStrength, 0.1f, 1.5f));
+
+    if (shadowsActive) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, shadowTex_);
+        glUniform1i(pbrShadowMapLoc_, 0);
+        glUniform1i(pbrShadowsEnabledLoc_, 1);
+        float texel = 1.0f / static_cast<float>(std::max(1, shadowSize_));
+        glUniform2f(pbrShadowTexelLoc_, texel, texel);
+    } else {
+        glUniform1i(pbrShadowsEnabledLoc_, 0);
+    }
+
+    for (const auto& batch : frame.batches) {
+        if (!batch.drawTriangles || batch.isTransparent || batch.instanceCount <= 0) continue;
+        GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+        if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
+        if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+        if (batch.doubleSided) {
+            glDisable(GL_CULL_FACE);
+        } else {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+        }
+
+        glUniform4f(pbrBaseColorLoc_, batch.baseColorR, batch.baseColorG, batch.baseColorB, batch.alpha);
+        glUniform1f(pbrMetallicLoc_, batch.metallic);
+        glUniform1f(pbrRoughnessLoc_, batch.roughness);
+        glUniform3f(pbrEmissionLoc_, batch.emissionR, batch.emissionG, batch.emissionB);
+        glUniform1f(pbrUseVcLoc_, batch.useVertexColor);
+        glUniform1i(pbrDoubleSidedLoc_, batch.doubleSided ? 1 : 0);
+
+        uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+        glBindVertexArray(mesh->triVao);
+        glDrawElementsInstanced(GL_TRIANGLES, mesh->triIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+    }
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDisable(GL_CULL_FACE);
+
+    // 4. Pass B: Dynamic Floor Grid & World Ground Axes (depth-tested, depth-write off, alpha blended)
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+
+    unlitShader_.use();
+    glUniformMatrix4fv(unlitViewLoc_, 1, GL_FALSE, frame.viewMatrix);
+    glUniformMatrix4fv(unlitProjLoc_, 1, GL_FALSE, frame.projMatrix);
+    Mat4 identity = Mat4::identity();
+    glUniformMatrix4fv(unlitModelLoc_, 1, GL_FALSE, identity.m);
+    glUniform1i(unlitUseInstLoc_, 0);
+    glUniform4f(unlitTintLoc_, 1.0f, 1.0f, 1.0f, 1.0f);
+    glUniform1f(unlitUseVcLoc_, 1.0f);
+    glUniform1f(unlitPointSizeLoc_, 1.0f);
+    glLineWidth(1.5f);
+
+    if (frame.showGrid) {
+        updateGridGeometry(frame);
+        glBindVertexArray(gridVao_);
+        glDrawArrays(GL_LINES, 0, kGridMaxVerts);
+    }
+
+    if (frame.showAxes) {
+        updateAxesGeometry(frame);
+        glLineWidth(2.0f);
+        glBindVertexArray(axesVao_);
+        glDrawArrays(GL_LINES, 0, 8);
+    }
+
+    // 5. Pass C: Transparent / X-Ray PBR Meshes
+    pbrShader_.use();
+    glUniform1i(pbrShadowsEnabledLoc_, 0);
+    for (const auto& batch : frame.batches) {
+        if (!batch.drawTriangles || !batch.isTransparent || batch.instanceCount <= 0) continue;
+        GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+        if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
+        if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+        glUniform4f(pbrBaseColorLoc_, batch.baseColorR, batch.baseColorG, batch.baseColorB, batch.alpha);
+        glUniform1f(pbrMetallicLoc_, batch.metallic);
+        glUniform1f(pbrRoughnessLoc_, batch.roughness);
+        glUniform3f(pbrEmissionLoc_, batch.emissionR, batch.emissionG, batch.emissionB);
+        glUniform1f(pbrUseVcLoc_, batch.useVertexColor);
+        glUniform1i(pbrDoubleSidedLoc_, 1);
+
+        uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+        glBindVertexArray(mesh->triVao);
+        glDrawElementsInstanced(GL_TRIANGLES, mesh->triIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+    }
+
+    // 6. Pass D: Wireframe / Selection Outlines & Normals Overlays
+    unlitShader_.use();
+    glUniform1i(unlitUseInstLoc_, 1);
+    glLineWidth(1.5f);
+
+    for (const auto& batch : frame.batches) {
+        if (!batch.drawWire || batch.instanceCount <= 0) continue;
+        GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+        if (!mesh || mesh->wireVao == 0 || mesh->wireIndexCount <= 0) continue;
+        if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+        glUniform4f(unlitTintLoc_, batch.wireR, batch.wireG, batch.wireB, batch.wireA);
+        glUniform1f(unlitUseVcLoc_, 0.0f);
+        uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+        glBindVertexArray(mesh->wireVao);
+        glDrawElementsInstanced(GL_LINES, mesh->wireIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+    }
+
+    for (const auto& batch : frame.batches) {
+        if (!batch.drawNormals || batch.instanceCount <= 0) continue;
+        GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+        if (!mesh || !meshCache_.ensureNormalsVao(*mesh, instanceVbo_)) continue;
+        if (mesh->normVao == 0 || mesh->normIndexCount <= 0) continue;
+        if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+        glUniform4f(unlitTintLoc_, 1.0f, 1.0f, 1.0f, 1.0f);
+        glUniform1f(unlitUseVcLoc_, 1.0f);
+        uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+        glBindVertexArray(mesh->normVao);
+        glDrawElementsInstanced(GL_LINES, mesh->normIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+    }
+
+    // 7. Pass E: Edit-Mode Vertex Points & Pivot Gizmo (rendered cleanly without depth occlusion)
+    glDisable(GL_DEPTH_TEST);
+    glUniform1f(unlitPointSizeLoc_, 9.0f);
+    for (const auto& batch : frame.batches) {
+        if (!batch.drawPoints || batch.instanceCount <= 0) continue;
+        GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+        if (!mesh || !meshCache_.ensurePointVao(*mesh, instanceVbo_)) continue;
+        if (mesh->pointVao == 0 || mesh->pointIndexCount <= 0) continue;
+        if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+        glUniform4f(unlitTintLoc_, 0.96f, 0.62f, 0.04f, 1.0f);
+        glUniform1f(unlitUseVcLoc_, 0.0f);
+        uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+        glBindVertexArray(mesh->pointVao);
+        glDrawElementsInstanced(GL_POINTS, mesh->pointIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+    }
+
+    if (frame.showGizmo) {
+        Mat4 gizmoMat = Mat4::identity();
+        gizmoMat.m[0] = frame.gizmoScale;
+        gizmoMat.m[5] = frame.gizmoScale;
+        gizmoMat.m[10] = frame.gizmoScale;
+        gizmoMat.m[12] = frame.gizmoPos[0];
+        gizmoMat.m[13] = frame.gizmoPos[1];
+        gizmoMat.m[14] = frame.gizmoPos[2];
+
+        glUniformMatrix4fv(unlitModelLoc_, 1, GL_FALSE, gizmoMat.m);
+        glUniform1i(unlitUseInstLoc_, 0);
+        glUniform4f(unlitTintLoc_, 1.0f, 1.0f, 1.0f, 1.0f);
+        glUniform1f(unlitUseVcLoc_, 1.0f);
+        glLineWidth(2.5f);
+        glBindVertexArray(gizmoVao_);
+        glDrawArrays(GL_LINES, 0, 6);
+    }
+
+    glBindVertexArray(0);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
+
+    // 8. Resolve MSAA FBO + FXAA Upscale to Swapchain Framebuffer 0
+    if (offscreenAvailable_) {
+        if (msaaFbo_ != 0) {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFbo_);
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo_);
+            glBlitFramebuffer(0, 0, fboW_, fboH_, 0, 0, fboW_, fboH_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, gl_.width(), gl_.height());
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+
+        resolveShader_.use();
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, resolveColorTex_);
+        glUniform1i(resolveTexLoc_, 0);
+        glUniform2f(resolveTexelLoc_, 1.0f / static_cast<float>(fboW_), 1.0f / static_cast<float>(fboH_));
+        glUniform1i(resolveFxaaLoc_, (frame.qualityTier != 0) ? 1 : 0);
+
+        glBindVertexArray(quadVao_);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindVertexArray(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+}
+
+} // namespace heaven

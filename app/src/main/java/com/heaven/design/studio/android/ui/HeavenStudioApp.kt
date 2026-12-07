@@ -55,10 +55,10 @@ fun HeavenStudioApp(
     }
 
     fun openProjectById(projectId: String) {
-        val doc = homeState.projects.firstOrNull { it.metadata.id == projectId }
-            ?: homeState.recoveryCandidates.firstOrNull { it.metadata.id == projectId }
-        if (doc != null) {
-            navigateToProjectWorkspace(doc)
+        appViewModel.loadProjectForOpen(projectId) { doc ->
+            if (doc != null) {
+                navigateToProjectWorkspace(doc)
+            }
         }
     }
 

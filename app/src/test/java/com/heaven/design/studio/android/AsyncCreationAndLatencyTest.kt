@@ -318,19 +318,20 @@ class AsyncCreationAndLatencyTest {
         assertTrue(newOpenedAt > 0L)
     }
 
+
     @Test
     fun `diagnostics tracks project and viewport latency metrics cleanly`() {
         PerformanceDiagnostics.recordProjectCreateDuration(42L)
         PerformanceDiagnostics.record2DOpenDuration(18L)
         PerformanceDiagnostics.record3DOpenDuration(29L)
-        PerformanceDiagnostics.recordFilamentInitDuration(35L)
+        PerformanceDiagnostics.recordNativeRendererInitDuration(35L)
         PerformanceDiagnostics.record3DFirstFrameLatency(51L)
 
         val snap = PerformanceDiagnostics.snapshot()
         assertEquals(42L, snap.lastProjectCreateMs)
         assertEquals(18L, snap.last2DOpenMs)
         assertEquals(29L, snap.last3DOpenMs)
-        assertEquals(35L, snap.lastFilamentInitMs)
+        assertEquals(35L, snap.lastNativeRendererInitMs)
         assertEquals(51L, snap.last3DFirstFrameMs)
         assertEquals(0L, snap.mainThreadViolations)
     }

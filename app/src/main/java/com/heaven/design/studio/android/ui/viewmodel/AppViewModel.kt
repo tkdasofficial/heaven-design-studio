@@ -59,13 +59,15 @@ data class CreateProjectUiState(
 data class ImportFlowUiState(
     val category: ImportCategory = ImportCategory.PROJECT_FILE,
     val uiState: ImportUiState = ImportUiState.NO_FILE_SELECTED,
+    val isInspecting: Boolean = false,
     val candidate: ImportFileCandidate? = null,
     val compatibilitySummary: String = "",
     val warnings: List<String> = emptyList(),
     val errorMessage: String? = null,
     val conflictProjectId: String? = null,
     val replaceExisting: Boolean = false,
-    val importedProjectId: String? = null
+    val importedProjectId: String? = null,
+    val importedProject: ProjectDocument? = null
 )
 
 data class ExportFlowUiState(
@@ -102,6 +104,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         get() = DeviceCapabilities.getCachedOrFallback()
 
     private var createProjectJob: Job? = null
+    private var importJob: Job? = null
+    private var pendingImportPayload: PendingImportPayload? = null
 
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
@@ -449,8 +453,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Import Flow (S-04 — UI Only & Honest Local File Inspection)
+    fun loadProjectForOpen(projectId: String, onLoaded: (ProjectDocument?) -> Unit) {
+        viewModelScope.launch {
+            val fastDoc = homeState.value.projects.firstOrNull { it.metadata.id == projectId }
+                ?: homeState.value.recoveryCandidates.firstOrNull { it.metadata.id == projectId }
+                ?: _importState.value.importedProject?.takeIf { it.metadata.id == projectId }
+            if (fastDoc != null) {
+                onLoaded(fastDoc)
+                return@launch
+            }
+            onLoaded(projectRepository.getProjectById(projectId))
+        }
+    }
+
+    // Import Flow (S-04 — Local Offline File Inspection & Real Import)
     fun resetImportFlow() {
+        importJob?.cancel()
+        importJob = null
+        pendingImportPayload = null
         _importState.value = ImportFlowUiState()
     }
 
@@ -459,120 +479,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun inspectPickedUri(context: Context, uri: Uri) {
-        viewModelScope.launch {
-            val candidate = withContext(Dispatchers.IO) {
-                var fileName = "unknown_file"
-                var fileSize: Long? = null
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (cursor.moveToFirst()) {
-                        if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
-                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) fileSize = cursor.getLong(sizeIdx)
-                    }
-                }
-                val ext = fileName.substringAfterLast('.', "").lowercase()
-                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-                val rawText = if (ext in ExportFormatsCatalog.supportedProjectExtensions && (fileSize ?: 0L) < 5_000_000L) {
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                } else null
-
-                ImportFileCandidate(
-                    uriString = uri.toString(),
-                    fileName = fileName,
-                    extension = ext,
-                    fileSizeBytes = fileSize,
-                    detectedContentType = mime,
-                    rawContentIfReadable = rawText
-                )
-            }
-            evaluateImportCandidate(candidate)
+        val appContext = context.applicationContext
+        importJob?.cancel()
+        pendingImportPayload = null
+        _importState.update {
+            it.copy(
+                isInspecting = true,
+                errorMessage = null,
+                importedProjectId = null,
+                importedProject = null
+            )
         }
-    }
-
-    private fun evaluateImportCandidate(candidate: ImportFileCandidate) {
-        val ext = candidate.extension
-        val warnings = mutableListOf<String>()
-        when {
-            ext in ExportFormatsCatalog.supportedProjectExtensions -> {
-                val decoded = candidate.rawContentIfReadable?.let { runCatching { ProjectJsonCodec.decode(it) }.getOrNull() }
-                if (decoded == null) {
-                    _importState.update {
-                        it.copy(
-                            uiState = ImportUiState.FAILED,
-                            candidate = candidate,
-                            errorMessage = "File could not be parsed as a valid HEAVEN DESIGN STUDIO project archive."
-                        )
-                    }
-                } else {
-                    val existing = homeState.value.projects.firstOrNull {
-                        it.metadata.name.equals(decoded.metadata.name, ignoreCase = true)
-                    }
-                    if (existing != null) {
-                        warnings += "A local project named '${decoded.metadata.name}' already exists. Choose Replace or Keep Both."
-                    }
-                    _importState.update {
-                        it.copy(
-                            uiState = if (warnings.isEmpty()) ImportUiState.READY else ImportUiState.COMPATIBILITY_WARNING,
-                            candidate = candidate,
-                            compatibilitySummary = "Valid HEAVEN DESIGN STUDIO ${decoded.metadata.type.label} project (${decoded.metadata.itemCount} items). Ready for local import.",
-                            warnings = warnings,
-                            conflictProjectId = existing?.metadata?.id,
-                            errorMessage = null
-                        )
-                    }
+        importJob = viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                FileImportEngine.inspectUri(appContext, uri) { name ->
+                    projectRepository.findProjectIdByName(name)
                 }
             }
-            ext in ExportFormatsCatalog.supported3DImportExtensions -> {
-                warnings += "UI Prototype Phase: External 3D mesh decoding engine ($ext) is not active in this milestone."
-                if (ext == "obj") warnings += "Note: OBJ is geometry-focused and does not preserve rigging or animation."
-                if (ext == "stl" || ext == "3mf") warnings += "Note: ${ext.uppercase()} is 3D-print-oriented and omits animation/rigging."
-                _importState.update {
-                    it.copy(
-                        uiState = ImportUiState.COMPATIBILITY_WARNING,
-                        candidate = candidate,
-                        compatibilitySummary = "Detected ${ext.uppercase()} 3D asset candidate. File inspection succeeded; mesh import engine is scheduled for a future milestone.",
-                        warnings = warnings,
-                        errorMessage = null
-                    )
-                }
-            }
-            ext in ExportFormatsCatalog.supported2DImportExtensions -> {
-                warnings += "UI Prototype Phase: External raster/vector image import decoding ($ext) is staged for a future phase."
-                _importState.update {
-                    it.copy(
-                        uiState = ImportUiState.COMPATIBILITY_WARNING,
-                        candidate = candidate,
-                        compatibilitySummary = "Detected ${ext.uppercase()} 2D image file. Compatibility verified; image layer import engine is planned.",
-                        warnings = warnings,
-                        errorMessage = null
-                    )
-                }
-            }
-            ext in ExportFormatsCatalog.supportedAnimImportExtensions -> {
-                warnings += "UI Prototype Phase: Motion/video decoding ($ext) is staged for a future phase."
-                _importState.update {
-                    it.copy(
-                        uiState = ImportUiState.COMPATIBILITY_WARNING,
-                        candidate = candidate,
-                        compatibilitySummary = "Detected ${ext.uppercase()} animation/motion file.",
-                        warnings = warnings,
-                        errorMessage = null
-                    )
-                }
-            }
-            else -> {
-                _importState.update {
-                    it.copy(
-                        uiState = ImportUiState.UNSUPPORTED_FORMAT,
-                        candidate = candidate,
-                        compatibilitySummary = "",
-                        warnings = emptyList(),
-                        errorMessage = "Unsupported format '.${ext.ifEmpty { "unknown" }}'. Supported categories: .hstudio project, GLB/GLTF/OBJ/FBX/STL, PNG/JPG/SVG/WebP."
-                    )
-                }
+            pendingImportPayload = outcome.payload
+            _importState.update {
+                it.copy(
+                    isInspecting = false,
+                    uiState = outcome.uiState,
+                    candidate = outcome.candidate,
+                    compatibilitySummary = outcome.compatibilitySummary,
+                    warnings = outcome.warnings,
+                    errorMessage = outcome.errorMessage,
+                    conflictProjectId = outcome.conflictProjectId,
+                    replaceExisting = false,
+                    importedProjectId = null,
+                    importedProject = null
+                )
             }
         }
     }
@@ -584,35 +521,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun executeImport() {
         val cur = _importState.value
         val candidate = cur.candidate ?: return
-        viewModelScope.launch {
-            _importState.update { it.copy(uiState = ImportUiState.IMPORTING) }
-            delay(200)
-            if (candidate.extension in ExportFormatsCatalog.supportedProjectExtensions && candidate.rawContentIfReadable != null) {
-                runCatching {
-                    val doc = ProjectJsonCodec.decode(candidate.rawContentIfReadable)
-                    val replaceId = if (cur.replaceExisting) cur.conflictProjectId else null
-                    projectRepository.importNativeProject(doc, replaceId)
-                }.onSuccess { imported ->
-                    _importState.update {
-                        it.copy(
-                            uiState = ImportUiState.COMPLETED,
-                            importedProjectId = imported.metadata.id,
-                            errorMessage = null
-                        )
-                    }
-                }.onFailure { err ->
-                    _importState.update {
-                        it.copy(
-                            uiState = ImportUiState.FAILED,
-                            errorMessage = err.localizedMessage ?: "Import failed."
-                        )
-                    }
+        if (cur.isInspecting || cur.uiState == ImportUiState.IMPORTING) return
+        val canImport = cur.uiState == ImportUiState.READY || cur.uiState == ImportUiState.COMPATIBILITY_WARNING
+        if (!canImport) return
+
+        val appContext = getApplication<Application>()
+        val payloadSnapshot = pendingImportPayload
+        val replaceId = if (cur.replaceExisting) cur.conflictProjectId else null
+
+        importJob?.cancel()
+        _importState.update { it.copy(uiState = ImportUiState.IMPORTING, errorMessage = null) }
+        importJob = viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    FileImportEngine.importIntoRepository(
+                        context = appContext,
+                        candidate = candidate,
+                        payload = payloadSnapshot,
+                        replaceExistingId = replaceId,
+                        repository = projectRepository
+                    )
                 }
-            } else {
+            }.onSuccess { imported ->
+                pendingImportPayload = null
+                _importState.update {
+                    it.copy(
+                        uiState = ImportUiState.COMPLETED,
+                        importedProjectId = imported.metadata.id,
+                        importedProject = imported,
+                        errorMessage = null
+                    )
+                }
+            }.onFailure { err ->
                 _importState.update {
                     it.copy(
                         uiState = ImportUiState.FAILED,
-                        errorMessage = "External ${candidate.extension.uppercase()} decoding engine is planned for a later phase. Only native .hstudio project files are imported in this build."
+                        errorMessage = err.localizedMessage ?: "Import failed."
                     )
                 }
             }

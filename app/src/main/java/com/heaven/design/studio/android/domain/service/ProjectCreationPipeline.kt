@@ -4,8 +4,8 @@ import com.heaven.design.studio.android.data.local.NameValidationResult
 import com.heaven.design.studio.android.data.local.ProjectRepository
 import com.heaven.design.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.design.studio.android.domain.model.*
-import com.heaven.design.studio.android.engine3d.FilamentMaterialCatalog
 import com.heaven.design.studio.android.engine3d.LodTier
+import com.heaven.design.studio.android.engine3d.NativeRendererBridge
 import com.heaven.design.studio.android.engine3d.PrimitiveMeshGenerator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -38,7 +38,7 @@ class ProjectCreationPipeline(
         PrimitiveMeshGenerator.generateForObject(obj, maxSegmentsCap = 24, lodTier = LodTier.LOD1_MEDIUM)
     },
     private val prepare3DRenderer: suspend () -> Unit = {
-        FilamentMaterialCatalog.prewarmPayloadsAsync()
+        NativeRendererBridge.prewarmAsync()
     }
 ) {
     suspend fun execute(

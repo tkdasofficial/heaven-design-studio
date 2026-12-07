@@ -156,6 +156,8 @@ data class LargeWorldFramePlan(
     val frustum: FrustumPlanes,
     val nearPlane: Float,
     val farPlane: Float,
+    val viewMatrix: FloatArray,
+    val projMatrix: FloatArray,
     val vpMatrix: FloatArray,
     val batches: List<InstancedDrawBatch>,
     val telemetry: WorldRenderTelemetry
@@ -611,6 +613,8 @@ class LargeWorldEngine {
             frustum = frustumScratch.toFrustumPlanes(),
             nearPlane = nearP,
             farPlane = farP,
+            viewMatrix = viewMatScratch.copyOf(),
+            projMatrix = projMatScratch.copyOf(),
             vpMatrix = vpMatScratch.copyOf(),
             batches = batches,
             telemetry = telemetry

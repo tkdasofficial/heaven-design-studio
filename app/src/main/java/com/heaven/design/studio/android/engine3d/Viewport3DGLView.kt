@@ -135,7 +135,7 @@ fun Viewport3DView(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            val hostRef = remember { mutableStateOf<FilamentViewportHost?>(null) }
+            val hostRef = remember { mutableStateOf<NativeViewportHost?>(null) }
 
             LaunchedEffect(liveCameraFlow, hostRef.value) {
                 val flow = liveCameraFlow ?: return@LaunchedEffect
@@ -164,7 +164,7 @@ fun Viewport3DView(
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx: Context ->
-                    val host = FilamentViewportHost(
+                    val host = NativeViewportHost(
                         context = ctx,
                         initialState = latestState,
                         onTelemetry = { telemetry -> latestOnTelemetry(telemetry) }

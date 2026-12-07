@@ -382,7 +382,7 @@ fun SettingsScreen(
                                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                                 Text("Architecture & Credits", style = MaterialTheme.typography.titleSmall)
                                 Text("• Kotlin + Jetpack Compose Material 3 UI", style = MaterialTheme.typography.bodySmall)
-                                Text("• OpenGL ES 2.0 GPU Viewport & Procedural Primitives", style = MaterialTheme.typography.bodySmall)
+                                Text("• Native C++ OpenGL ES 3.0 Render Engine & Procedural Primitives", style = MaterialTheme.typography.bodySmall)
                                 Text("• AndroidX Room & Preferences DataStore (100% Local Persistence)", style = MaterialTheme.typography.bodySmall)
                                 Text("• Bundled Fonts: Inter & JetBrains Mono", style = MaterialTheme.typography.bodySmall)
                             }

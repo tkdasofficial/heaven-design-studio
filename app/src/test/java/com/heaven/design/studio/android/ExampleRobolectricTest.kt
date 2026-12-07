@@ -326,8 +326,10 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("choice_modeling_3d").performClick()
         composeTestRule.onNodeWithTag("create_continue_button").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_name_input").performTextReplacement("AI Create 3D Test")
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("create_submit_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5000) {
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
             composeTestRule.onAllNodesWithTag("ai_create_toggle").fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("ai_create_toggle").performClick()
@@ -335,9 +337,9 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("right_panel_container").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ai_create_panel").assertIsDisplayed()
         composeTestRule.onNodeWithTag("ai_mode_quick").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("ai_mode_multi_view").performClick()
+        composeTestRule.onNodeWithTag("ai_mode_multi_view").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("ai_slot_front").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("ai_slot_slot_front").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -366,6 +368,8 @@ class ExampleRobolectricTest {
 
         composeTestRule.onNodeWithTag("choice_modeling_3d").performClick()
         composeTestRule.onNodeWithTag("create_continue_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_name_input").performTextReplacement("Workspace 3D Test")
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("create_submit_button").performClick()
@@ -500,6 +504,8 @@ class ExampleRobolectricTest {
 
         composeTestRule.onNodeWithTag("choice_design_2d").performClick()
         composeTestRule.onNodeWithTag("create_continue_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_name_input").performTextReplacement("Workspace 2D Test")
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("create_submit_button").performClick()

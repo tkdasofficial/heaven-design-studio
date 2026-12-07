@@ -360,10 +360,19 @@ class ProjectRepository(
         }
     }
 
-    suspend fun importNativeProject(doc: ProjectDocument, replaceExistingId: String?): ProjectDocument =
+    suspend fun findProjectIdByName(name: String): String? = withContext(ioDispatcher) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) null else dao.findIdByName(trimmed)
+    }
+
+    suspend fun importNativeProject(
+        doc: ProjectDocument,
+        replaceExistingId: String?,
+        forcedTargetId: String? = null
+    ): ProjectDocument =
         withContext(defaultDispatcher) {
             val now = System.currentTimeMillis()
-            val targetId = replaceExistingId ?: UUID.randomUUID().toString()
+            val targetId = replaceExistingId ?: forcedTargetId ?: UUID.randomUUID().toString()
             val finalName = if (replaceExistingId != null) doc.metadata.name else {
                 when (val res = validateName(doc.metadata.name)) {
                     is NameValidationResult.Conflict -> res.suggestedAlternative
