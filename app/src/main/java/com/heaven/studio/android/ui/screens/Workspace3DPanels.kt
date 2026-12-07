@@ -134,13 +134,20 @@ internal fun LeftPanelContainer3D(
                         LeftPanelPage3D.OBJECT_CREATION -> LeftObjectCreationPage3D(viewModel)
                         LeftPanelPage3D.PRIMITIVE_SHAPES -> LeftPrimitiveShapesPage3D(viewModel)
                         LeftPanelPage3D.PRIMITIVE_SETTINGS -> LeftPrimitiveSettingsPage3D(ui3D.pendingPrimitive, viewModel)
+                        LeftPanelPage3D.PROCEDURAL_CREATE -> LeftProceduralCreatePage3D(primarySelected, viewModel)
+                        LeftPanelPage3D.CURVE_SPLINE -> LeftCurveSplinePage3D(primarySelected, viewModel)
+                        LeftPanelPage3D.CHARACTER_STUDIO -> LeftCharacterStudioPage3D(viewModel)
+                        LeftPanelPage3D.VEHICLE_STUDIO -> LeftVehicleStudioPage3D(viewModel)
+                        LeftPanelPage3D.ENVIRONMENT_STUDIO -> LeftEnvironmentStudioPage3D(viewModel)
                         LeftPanelPage3D.SCENE_HIERARCHY -> LeftSceneHierarchyPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.OBJECT_SELECTION -> LeftObjectSelectionPage3D(scene, selectedObjects, viewModel)
                         LeftPanelPage3D.EDIT_MODE -> LeftEditModePage3D(ui3D, scene, primarySelected, viewModel)
                         LeftPanelPage3D.MESH_EDITING -> LeftMeshEditingPage3D(ui3D, primarySelected, viewModel)
+                        LeftPanelPage3D.BOOLEAN_HARD_SURFACE -> LeftBooleanHardSurfacePage3D(ui3D, scene, primarySelected, viewModel)
                         LeftPanelPage3D.SCULPTING -> LeftSculptingPage3D(ui3D, primarySelected, viewModel)
                         LeftPanelPage3D.MODIFIERS -> LeftModifiersPage3D(primarySelected, viewModel)
-                        LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(selectedObjects, viewModel, onRequestDeleteConfirm)
+                        LeftPanelPage3D.RETOPOLOGY_CLEANUP -> LeftRetopologyCleanupPage3D(primarySelected, viewModel)
+                        LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(ui3D, selectedObjects, viewModel, onRequestDeleteConfirm)
                     }
                 }
             }
@@ -168,10 +175,41 @@ private fun LeftMainMenu3D(
         )
         PanelCategoryRow3D(
             icon = Icons.Outlined.Category,
-            title = "Primitives",
+            title = "Primitives (14)",
             testTag = "left_cat_primitive_shapes",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PRIMITIVE_SHAPES) }
         )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.AutoFixHigh,
+            title = "Procedural & Array",
+            testTag = "left_cat_procedural_create",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PROCEDURAL_CREATE) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Timeline,
+            title = "Curves & Splines",
+            testTag = "left_cat_curve_spline",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.CURVE_SPLINE) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.AccessibilityNew,
+            title = "Character Studio",
+            testTag = "left_cat_character_studio",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.CHARACTER_STUDIO) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.DirectionsCar,
+            title = "Vehicle Studio",
+            testTag = "left_cat_vehicle_studio",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.VEHICLE_STUDIO) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Park,
+            title = "Environment Studio",
+            testTag = "left_cat_environment_studio",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.ENVIRONMENT_STUDIO) }
+        )
+        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.AccountTree,
             title = "Hierarchy",
@@ -201,19 +239,33 @@ private fun LeftMainMenu3D(
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.MESH_EDITING) }
         )
         PanelCategoryRow3D(
+            icon = Icons.Outlined.JoinInner,
+            title = "Boolean & Hard Surface",
+            enabled = isMesh,
+            testTag = "left_cat_boolean_hs",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.BOOLEAN_HARD_SURFACE) }
+        )
+        PanelCategoryRow3D(
             icon = Icons.Outlined.Gesture,
-            title = "Sculpting",
+            title = "Sculpting (19)",
             enabled = isMesh,
             testTag = "left_cat_sculpting",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.SCULPTING) }
         )
         PanelCategoryRow3D(
             icon = Icons.Outlined.Layers,
-            title = "Modifiers",
+            title = "Modifiers (15)",
             trailingCount = if (primarySelected != null && isMesh && primarySelected.modifiers.isNotEmpty()) "${primarySelected.modifiers.size}" else null,
             enabled = isMesh,
             testTag = "left_cat_modifiers",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.MODIFIERS) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.AutoAwesomeMosaic,
+            title = "Retopo & Cleanup",
+            enabled = isMesh,
+            testTag = "left_cat_retopology",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.RETOPOLOGY_CLEANUP) }
         )
         PanelCategoryRow3D(
             icon = Icons.Outlined.FolderOpen,
@@ -232,9 +284,39 @@ private fun LeftObjectCreationPage3D(viewModel: WorkspaceViewModel) {
     ) {
         PanelCategoryRow3D(
             icon = Icons.Outlined.Category,
-            title = "Primitives",
+            title = "Primitives (14 Shapes)",
             testTag = "left_sub_primitives",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PRIMITIVE_SHAPES) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.AutoFixHigh,
+            title = "Procedural, Lathe & Array",
+            testTag = "left_sub_procedural",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PROCEDURAL_CREATE) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Timeline,
+            title = "Curves & Splines",
+            testTag = "left_sub_curves",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.CURVE_SPLINE) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.AccessibilityNew,
+            title = "Human Character Studio",
+            testTag = "left_sub_character",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.CHARACTER_STUDIO) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.DirectionsCar,
+            title = "Sports Hypercar Studio",
+            testTag = "left_sub_vehicle",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.VEHICLE_STUDIO) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Park,
+            title = "Environment Studio",
+            testTag = "left_sub_environment",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.ENVIRONMENT_STUDIO) }
         )
         HorizontalDivider(color = StudioBorderBalancedDark)
         Text("Lights", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
@@ -284,6 +366,11 @@ private fun LeftPrimitiveSettingsPage3D(
 ) {
     var paramA by remember(primitive) { mutableStateOf(primitive.defaultParamA) }
     var paramB by remember(primitive) { mutableStateOf(primitive.defaultParamB) }
+    var width by remember(primitive) { mutableStateOf(primitive.defaultParamA) }
+    var height by remember(primitive) { mutableStateOf(primitive.defaultParamA) }
+    var depth by remember(primitive) { mutableStateOf(primitive.defaultParamA) }
+    var innerRadius by remember(primitive) { mutableStateOf(primitive.defaultParamA * 0.55f) }
+    var rings by remember(primitive) { mutableStateOf(12) }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -305,13 +392,23 @@ private fun LeftPrimitiveSettingsPage3D(
             }
 
             Text("${primitive.paramALabel}: ${String.format("%.2f m", paramA)}", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-            Slider(value = paramA.coerceIn(0.25f, 50f), onValueChange = { paramA = it }, valueRange = 0.25f..50f)
+            Slider(
+                value = paramA.coerceIn(0.25f, 50f),
+                onValueChange = {
+                    paramA = it
+                    width = it; height = it; depth = it
+                    innerRadius = (it * 0.55f).coerceAtMost(it - 0.05f)
+                },
+                valueRange = 0.25f..50f
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(1f to "1m", 5f to "5m", 25f to "25m", 100f to "100m").forEach { (sz, lbl) ->
                     StudioSegmentedTab(
                         label = lbl,
                         selected = abs(paramA - sz) < 0.05f,
-                        onClick = { paramA = sz },
+                        onClick = {
+                            paramA = sz; width = sz; height = sz; depth = sz
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -319,10 +416,40 @@ private fun LeftPrimitiveSettingsPage3D(
 
             Text("${primitive.paramBLabel}: $paramB", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
             Slider(value = paramB.toFloat(), onValueChange = { paramB = it.toInt() }, valueRange = 1f..32f)
+
+            if (primitive == PrimitiveType.CUBE || primitive == PrimitiveType.PLANE || primitive == PrimitiveType.GRID) {
+                Text("Width / Height / Depth", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                Text("W: ${String.format("%.2fm", width)}  H: ${String.format("%.2fm", height)}  D: ${String.format("%.2fm", depth)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                Slider(value = width.coerceIn(0.2f, 20f), onValueChange = { width = it }, valueRange = 0.2f..20f)
+                Slider(value = height.coerceIn(0.2f, 20f), onValueChange = { height = it }, valueRange = 0.2f..20f)
+                Slider(value = depth.coerceIn(0.2f, 20f), onValueChange = { depth = it }, valueRange = 0.2f..20f)
+            }
+            if (primitive == PrimitiveType.TUBE || primitive == PrimitiveType.TORUS) {
+                Text("Inner / Minor Radius: ${String.format("%.2fm", innerRadius)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                Slider(value = innerRadius.coerceIn(0.05f, 10f), onValueChange = { innerRadius = it }, valueRange = 0.05f..10f)
+            }
+            if (primitive == PrimitiveType.UV_SPHERE || primitive == PrimitiveType.TORUS) {
+                Text("Rings: $rings", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                Slider(value = rings.toFloat(), onValueChange = { rings = it.toInt() }, valueRange = 4f..32f)
+            }
         }
 
         Button(
-            onClick = { viewModel.addPrimitive3D(primitive, paramA, paramB) },
+            onClick = {
+                val params = PrimitiveParams(
+                    width = width,
+                    height = height,
+                    depth = depth,
+                    radius = paramA,
+                    innerRadius = innerRadius,
+                    segments = paramB,
+                    rings = rings,
+                    resolution = paramB,
+                    subdivisions = paramB,
+                    sides = paramB.coerceAtLeast(3)
+                )
+                viewModel.addPrimitive3D(primitive, paramA, paramB, params)
+            },
             colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).testTag("confirm_add_primitive")
@@ -375,6 +502,7 @@ private fun LeftSceneHierarchyPage3D(
                             ObjectKind3D.LIGHT -> Icons.Outlined.LightMode
                             ObjectKind3D.CAMERA -> Icons.Outlined.Videocam
                             ObjectKind3D.EMPTY -> Icons.Outlined.FolderOpen
+                            ObjectKind3D.CURVE -> Icons.Outlined.Timeline
                             ObjectKind3D.MESH -> Icons.Outlined.ViewInAr
                         },
                         contentDescription = obj.kind.label,
@@ -390,7 +518,8 @@ private fun LeftSceneHierarchyPage3D(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(obj.kind.label, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        val parentTag = if (obj.parentId != null) " · Child" else ""
+                        Text("${obj.kind.label}$parentTag", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
                     }
                     IconButton(
                         onClick = { viewModel.updateObjectById3D(obj.id, "Toggled visibility") { it.copy(isVisible = !it.isVisible) } },
@@ -483,6 +612,30 @@ private fun LeftEditModePage3D(
                 )
             }
         }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab(
+                label = if (ui3D.boxSelectMode) "Box Select: ON" else "Box Select: OFF",
+                selected = ui3D.boxSelectMode,
+                onClick = { viewModel.toggleBoxSelectMode3D() },
+                modifier = Modifier.weight(1f).testTag("edit_box_select_toggle")
+            )
+            StudioSegmentedTab(
+                label = "Select All",
+                selected = false,
+                onClick = { viewModel.selectAllComponents3D() },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Text("Topology Selection", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PanelActionButton3D("Edge Loop", onClick = { viewModel.selectEdgeLoop3D() }, modifier = Modifier.weight(1f))
+            PanelActionButton3D("Edge Ring", onClick = { viewModel.selectEdgeRing3D() }, modifier = Modifier.weight(1f))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PanelActionButton3D("Linked", onClick = { viewModel.selectLinked3D() }, modifier = Modifier.weight(1f))
+            PanelActionButton3D("Grow", onClick = { viewModel.growSelection3D() }, modifier = Modifier.weight(1f))
+            PanelActionButton3D("Shrink", onClick = { viewModel.shrinkSelection3D() }, modifier = Modifier.weight(1f))
+        }
         HorizontalDivider(color = StudioBorderBalancedDark)
         Text("Symmetry & Precision", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -501,18 +654,19 @@ private fun LeftEditModePage3D(
             modifier = Modifier.fillMaxWidth()
         )
         if (selected != null) {
-            val mesh = remember(selected.id, selected.paramA, selected.paramB, selected.extraSubdivisions, selected.taperFactor, selected.vertexOffsetScale, selected.modifiers, selected.customMesh) {
-                PrimitiveMeshGenerator.generateForObject(selected)
-            }
-            Surface(
-                color = StudioSecondaryPanelDark,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorderBalancedDark)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Mesh Diagnostics", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-                    Text("Vertices: ${mesh.vertexCount} • Edges: ${mesh.edgeCount}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
-                    Text("Faces: ${mesh.faceCount} • Triangles: ${mesh.triangleCount}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            val diag = remember(selected) { viewModel.inspectMeshDiagnostics3D(selected) }
+            if (diag != null) {
+                Surface(
+                    color = StudioSecondaryPanelDark,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, StudioBorderBalancedDark)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Mesh Diagnostics", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                        Text("Selected: ${ui3D.selectedVertices.size}v / ${ui3D.selectedEdges.size}e / ${ui3D.selectedFaces.size}f", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                        Text("Verts: ${diag.vertices} • Edges: ${diag.edges} • Faces: ${diag.faces}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Text("Non-Manifold: ${diag.nonManifoldEdges} • Holes: ${diag.holeBoundaryEdges}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                    }
                 }
             }
         }
@@ -536,20 +690,23 @@ private fun LeftMeshEditingPage3D(
         if (ui3D.mode != Mode3D.EDIT) {
             PanelActionButton3D("Enter Edit Mode", Icons.Outlined.Edit, { viewModel.set3DMode(Mode3D.EDIT) }, Modifier.fillMaxWidth())
         }
-        Text("Modeling Operations", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        Text("Tool Amount: ${String.format("%.2f", ui3D.editAmount)} · Cuts: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Slider(value = ui3D.editAmount.coerceIn(-1f, 1.5f), onValueChange = { viewModel.updateEditToolParams(amount = it) }, valueRange = -1f..1.5f)
+        Slider(value = ui3D.editSegments.toFloat(), onValueChange = { viewModel.updateEditToolParams(segments = it.toInt()) }, valueRange = 1f..6f)
+
+        Text("Mesh & Topology Operations", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         EditTool3D.entries.chunked(2).forEach { pair ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 pair.forEach { tool ->
                     PanelActionButton3D(
-                        label = if (tool.isStagedPreview) "${tool.label}*" else tool.label,
+                        label = tool.label,
                         onClick = { viewModel.triggerEditTool(tool) },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("edit_tool_${tool.name.lowercase()}")
                     )
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        Text("* Staged topology preview (full engine planned)", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
     }
 }
 
@@ -564,8 +721,8 @@ private fun LeftSculptingPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Sculpt Brushes", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-            CapabilityBadge("Prototype", tone = BadgeTone.WARNING)
+            Text("Sculpt Brushes (${SculptBrushType.entries.size})", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+            CapabilityBadge("Live", tone = BadgeTone.SUCCESS)
         }
         if (selected != null && selected.kind == ObjectKind3D.MESH && ui3D.mode != Mode3D.SCULPT) {
             PanelActionButton3D("Switch to Sculpt Mode", Icons.Outlined.Gesture, { viewModel.set3DMode(Mode3D.SCULPT) }, Modifier.fillMaxWidth())
@@ -583,29 +740,66 @@ private fun LeftSculptingPage3D(
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        Text("Size: ${String.format("%.2f", ui3D.sculptBrushSize)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        HorizontalDivider(color = StudioBorderBalancedDark)
+        Text("Brush Radius: ${String.format("%.2f", ui3D.sculptBrushSize)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
         Slider(value = ui3D.sculptBrushSize, onValueChange = { viewModel.updateSculptSettings(size = it) }, valueRange = 0.1f..1.5f)
         Text("Strength: ${String.format("%.2f", ui3D.sculptBrushStrength)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
         Slider(value = ui3D.sculptBrushStrength, onValueChange = { viewModel.updateSculptSettings(strength = it) }, valueRange = 0.05f..1.0f)
+
+        Text("Falloff Curve", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SculptFalloffType.entries.forEach { fo ->
+                StudioSegmentedTab(
+                    label = fo.label,
+                    selected = ui3D.sculptFalloff == fo,
+                    onClick = { viewModel.updateSculptSettings(falloff = fo) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Text("Symmetry Axes", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab("Sym X", ui3D.sculptSymmetryX, { viewModel.updateSculptSettings(symX = !ui3D.sculptSymmetryX) }, Modifier.weight(1f))
+            StudioSegmentedTab("Sym Y", ui3D.sculptSymmetryY, { viewModel.updateSculptSettings(symY = !ui3D.sculptSymmetryY) }, Modifier.weight(1f))
+            StudioSegmentedTab("Sym Z", ui3D.sculptSymmetryZ, { viewModel.updateSculptSettings(symZ = !ui3D.sculptSymmetryZ) }, Modifier.weight(1f))
+        }
+
         StudioSegmentedTab(
-            label = "Symmetry X",
-            selected = ui3D.sculptSymmetryX,
-            onClick = { viewModel.updateSculptSettings(symX = !ui3D.sculptSymmetryX) },
+            label = if (ui3D.sculptDyntopo) "Dyntopo Dynamic Subdiv: ON" else "Dyntopo Dynamic Subdiv: OFF",
+            selected = ui3D.sculptDyntopo,
+            onClick = { viewModel.updateSculptSettings(dyntopo = !ui3D.sculptDyntopo) },
             modifier = Modifier.fillMaxWidth()
         )
-        Button(
-            onClick = { viewModel.applySculptPreviewBump() },
-            enabled = selected?.kind == ObjectKind3D.MESH,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = StudioPureWhite,
-                contentColor = StudioSelectedOnWhite,
-                disabledContainerColor = StudioPanelCharcoal,
-                disabledContentColor = StudioDisabledBalanced
-            ),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp)
-        ) {
-            Text("Apply Preview Stroke")
+        if (ui3D.sculptDyntopo) {
+            Text("Dyntopo Detail Size: ${String.format("%.2f", ui3D.sculptDyntopoDetail)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Slider(value = ui3D.sculptDyntopoDetail, onValueChange = { viewModel.updateSculptSettings(dyntopoDetail = it) }, valueRange = 0.05f..0.4f)
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            PanelActionButton3D("Invert Mask", onClick = { viewModel.applySculptMaskAction("INVERT") }, modifier = Modifier.weight(1f))
+            PanelActionButton3D("Smooth Mask", onClick = { viewModel.applySculptMaskAction("SMOOTH") }, modifier = Modifier.weight(1f))
+            PanelActionButton3D("Clear", onClick = { viewModel.applySculptMaskAction("CLEAR") }, modifier = Modifier.weight(1f))
+        }
+
+        Text("Voxel Remesh Resolution: ${ui3D.sculptVoxelResolution}^3", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Slider(value = ui3D.sculptVoxelResolution.toFloat(), onValueChange = { viewModel.updateSculptSettings(voxelRes = it.toInt()) }, valueRange = 8f..24f)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            PanelActionButton3D("Voxel Remesh", onClick = { viewModel.applySculptVoxelRemesh3D() }, modifier = Modifier.weight(1f))
+            Button(
+                onClick = { viewModel.applySculptPreviewBump() },
+                enabled = selected?.kind == ObjectKind3D.MESH,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StudioPureWhite,
+                    contentColor = StudioSelectedOnWhite,
+                    disabledContainerColor = StudioPanelCharcoal,
+                    disabledContentColor = StudioDisabledBalanced
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp)
+            ) {
+                Text("Stroke", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -633,6 +827,7 @@ private fun LeftModifiersPage3D(
                         modifier = Modifier.weight(1f).testTag("add_mod_${mt.name.lowercase()}")
                     )
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         HorizontalDivider(color = StudioBorderBalancedDark)
@@ -643,6 +838,7 @@ private fun LeftModifiersPage3D(
 
 @Composable
 private fun LeftOrganizationPage3D(
+    ui3D: Workspace3DUiState,
     selectedObjects: List<SceneObject3D>,
     viewModel: WorkspaceViewModel,
     onRequestDeleteConfirm: () -> Unit
@@ -657,9 +853,26 @@ private fun LeftOrganizationPage3D(
         }
         PanelActionButton3D("Duplicate Selected", Icons.Outlined.ContentCopy, { viewModel.duplicateSelected3D() }, Modifier.fillMaxWidth())
         PanelActionButton3D("Align to Origin", Icons.Outlined.MyLocation, { viewModel.alignSelectedToOrigin3D() }, Modifier.fillMaxWidth())
+        PanelActionButton3D("Origin to Geometry", Icons.Outlined.CenterFocusWeak, { viewModel.setOriginToGeometry3D() }, Modifier.fillMaxWidth())
+        PanelActionButton3D(
+            label = if (ui3D.isolatedObjectIds.isNotEmpty()) "Exit Isolate View" else "Isolate Selected",
+            icon = Icons.Outlined.Visibility,
+            onClick = { viewModel.toggleIsolateSelected3D() },
+            modifier = Modifier.fillMaxWidth()
+        )
+        PanelActionButton3D("Separate Loose Parts", Icons.Outlined.CallSplit, { viewModel.separateLooseParts3D() }, Modifier.fillMaxWidth())
+
         if (selectedObjects.size > 1) {
-            PanelActionButton3D("Group Selected (${selectedObjects.size})", Icons.Outlined.FolderOpen, { viewModel.groupSelected3D() }, Modifier.fillMaxWidth())
+            HorizontalDivider(color = StudioBorderBalancedDark)
+            Text("Multi-Object Hierarchy & Join", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+            PanelActionButton3D("Group (${selectedObjects.size})", Icons.Outlined.FolderOpen, { viewModel.groupSelected3D() }, Modifier.fillMaxWidth())
+            PanelActionButton3D("Parent to Active", Icons.Outlined.AccountTree, { viewModel.parentSelectedToActive3D() }, Modifier.fillMaxWidth())
+            PanelActionButton3D("Join (Preserve Parts)", Icons.Outlined.MergeType, { viewModel.joinSelected3D(preserveCompound = true) }, Modifier.fillMaxWidth())
+            PanelActionButton3D("Merge Meshes", Icons.Outlined.Layers, { viewModel.joinSelected3D(preserveCompound = false) }, Modifier.fillMaxWidth())
         }
+        PanelActionButton3D("Ungroup / Unjoin Compound", Icons.Outlined.FolderOff, { viewModel.ungroupSelected3D() }, Modifier.fillMaxWidth())
+        PanelActionButton3D("Clear Parent", Icons.Outlined.LinkOff, { viewModel.unparentSelected3D() }, Modifier.fillMaxWidth())
+
         HorizontalDivider(color = StudioBorderBalancedDark)
         OutlinedButton(
             onClick = onRequestDeleteConfirm,
@@ -815,7 +1028,7 @@ private fun RightMainMenu3D(
                 testTag = "right_cat_geometry",
                 onClick = { viewModel.navigateRight3D(RightPanelPage3D.GEOMETRY) }
             )
-            if (primarySelected.kind == ObjectKind3D.MESH) {
+            if (primarySelected.kind == ObjectKind3D.MESH || primarySelected.kind == ObjectKind3D.CURVE) {
                 PanelCategoryRow3D(
                     icon = Icons.Outlined.Palette,
                     title = "Material",
@@ -823,13 +1036,15 @@ private fun RightMainMenu3D(
                     testTag = "right_cat_material",
                     onClick = { viewModel.navigateRight3D(RightPanelPage3D.MATERIAL) }
                 )
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Layers,
-                    title = "Modifiers",
-                    trailingCount = if (primarySelected.modifiers.isNotEmpty()) "${primarySelected.modifiers.size}" else null,
-                    testTag = "right_cat_modifiers",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.MODIFIER_SETTINGS) }
-                )
+                if (primarySelected.kind == ObjectKind3D.MESH) {
+                    PanelCategoryRow3D(
+                        icon = Icons.Outlined.Layers,
+                        title = "Modifiers",
+                        trailingCount = if (primarySelected.modifiers.isNotEmpty()) "${primarySelected.modifiers.size}" else null,
+                        testTag = "right_cat_modifiers",
+                        onClick = { viewModel.navigateRight3D(RightPanelPage3D.MODIFIER_SETTINGS) }
+                    )
+                }
             }
             PanelCategoryRow3D(
                 icon = Icons.Outlined.Visibility,
@@ -1485,7 +1700,11 @@ private fun RightAnimationPage3D(
                 shape = RoundedCornerShape(8.dp)
             ) { Text("- Keyframe", style = MaterialTheme.typography.labelSmall) }
         }
-        CapabilityBadge("Rigging / IK Planned", tone = BadgeTone.NEUTRAL)
+        Text(
+            "Supports Keyframe Location, Rotation & Scale across Hierarchy Parts",
+            style = MaterialTheme.typography.labelSmall,
+            color = StudioTextSecondaryBalanced
+        )
     }
 }
 
@@ -1692,10 +1911,7 @@ internal fun ModifierStackList3D(
         ) {
             Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(mod.type.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = StudioPureWhite)
-                        if (!mod.type.isPreviewInteractive) CapabilityBadge("Planned", tone = BadgeTone.NEUTRAL)
-                    }
+                    Text(mod.type.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = StudioPureWhite)
                     Row {
                         IconButton(onClick = { viewModel.toggleModifierEnabled3D(mod.id) }, modifier = Modifier.size(28.dp)) {
                             Icon(if (mod.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, "Toggle Modifier", modifier = Modifier.size(16.dp))
@@ -1708,23 +1924,53 @@ internal fun ModifierStackList3D(
                         }
                     }
                 }
-                if (mod.type == ModifierType.MIRROR || mod.type == ModifierType.ARRAY) {
+                if (mod.type == ModifierType.MIRROR || mod.type == ModifierType.ARRAY || mod.type == ModifierType.SIMPLE_DEFORM || mod.type == ModifierType.DISPLACE) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf("X", "Y", "Z").forEach { ax ->
                             StudioSegmentedTab(ax, mod.axis == ax, { viewModel.updateModifier3D(mod.id) { it.copy(axis = ax) } })
                         }
                     }
                 }
-                if (mod.type == ModifierType.ARRAY) {
-                    Text("Count: ${mod.paramInt}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
-                    Slider(value = mod.paramInt.toFloat(), onValueChange = { v -> viewModel.updateModifier3D(mod.id) { it.copy(paramInt = v.toInt()) } }, valueRange = 1f..5f)
+                if (mod.type == ModifierType.ARRAY || mod.type == ModifierType.SUBDIVISION || mod.type == ModifierType.BEVEL || mod.type == ModifierType.SMOOTH) {
+                    val maxInt = if (mod.type == ModifierType.SUBDIVISION) 3f else 10f
+                    Text("Iterations / Count: ${mod.paramInt}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                    Slider(value = mod.paramInt.toFloat().coerceIn(1f, maxInt), onValueChange = { v -> viewModel.updateModifier3D(mod.id) { it.copy(paramInt = v.toInt()) } }, valueRange = 1f..maxInt)
+                }
+                if (mod.type == ModifierType.SOLIDIFY || mod.type == ModifierType.BEVEL || mod.type == ModifierType.DECIMATE || mod.type == ModifierType.DISPLACE || mod.type == ModifierType.WIREFRAME || mod.type == ModifierType.SIMPLE_DEFORM || mod.type == ModifierType.LATTICE_DEFORM) {
+                    val range = if (mod.type == ModifierType.DECIMATE) 0.1f..0.95f else 0.02f..1.5f
+                    Text("Strength / Factor: ${String.format("%.2f", mod.paramFloat)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                    Slider(value = mod.paramFloat.coerceIn(range.start, range.endInclusive), onValueChange = { v -> viewModel.updateModifier3D(mod.id) { it.copy(paramFloat = v) } }, valueRange = range)
+                }
+                if (mod.type == ModifierType.BOOLEAN) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BooleanOperation.entries.forEach { op ->
+                            StudioSegmentedTab(
+                                label = op.label.take(4),
+                                selected = mod.mode.uppercase() == op.name,
+                                onClick = { viewModel.updateModifier3D(mod.id) { it.copy(mode = op.name) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                if (mod.type == ModifierType.SIMPLE_DEFORM) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("TWIST", "BEND", "TAPER", "STRETCH").forEach { m ->
+                            StudioSegmentedTab(
+                                label = m.lowercase().replaceFirstChar { it.uppercase() },
+                                selected = mod.mode.ifBlank { "TWIST" }.uppercase() == m,
+                                onClick = { viewModel.updateModifier3D(mod.id) { it.copy(mode = m) } },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
                 OutlinedButton(
                     onClick = { viewModel.applyOrRemoveModifier3D(mod.id, apply = true) },
                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 34.dp),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("Apply", style = MaterialTheme.typography.labelSmall)
+                    Text("Apply to Mesh", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

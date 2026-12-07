@@ -302,7 +302,17 @@ fun Workspace3DScreen(
                                 isInteracting = false,
                                 adaptiveConfig = adaptiveConfig,
                                 manualOriginRebaseNonce = manualRebaseNonce,
-                                renderTick = renderTick
+                                renderTick = renderTick,
+                                objectMoveMode = ui3D.objectMoveMode,
+                                transformTool = ui3D.transformTool,
+                                boxSelectMode = ui3D.boxSelectMode,
+                                selectedVertices = ui3D.selectedVertices,
+                                selectedEdges = ui3D.selectedEdges,
+                                selectedFaces = ui3D.selectedFaces,
+                                activeSculptBrush = ui3D.activeSculptBrush,
+                                sculptBrushRadius = ui3D.sculptBrushSize,
+                                isolatedObjectIds = ui3D.isolatedObjectIds,
+                                selectedCurvePointIndex = ui3D.selectedCurvePointIdx
                             ),
                             liveCameraFlow = viewModel.liveCamera3D,
                             onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
@@ -314,12 +324,20 @@ fun Workspace3DScreen(
                                 if (!active) viewModel.commitLiveCameraToProject()
                             },
                             onTelemetryUpdate = { viewModel.updateWorldTelemetry(it) },
+                            onViewportDragAction = { dx, dy, px, py, vw, vh, phase ->
+                                viewModel.onViewportDragAction3D(dx, dy, px, py, vw, vh, phase)
+                            },
+                            onBoxSelectComplete = { minX, minY, maxX, maxY, vw, vh ->
+                                viewModel.onBoxSelectComplete3D(minX, minY, maxX, maxY, vw, vh)
+                            },
                             modifier = Modifier.fillMaxSize().testTag("viewport_3d_surface")
                         )
 
                         Viewport3DOverlayHUD(
                             scene = scene,
+                            ui3D = ui3D,
                             liveCameraFlow = viewModel.liveCamera3D,
+                            onToggleMoveMode = { viewModel.toggleObjectMoveMode() },
                             onCycleDisplayMode = {
                                 val entries = ViewportDisplayMode.entries
                                 val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
@@ -768,6 +786,8 @@ private fun ActiveOperationControlStrip3D(
         BottomOp3D.EXTRUDE,
         BottomOp3D.INSET,
         BottomOp3D.BEVEL,
+        BottomOp3D.LOOP_CUT,
+        BottomOp3D.KNIFE,
         BottomOp3D.PROPORTIONAL,
         BottomOp3D.AXIS_CONSTRAINT -> true
         else -> false
@@ -939,16 +959,40 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("+0.12", "op_extrude_step") { viewModel.setExtrudeOffsetSelected3D(curExt + 0.12f) }
                     OpStepButton("Reset", "op_extrude_reset") { viewModel.setExtrudeOffsetSelected3D(0f) }
                 }
-                BottomOp3D.INSET, BottomOp3D.BEVEL -> {
-                    CapabilityBadge("Preview", tone = BadgeTone.WARNING)
-                    Text(
-                        "${op.label} topology preview UI only — full edge-loop engine planned.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondaryBalanced,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                BottomOp3D.INSET -> {
+                    Text("Amount ${String.format("%.2f", ui3D.editAmount)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                    Slider(
+                        value = ui3D.editAmount.coerceIn(0.05f, 0.85f),
+                        onValueChange = { viewModel.updateEditToolParams(amount = it) },
+                        valueRange = 0.05f..0.85f,
+                        modifier = Modifier.weight(1f).height(26.dp)
                     )
+                    OpStepButton("Apply", "op_inset_apply") { viewModel.triggerEditTool(EditTool3D.INSET) }
+                }
+                BottomOp3D.BEVEL -> {
+                    Text("Width ${String.format("%.2f", ui3D.editAmount)} · ${ui3D.editSegments}s", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                    Slider(
+                        value = ui3D.editAmount.coerceIn(0.02f, 0.5f),
+                        onValueChange = { viewModel.updateEditToolParams(amount = it) },
+                        valueRange = 0.02f..0.5f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    OpStepButton("Apply", "op_bevel_apply") { viewModel.triggerEditTool(EditTool3D.BEVEL) }
+                }
+                BottomOp3D.LOOP_CUT -> {
+                    Text("Cuts: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                    Slider(
+                        value = ui3D.editSegments.toFloat().coerceIn(1f, 6f),
+                        onValueChange = { viewModel.updateEditToolParams(segments = it.toInt()) },
+                        valueRange = 1f..6f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    OpStepButton("Cut Loop", "op_loop_cut_apply") { viewModel.triggerEditTool(EditTool3D.LOOP_CUT) }
+                }
+                BottomOp3D.KNIFE -> {
+                    AxisConstraintPills3D(ui3D.axisConstraint, includeAll = false) { viewModel.setAxisConstraint3D(it) }
+                    Spacer(Modifier.weight(1f))
+                    OpStepButton("Slice Mesh", "op_knife_apply") { viewModel.triggerEditTool(EditTool3D.KNIFE) }
                 }
                 BottomOp3D.PROPORTIONAL -> {
                     Text("Radius ${String.format("%.1fm", ui3D.proportionalRadius)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
@@ -995,6 +1039,8 @@ private fun BottomContextualToolbar3D(
                 BottomOp3D.SUBDIVIDE,
                 BottomOp3D.INSET,
                 BottomOp3D.BEVEL,
+                BottomOp3D.LOOP_CUT,
+                BottomOp3D.KNIFE,
                 BottomOp3D.STRETCH,
                 BottomOp3D.TAPER,
                 BottomOp3D.PROPORTIONAL,
@@ -1133,6 +1179,8 @@ private fun bottomOpIcon(op: BottomOp3D): ImageVector = when (op) {
     BottomOp3D.INSET -> Icons.Outlined.CenterFocusStrong
     BottomOp3D.BEVEL -> Icons.Outlined.RoundedCorner
     BottomOp3D.SUBDIVIDE -> Icons.Outlined.GridOn
+    BottomOp3D.LOOP_CUT -> Icons.Outlined.ViewStream
+    BottomOp3D.KNIFE -> Icons.Outlined.ContentCut
     BottomOp3D.PROPORTIONAL -> Icons.Outlined.BlurOn
     BottomOp3D.SYMMETRY_SCALE -> Icons.Outlined.Flip
     BottomOp3D.AXIS_CONSTRAINT -> Icons.Outlined.Straighten
@@ -1144,14 +1192,16 @@ private fun bottomOpIcon(op: BottomOp3D): ImageVector = when (op) {
 @Composable
 private fun Viewport3DOverlayHUD(
     scene: Workspace3DDocument,
+    ui3D: Workspace3DUiState,
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    onToggleMoveMode: () -> Unit,
     onCycleDisplayMode: () -> Unit,
     onToggleProjection: () -> Unit,
     onFrameAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.padding(8.dp)) {
-        // Top-Left: Shading & Projection Quick Pills
+        // Top-Left: Shading, Projection & Object Move Mode Quick Pills
         Surface(
             modifier = Modifier.align(Alignment.TopStart),
             color = StudioPanelCharcoal.copy(alpha = 0.78f),
@@ -1196,6 +1246,32 @@ private fun Viewport3DOverlayHUD(
                         .clickable(onClick = onToggleProjection)
                         .padding(horizontal = 5.dp, vertical = 3.dp)
                 )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(12.dp)
+                        .background(StudioHairlineBorder)
+                )
+                Surface(
+                    color = if (ui3D.objectMoveMode) StudioPureWhite else StudioButtonIdleFill,
+                    shape = RoundedCornerShape(5.dp),
+                    border = BorderStroke(1.dp, if (ui3D.objectMoveMode) StudioPureWhite else StudioButtonIdleBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable(onClick = onToggleMoveMode)
+                        .testTag("object_move_mode_toggle")
+                ) {
+                    Text(
+                        text = if (ui3D.objectMoveMode) "MOVE ON" else "ORBIT",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = if (ui3D.objectMoveMode) StudioSelectedOnWhite else StudioTextSecondaryBalanced,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
 

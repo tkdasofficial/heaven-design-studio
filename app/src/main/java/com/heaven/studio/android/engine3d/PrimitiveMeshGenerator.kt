@@ -38,15 +38,19 @@ object PrimitiveMeshGenerator {
     fun cacheSize(): Int = synchronized(cpuMeshCache) { cpuMeshCache.size }
 
     fun meshSignature(obj: SceneObject3D, maxSegmentsCap: Int = 32, lodTier: LodTier = LodTier.LOD0_HIGH): String {
-        val modSig = if (obj.modifiers.isEmpty()) "" else buildString(obj.modifiers.size * 24) {
+        val modSig = if (obj.modifiers.isEmpty()) "" else buildString(obj.modifiers.size * 32) {
             for (i in obj.modifiers.indices) {
                 val m = obj.modifiers[i]
                 if (i > 0) append(';')
                 append(m.type.name).append(':').append(m.enabled).append(':')
                     .append(m.paramInt).append(':').append(m.paramFloat).append(':').append(m.axis)
+                    .append(':').append(m.paramFloat2).append(':').append(m.mode).append(':').append(m.targetObjectId ?: "")
             }
         }
-        return "${obj.primitiveType}|${obj.customMesh?.meshId ?: ""}|${obj.paramA}|${obj.paramB}|${obj.vertexOffsetScale}|${obj.taperFactor}|${obj.extraSubdivisions}|$maxSegmentsCap|${lodTier.name}|$modSig"
+        val pp = obj.primitiveParams
+        val ppSig = if (pp == null) "" else "${pp.width},${pp.height},${pp.depth},${pp.radius},${pp.innerRadius},${pp.segments},${pp.rings},${pp.resolution},${pp.subdivisions},${pp.sides},${pp.polygonPoints.size}"
+        val curveSig = obj.curveData?.let { "${it.splineType.name}:${it.points.size}:${it.closed}:${it.bevelRadius}:${it.extrudeDepth}:${it.resolution}" } ?: ""
+        return "${obj.kind.name}|${obj.primitiveType}|${obj.customMesh?.meshId ?: ""}:${obj.customMesh?.geometryRevision ?: 0L}|${obj.paramA}|${obj.paramB}|$ppSig|$curveSig|${obj.vertexOffsetScale}|${obj.taperFactor}|${obj.extraSubdivisions}|$maxSegmentsCap|${lodTier.name}|$modSig"
     }
 
     fun estimateBoundingRadius(obj: SceneObject3D): Double {
@@ -65,12 +69,13 @@ object PrimitiveMeshGenerator {
             }
             sqrt(maxSq.toDouble()).coerceAtLeast(0.35)
         } else {
+            val pp = obj.primitiveParams
             when (obj.primitiveType) {
-                PrimitiveType.CUBE, PrimitiveType.PLANE -> obj.paramA.toDouble() * 0.9
-                PrimitiveType.CYLINDER, PrimitiveType.CONE, PrimitiveType.CAPSULE -> obj.paramA.toDouble() * 1.4
-                PrimitiveType.TORUS -> obj.paramA.toDouble() * 1.35
-                null -> 0.6
-                else -> obj.paramA.toDouble()
+                PrimitiveType.CUBE, PrimitiveType.PLANE, PrimitiveType.GRID -> maxOf(pp?.width ?: obj.paramA, pp?.depth ?: obj.paramA, pp?.height ?: obj.paramA).toDouble() * 0.9
+                PrimitiveType.CYLINDER, PrimitiveType.CONE, PrimitiveType.CAPSULE, PrimitiveType.PYRAMID, PrimitiveType.TUBE -> maxOf(pp?.radius ?: obj.paramA, (pp?.height ?: obj.paramA * 2f) * 0.6f).toDouble() * 1.4
+                PrimitiveType.TORUS -> (pp?.radius ?: obj.paramA).toDouble() * 1.35
+                null -> if (obj.curveData != null) 3.0 else 0.6
+                else -> (pp?.radius ?: obj.paramA).toDouble()
             }
         }
         var arrayBoost = 0.0
@@ -84,20 +89,28 @@ object PrimitiveMeshGenerator {
         return (baseRadius + arrayBoost) * maxScale
     }
 
+    fun createEmptyGizmoPublic(): MeshBuffers = createEmptyGizmo()
+
+    fun generateBasePrimitiveEditable(obj: SceneObject3D, maxSegmentsCap: Int = 32): EditableMesh {
+        return ProceduralGeometryEngine.buildPrimitiveEditable(obj, maxSegmentsCap)
+    }
+
     fun generateForObject(
         obj: SceneObject3D,
         maxSegmentsCap: Int = 32,
         lodTier: LodTier = LodTier.LOD0_HIGH,
-        useCache: Boolean = true
+        useCache: Boolean = true,
+        sceneLookup: ((String) -> SceneObject3D?)? = null
     ): MeshBuffers {
-        val sig = if (useCache) meshSignature(obj, maxSegmentsCap, lodTier) else ""
-        if (useCache) {
+        val hasSceneDep = obj.modifiers.any { it.enabled && (it.type == ModifierType.BOOLEAN || it.type == ModifierType.SHRINKWRAP) && !it.targetObjectId.isNullOrBlank() }
+        val sig = if (useCache && !hasSceneDep) meshSignature(obj, maxSegmentsCap, lodTier) else ""
+        if (useCache && !hasSceneDep) {
             synchronized(cpuMeshCache) {
                 cpuMeshCache[sig]?.let { return it }
             }
         }
-        val built = buildMeshUncached(obj, maxSegmentsCap, lodTier)
-        if (useCache) {
+        val built = buildMeshUncached(obj, maxSegmentsCap, lodTier, sceneLookup)
+        if (useCache && !hasSceneDep) {
             synchronized(cpuMeshCache) {
                 cpuMeshCache[sig] = built
             }
@@ -108,7 +121,8 @@ object PrimitiveMeshGenerator {
     private fun buildMeshUncached(
         obj: SceneObject3D,
         maxSegmentsCap: Int,
-        lodTier: LodTier
+        lodTier: LodTier,
+        sceneLookup: ((String) -> SceneObject3D?)? = null
     ): MeshBuffers {
         val customMesh = obj.customMesh
         if (lodTier == LodTier.LOD3_PROXY_BOX && customMesh != null) {
@@ -128,10 +142,13 @@ object PrimitiveMeshGenerator {
             LodTier.LOD1_MEDIUM -> (obj.extraSubdivisions / 2)
             LodTier.LOD2_LOW, LodTier.LOD3_PROXY_BOX -> 0
         }
-        val base = if (customMesh != null) {
-            fromCustomMeshData(customMesh, lodTier, effectiveSubdiv)
-        } else {
-            when (obj.primitiveType) {
+        val pp = obj.primitiveParams
+        val base = when {
+            customMesh != null -> fromCustomMeshData(customMesh, lodTier, effectiveSubdiv)
+            obj.kind == com.heaven.studio.android.domain.model.ObjectKind3D.CURVE && obj.curveData != null ->
+                CurveSplineEngine.toEditableMesh(obj.curveData).toMeshBuffers()
+            pp != null -> ProceduralGeometryEngine.buildPrimitiveEditable(obj.copy(extraSubdivisions = effectiveSubdiv), effectiveSegCap).toMeshBuffers()
+            else -> when (obj.primitiveType) {
                 PrimitiveType.CUBE -> createCube(obj.paramA, (obj.paramB + effectiveSubdiv).coerceIn(1, 5).let { if (lodTier == LodTier.LOD2_LOW) 1 else it })
                 PrimitiveType.UV_SPHERE -> createUvSphere(obj.paramA, obj.paramB.coerceIn(6, effectiveSegCap), (obj.paramB / 2).coerceIn(4, (effectiveSegCap / 2).coerceAtLeast(4)))
                 PrimitiveType.ICOSPHERE -> createIcosphere(obj.paramA, (obj.paramB + effectiveSubdiv).coerceIn(0, if (lodTier == LodTier.LOD0_HIGH) 3 else 1))
@@ -141,6 +158,11 @@ object PrimitiveMeshGenerator {
                 PrimitiveType.CONE -> createCone(obj.paramA, obj.paramA * 2f, obj.paramB.coerceIn(6, effectiveSegCap))
                 PrimitiveType.TORUS -> createTorus(obj.paramA, obj.paramA * 0.35f, obj.paramB.coerceIn(8, effectiveSegCap), (obj.paramB / 2).coerceIn(6, 16))
                 PrimitiveType.CAPSULE -> createCapsule(obj.paramA, obj.paramA * 1.6f, obj.paramB.coerceIn(8, effectiveSegCap))
+                PrimitiveType.SPHERE,
+                PrimitiveType.PYRAMID,
+                PrimitiveType.GRID,
+                PrimitiveType.TUBE,
+                PrimitiveType.CUSTOM_POLYGON -> ProceduralGeometryEngine.buildPrimitiveEditable(obj, effectiveSegCap).toMeshBuffers()
                 null -> createEmptyGizmo()
             }
         }
@@ -179,12 +201,24 @@ object PrimitiveMeshGenerator {
         for (i in obj.modifiers.indices) {
             val mod = obj.modifiers[i]
             if (!mod.enabled) continue
-            result = applyModifierPreview(result, mod)
+            result = applyModifierPreview(result, mod, obj, sceneLookup)
         }
         return result
     }
 
-    private fun applyModifierPreview(src: MeshBuffers, mod: Modifier3D): MeshBuffers {
+    private fun applyModifierPreview(
+        src: MeshBuffers,
+        mod: Modifier3D,
+        owner: SceneObject3D,
+        sceneLookup: ((String) -> SceneObject3D?)?
+    ): MeshBuffers {
+        if (mod.type == ModifierType.MIRROR || (mod.type == ModifierType.ARRAY && !mod.mode.equals("RADIAL", ignoreCase = true))) {
+            // Fast path preserves split-face outward winding/normals cleanly
+        } else {
+            val editable = EditableMesh.fromMeshBuffers(src, doubleSided = owner.customMesh?.doubleSided == true)
+            val applied = ModifierEngine.applySingleModifier(editable, mod, owner, sceneLookup)
+            return applied.toMeshBuffers()
+        }
         return when (mod.type) {
             ModifierType.MIRROR -> {
                 val ax = if (mod.axis == "X") -1f else 1f

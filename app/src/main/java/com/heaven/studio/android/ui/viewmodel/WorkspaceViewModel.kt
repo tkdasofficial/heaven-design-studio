@@ -8,15 +8,31 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.heaven.studio.android.data.local.HeavenStudioDatabase
 import com.heaven.studio.android.data.local.NameValidationResult
+import com.heaven.studio.android.data.local.ProjectJsonCodec
 import com.heaven.studio.android.data.local.ProjectRepository
 import com.heaven.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.AdaptiveScalabilityConfig
+import com.heaven.studio.android.engine3d.BooleanEngine
+import com.heaven.studio.android.engine3d.CurveSplineEngine
+import com.heaven.studio.android.engine3d.DomainAssetGenerators
+import com.heaven.studio.android.engine3d.EditableMesh
+import com.heaven.studio.android.engine3d.GeneratedAssembly
+import com.heaven.studio.android.engine3d.HierarchyTransformResolver
 import com.heaven.studio.android.engine3d.LodTier
 import com.heaven.studio.android.engine3d.Math3D
+import com.heaven.studio.android.engine3d.MeshDiagnostics
+import com.heaven.studio.android.engine3d.MeshEditingEngine
+import com.heaven.studio.android.engine3d.MeshSelectionEngine
+import com.heaven.studio.android.engine3d.MeshSelectionSet
+import com.heaven.studio.android.engine3d.MeshTopologyEngine
+import com.heaven.studio.android.engine3d.ModifierEngine
 import com.heaven.studio.android.engine3d.NativeRendererBridge
 import com.heaven.studio.android.engine3d.OfflineReconstructionEngine
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
+import com.heaven.studio.android.engine3d.ProceduralGeometryEngine
+import com.heaven.studio.android.engine3d.RetopologyEngine
+import com.heaven.studio.android.engine3d.SculptEngine
 import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.Vec3d
 import com.heaven.studio.android.engine3d.WorldRenderTelemetry
@@ -89,7 +105,24 @@ data class Workspace3DUiState(
     val sculptSymmetryX: Boolean = true,
     val isPlaying: Boolean = false,
     val activeLeftTab: Int = 0,
-    val activeRightTab: Int = 0
+    val activeRightTab: Int = 0,
+    val objectMoveMode: Boolean = false,
+    val transformOrientation: TransformOrientation = TransformOrientation.GLOBAL,
+    val boxSelectMode: Boolean = false,
+    val selectedVertices: Set<Int> = emptySet(),
+    val selectedEdges: Set<Long> = emptySet(),
+    val selectedFaces: Set<Int> = emptySet(),
+    val editAmount: Float = 0.25f,
+    val editSegments: Int = 2,
+    val sculptFalloff: SculptFalloffType = SculptFalloffType.SMOOTH,
+    val sculptSymmetryY: Boolean = false,
+    val sculptSymmetryZ: Boolean = false,
+    val sculptDyntopo: Boolean = false,
+    val sculptDyntopoDetail: Float = 0.14f,
+    val sculptVoxelResolution: Int = 16,
+    val sculptMultiresLevel: Int = 0,
+    val isolatedObjectIds: Set<String> = emptySet(),
+    val selectedCurvePointIdx: Int = 0
 ) {
     val currentLeftPage: LeftPanelPage3D get() = leftNavStack.lastOrNull() ?: LeftPanelPage3D.MAIN_MENU
     val currentRightPage: RightPanelPage3D get() = rightNavStack.lastOrNull() ?: RightPanelPage3D.MAIN_MENU
@@ -1077,9 +1110,21 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 return
             }
             BottomOp3D.SUBDIVIDE -> {
-                updateSelectedObjects3D("Subdivided mesh") {
-                    it.copy(extraSubdivisions = (it.extraSubdivisions + 1).coerceAtMost(3))
+                if (_ui3D.value.mode == Mode3D.EDIT) {
+                    triggerEditTool(EditTool3D.SUBDIVIDE)
+                } else {
+                    updateSelectedObjects3D("Subdivided mesh") {
+                        it.copy(extraSubdivisions = (it.extraSubdivisions + 1).coerceAtMost(3))
+                    }
                 }
+                return
+            }
+            BottomOp3D.LOOP_CUT -> {
+                triggerEditTool(EditTool3D.LOOP_CUT)
+                return
+            }
+            BottomOp3D.KNIFE -> {
+                triggerEditTool(EditTool3D.KNIFE)
                 return
             }
             else -> Unit
@@ -1189,7 +1234,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun set3DLeftTab(tab: Int) { _ui3D.update { it.copy(activeLeftTab = tab) } }
     fun set3DRightTab(tab: Int) { _ui3D.update { it.copy(activeRightTab = tab) } }
 
-    fun addPrimitive3D(type: PrimitiveType, paramA: Float = type.defaultParamA, paramB: Int = type.defaultParamB) {
+    fun addPrimitive3D(
+        type: PrimitiveType,
+        paramA: Float = type.defaultParamA,
+        paramB: Int = type.defaultParamB,
+        primitiveParams: PrimitiveParams? = null
+    ) {
         val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
         val count = (_shell.value.project?.state3D?.objects?.count { it.primitiveType == type } ?: 0) + 1
         val obj = SceneObject3D(
@@ -1199,16 +1249,17 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             primitiveType = type,
             paramA = paramA,
             paramB = paramB,
+            primitiveParams = primitiveParams,
             transform = Transform3D(
                 locX = cam.targetX,
-                locY = cam.targetY + if (type == PrimitiveType.PLANE || type == PrimitiveType.CIRCLE) 0.0 else 0.75,
+                locY = cam.targetY + if (type == PrimitiveType.PLANE || type == PrimitiveType.CIRCLE || type == PrimitiveType.GRID) 0.0 else 0.75,
                 locZ = cam.targetZ
             )
         )
         mutateProject(statusMsg = "Added ${type.label}") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id)) }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), selectedVertices = emptySet(), selectedEdges = emptySet(), selectedFaces = emptySet()) }
     }
 
     fun addLight3D(lightType: LightType) {
@@ -1260,56 +1311,136 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectObjectAtTap3D(tapX: Float, tapY: Float, viewW: Float, viewH: Float) {
         val scene = _shell.value.project?.state3D ?: return
+        val outcome = Workspace3DPhase2Controller.pickViewportTap(
+            scene = scene,
+            ui3D = _ui3D.value,
+            cam = _liveCamera3D.value,
+            origin = _worldTelemetry.value.worldOrigin,
+            maxRenderDist = _worldTelemetry.value.adaptiveRenderDistanceMeters,
+            tapX = tapX,
+            tapY = tapY,
+            viewW = viewW,
+            viewH = viewH
+        )
+        when (outcome) {
+            is ViewportTapOutcome.SelectedCurvePoint -> {
+                _ui3D.update { it.copy(selectedCurvePointIdx = outcome.pointIndex) }
+                _shell.update { it.copy(statusHint = "Selected curve point #${outcome.pointIndex + 1}") }
+                _renderTick.value++
+            }
+            is ViewportTapOutcome.SelectedMeshElements -> {
+                _ui3D.update { st ->
+                    val s = outcome.selection
+                    st.copy(
+                        selectedVertices = s.vertices,
+                        selectedEdges = s.edges,
+                        selectedFaces = s.faces
+                    )
+                }
+                _renderTick.value++
+            }
+            is ViewportTapOutcome.SelectedObject -> {
+                selectObject3D(outcome.objectId, multiSelect = false)
+            }
+            ViewportTapOutcome.None -> Unit
+        }
+    }
+
+    fun onBoxSelectComplete3D(minX: Float, minY: Float, maxX: Float, maxY: Float, viewW: Float, viewH: Float) {
+        val scene = _shell.value.project?.state3D ?: return
+        val hit = Workspace3DPhase2Controller.boxSelectInEditMode(
+            scene = scene,
+            ui3D = _ui3D.value,
+            cam = _liveCamera3D.value,
+            origin = _worldTelemetry.value.worldOrigin,
+            maxRenderDist = _worldTelemetry.value.adaptiveRenderDistanceMeters,
+            minX = minX, minY = minY, maxX = maxX, maxY = maxY,
+            viewW = viewW, viewH = viewH
+        )
+        _ui3D.update {
+            it.copy(
+                selectedVertices = hit.vertices,
+                selectedEdges = hit.edges,
+                selectedFaces = hit.faces
+            )
+        }
+        val count = hit.vertices.size + hit.edges.size + hit.faces.size
+        _shell.update { it.copy(statusHint = "Box selected $count element(s)") }
+        _renderTick.value++
+    }
+
+    fun onViewportDragAction3D(
+        dxPx: Float,
+        dyPx: Float,
+        pointerX: Float,
+        pointerY: Float,
+        viewW: Float,
+        viewH: Float,
+        phase: Int // 0=start, 1=move, 2=end
+    ) {
+        if (phase == 2) {
+            finishInteractiveEdit3D()
+            return
+        }
+        if (phase == 0) {
+            notifyInteraction3D(250L)
+            return
+        }
+        val scene = _shell.value.project?.state3D ?: return
+        val ui = _ui3D.value
         val cam = _liveCamera3D.value
         val origin = _worldTelemetry.value.worldOrigin
-        val eyeWorld = Math3D.cameraEyeD(cam.targetX, cam.targetY, cam.targetZ, cam.yawDeg, cam.pitchDeg, cam.distance)
-        val eyeRel = (eyeWorld - origin).toVec3()
-        val targetRel = (Vec3d(cam.targetX, cam.targetY, cam.targetZ) - origin).toVec3()
-        val view = Math3D.lookAt(eyeRel, targetRel, Vec3(0f, 1f, 0f))
-        val aspect = (viewW / viewH.coerceAtLeast(1f)).coerceAtLeast(0.1f)
-        val maxRenderDist = _worldTelemetry.value.adaptiveRenderDistanceMeters.coerceAtLeast(15_000.0)
-        val (nearP, farP) = Math3D.computeDynamicNearFar(cam.distance, maxRenderDist)
-        val proj = if (cam.projection == ProjectionMode.PERSPECTIVE) {
-            Math3D.perspective(cam.fovDeg, aspect, nearP, farP)
-        } else {
-            val h = cam.orthoScale.toFloat()
-            Math3D.ortho(h * aspect, h, nearP, farP)
-        }
-        val vp = Math3D.multiply(proj, view)
+        val maxDist = _worldTelemetry.value.adaptiveRenderDistanceMeters
+        val mats = Workspace3DPhase2Controller.buildViewportMatrices(cam, origin, maxDist, viewW, viewH)
 
-        var bestId: String? = null
-        var bestScore = Double.MAX_VALUE
-        for (obj in scene.objects) {
-            if (!obj.isVisible) continue
-            val instCount = if (scene.largeWorld.gpuInstancingEnabled) obj.instanceCount.coerceIn(1, 256) else 1
-            val cols = ceil(sqrt(instCount.toDouble())).toInt().coerceAtLeast(1)
-            val radius = PrimitiveMeshGenerator.estimateBoundingRadius(obj)
-            for (i in 0 until instCount) {
-                val gx = i % cols
-                val gz = i / cols
-                val worldPos = Vec3d(
-                    obj.transform.locX + gx * obj.instanceSpacing,
-                    obj.transform.locY,
-                    obj.transform.locZ + gz * obj.instanceSpacing
-                )
-                val relCenter = (worldPos - origin).toVec3()
-                val screen = Math3D.projectPoint(relCenter, vp, viewW, viewH) ?: continue
-                val distCam = (worldPos - eyeWorld).length().coerceAtLeast(0.1)
-                val projectedPxRadius = ((radius / distCam) * viewH * 0.6).coerceIn(52.0, 260.0)
-                val dx = (screen.first - tapX).toDouble()
-                val dy = (screen.second - tapY).toDouble()
-                val pxDist = sqrt(dx * dx + dy * dy)
-                if (pxDist <= projectedPxRadius) {
-                    val score = pxDist + distCam * 0.001
-                    if (score < bestScore) {
-                        bestScore = score
-                        bestId = obj.id
+        when (ui.mode) {
+            Mode3D.SCULPT -> {
+                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
+                val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
+                val updated = Workspace3DPhase2Controller.applySculptDrag(
+                    obj, scene.objects, cam, origin, maxDist, dxPx, dyPx, pointerX, pointerY, viewW, viewH, ui
+                ) ?: return
+                updateObjectById3D(obj.id, "${ui.activeSculptBrush.label} Sculpt", isContinuous = true) { updated }
+            }
+            Mode3D.EDIT -> {
+                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
+                val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
+                val updated = Workspace3DPhase2Controller.applyEditDrag(
+                    obj, scene.objects, cam, origin, maxDist, dxPx, dyPx, viewW, viewH, ui
+                ) ?: return
+                updateObjectById3D(obj.id, "Edit Transform", isContinuous = true) { updated }
+            }
+            Mode3D.OBJECT, Mode3D.ANIMATE -> {
+                if (!ui.objectMoveMode && ui.transformTool == TransformTool3D.SELECT) return
+                val tool = if (ui.transformTool == TransformTool3D.SELECT) TransformTool3D.MOVE else ui.transformTool
+                val step = (cam.distance * 0.0024).coerceIn(0.002, 50.0)
+                val deltaWorld = mats.camRight * (dxPx * step.toFloat()) - mats.camUp * (dyPx * step.toFloat())
+                val ax = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.X) deltaWorld.x.toDouble() else 0.0
+                val ay = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Y) deltaWorld.y.toDouble() else 0.0
+                val az = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Z) deltaWorld.z.toDouble() else 0.0
+                updateSelectedObjects3D("${tool.label} Object", isContinuous = true) { obj ->
+                    val t = obj.transform
+                    val nextT = when (tool) {
+                        TransformTool3D.MOVE, TransformTool3D.SELECT -> t.copy(
+                            locX = t.locX + ax, locY = t.locY + ay, locZ = t.locZ + az
+                        )
+                        TransformTool3D.ROTATE -> t.copy(
+                            rotX = t.rotX + (if (ui.axisConstraint == AxisConstraint3D.X) -dyPx * 0.45f else 0f),
+                            rotY = t.rotY + (if (ui.axisConstraint == AxisConstraint3D.Y || ui.axisConstraint == AxisConstraint3D.ALL) dxPx * 0.45f else 0f),
+                            rotZ = t.rotZ + (if (ui.axisConstraint == AxisConstraint3D.Z) -dyPx * 0.45f else 0f)
+                        )
+                        TransformTool3D.SCALE -> {
+                            val f = (1.0 + (dxPx - dyPx) * 0.004).coerceIn(0.2, 5.0)
+                            t.copy(
+                                scaleX = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.X) (t.scaleX * f).coerceAtLeast(0.01) else t.scaleX,
+                                scaleY = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Y) (t.scaleY * f).coerceAtLeast(0.01) else t.scaleY,
+                                scaleZ = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Z) (t.scaleZ * f).coerceAtLeast(0.01) else t.scaleZ
+                            )
+                        }
                     }
+                    obj.copy(transform = nextT)
                 }
             }
-        }
-        if (bestId != null) {
-            selectObject3D(bestId, multiSelect = false)
         }
     }
 
@@ -1546,9 +1677,31 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // Modifiers (8.7)
+    // Modifiers (Part 11 — Non-Destructive Stack & Bake)
     fun addModifier3D(type: ModifierType) {
-        val mod = Modifier3D(id = "mod_${UUID.randomUUID().toString().take(8)}", type = type)
+        val scene = _shell.value.project?.state3D
+        val sel = _ui3D.value.selectedObjectIds
+        val otherMesh = scene?.objects?.firstOrNull { it.id !in sel && it.kind == ObjectKind3D.MESH }
+        val mod = Modifier3D(
+            id = "mod_${UUID.randomUUID().toString().take(8)}",
+            type = type,
+            paramInt = when (type) {
+                ModifierType.ARRAY -> 3
+                ModifierType.REMESH -> 14
+                ModifierType.SUBDIVISION -> 1
+                else -> 2
+            },
+            paramFloat = when (type) {
+                ModifierType.DECIMATE -> 0.5f
+                ModifierType.ARRAY -> 1.1f
+                ModifierType.SOLIDIFY -> 0.08f
+                ModifierType.BEVEL -> 0.10f
+                ModifierType.MIRROR -> 0.0f
+                else -> 0.25f
+            },
+            targetObjectId = if (type == ModifierType.BOOLEAN || type == ModifierType.SHRINKWRAP) otherMesh?.id else null,
+            mode = if (type == ModifierType.BOOLEAN) "DIFFERENCE" else if (type == ModifierType.SIMPLE_DEFORM) "TWIST" else ""
+        )
         updateSelectedObjects3D("Added ${type.label} modifier") { obj ->
             obj.copy(modifiers = obj.modifiers + mod)
         }
@@ -1580,13 +1733,27 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun applyOrRemoveModifier3D(modId: String, apply: Boolean) {
-        updateSelectedObjects3D(if (apply) "Applied modifier" else "Removed modifier") { obj ->
+        val allObjects = _shell.value.project?.state3D?.objects.orEmpty()
+        val byId = allObjects.associateBy { it.id }
+        updateSelectedObjects3D(if (apply) "Applied modifier to mesh" else "Removed modifier") { obj ->
             val mod = obj.modifiers.firstOrNull { it.id == modId }
-            val nextSub = if (apply && mod?.type == ModifierType.SUBDIVISION) obj.extraSubdivisions + 1 else obj.extraSubdivisions
-            obj.copy(
-                extraSubdivisions = nextSub,
-                modifiers = obj.modifiers.filterNot { it.id == modId }
-            )
+            if (!apply || mod == null) {
+                obj.copy(modifiers = obj.modifiers.filterNot { it.id == modId })
+            } else {
+                val base = EditableMesh.fromSceneObject(obj)
+                val baked = ModifierEngine.applySingleModifier(base, mod.copy(enabled = true), obj, { byId[it] })
+                val custom = baked.toCustomMeshData(
+                    meshId = obj.customMesh?.meshId ?: "mod_${obj.id}",
+                    summaryOverride = "Baked ${mod.type.label}"
+                )
+                obj.copy(
+                    kind = ObjectKind3D.MESH,
+                    primitiveType = null,
+                    curveData = null,
+                    customMesh = custom,
+                    modifiers = obj.modifiers.filterNot { it.id == modId }
+                )
+            }
         }
     }
 
@@ -1608,21 +1775,125 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _ui3D.update { it.copy(selectionMagnifier = !it.selectionMagnifier) }
     }
 
+    fun updateEditToolParams(amount: Float? = null, segments: Int? = null) {
+        _ui3D.update {
+            it.copy(
+                editAmount = amount?.coerceIn(-1.5f, 2.5f) ?: it.editAmount,
+                editSegments = segments?.coerceIn(1, 8) ?: it.editSegments
+            )
+        }
+    }
+
+    fun toggleBoxSelectMode3D() {
+        _ui3D.update { it.copy(boxSelectMode = !it.boxSelectMode) }
+        _shell.update { it.copy(statusHint = "Box Select: ${if (_ui3D.value.boxSelectMode) "ON (drag marquee)" else "OFF"}") }
+    }
+
+    fun selectAllComponents3D() {
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        _ui3D.update {
+            it.copy(
+                selectedVertices = mesh.vertices.indices.toSet(),
+                selectedEdges = mesh.uniqueEdges().toSet(),
+                selectedFaces = mesh.faces.indices.toSet()
+            )
+        }
+        _shell.update { it.copy(statusHint = "Selected all (${mesh.vertices.size}v / ${mesh.faces.size}f)") }
+        _renderTick.value++
+    }
+
+    fun selectEdgeLoop3D() {
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val sel = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
+        val seedEdge = sel.resolvedEdges(mesh, _ui3D.value.editSelectionMode).firstOrNull() ?: mesh.uniqueEdges().firstOrNull() ?: return
+        val loop = MeshSelectionEngine.selectEdgeLoop(mesh, seedEdge)
+        _ui3D.update { it.copy(editSelectionMode = EditSelectionMode.EDGE, selectedEdges = loop) }
+        _shell.update { it.copy(statusHint = "Selected edge loop (${loop.size} edges)") }
+        _renderTick.value++
+    }
+
+    fun selectEdgeRing3D() {
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val sel = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
+        val seedEdge = sel.resolvedEdges(mesh, _ui3D.value.editSelectionMode).firstOrNull() ?: mesh.uniqueEdges().firstOrNull() ?: return
+        val ring = MeshSelectionEngine.selectEdgeRing(mesh, seedEdge)
+        _ui3D.update { it.copy(editSelectionMode = EditSelectionMode.EDGE, selectedEdges = ring) }
+        _shell.update { it.copy(statusHint = "Selected edge ring (${ring.size} edges)") }
+        _renderTick.value++
+    }
+
+    fun selectLinked3D() {
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val sel = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
+        val seedV = sel.resolvedVertices(mesh, _ui3D.value.editSelectionMode).ifEmpty { setOf(0) }
+        val linkedV = MeshSelectionEngine.selectLinked(mesh, seedV)
+        val linkedFaces = mesh.faces.indices.filter { fi -> mesh.faces[fi].all { it in linkedV } }.toSet()
+        _ui3D.update { it.copy(selectedVertices = linkedV, selectedFaces = linkedFaces) }
+        _shell.update { it.copy(statusHint = "Selected linked (${linkedV.size} verts)") }
+        _renderTick.value++
+    }
+
+    fun growSelection3D() {
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val cur = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
+        val next = MeshSelectionEngine.growSelection(mesh, cur, _ui3D.value.editSelectionMode)
+        _ui3D.update { it.copy(selectedVertices = next.vertices, selectedEdges = next.edges, selectedFaces = next.faces) }
+        _renderTick.value++
+    }
+
+    fun shrinkSelection3D() {
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val cur = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
+        val next = MeshSelectionEngine.shrinkSelection(mesh, cur, _ui3D.value.editSelectionMode)
+        _ui3D.update { it.copy(selectedVertices = next.vertices, selectedEdges = next.edges, selectedFaces = next.faces) }
+        _renderTick.value++
+    }
+
     fun triggerEditTool(tool: EditTool3D) {
         _ui3D.update { it.copy(activeEditTool = tool) }
-        when (tool) {
-            EditTool3D.SUBDIVIDE -> {
-                updateSelectedObjects3D("Subdivided mesh") { it.copy(extraSubdivisions = (it.extraSubdivisions + 1).coerceAtMost(3)) }
+        val scene = _shell.value.project?.state3D ?: return
+        val sel = _ui3D.value.selectedObjectIds
+        val targetObjs = scene.objects.filter { it.id in sel && !it.isLocked && it.kind == ObjectKind3D.MESH }
+        if (targetObjs.isEmpty()) {
+            _shell.update { it.copy(statusHint = "Select a mesh object first") }
+            return
+        }
+        val ui = _ui3D.value
+        val spawned = ArrayList<SceneObject3D>()
+        var lastOutcome: EditToolOutcome? = null
+
+        mutateProject(statusMsg = "${tool.label} completed") { doc ->
+            val updated = doc.state3D.objects.map { obj ->
+                if (obj.id in sel && !obj.isLocked && obj.kind == ObjectKind3D.MESH) {
+                    val outcome = Workspace3DPhase2Controller.applyEditToolToObject(obj, tool, ui)
+                    outcome.spawnedObject?.let { spawned.add(it) }
+                    lastOutcome = outcome
+                    outcome.updatedObject
+                } else obj
             }
-            EditTool3D.EXTRUDE -> {
-                updateSelectedObjects3D("Extruded surface offset") { it.copy(vertexOffsetScale = it.vertexOffsetScale + 0.12f) }
+            doc.copy(state3D = doc.state3D.copy(objects = updated + spawned))
+        }
+        lastOutcome?.let { out ->
+            _ui3D.update {
+                it.copy(
+                    selectedVertices = out.nextSelection.vertices,
+                    selectedEdges = out.nextSelection.edges,
+                    selectedFaces = out.nextSelection.faces
+                )
             }
-            EditTool3D.DELETE_COMPONENTS -> {
-                _shell.update { it.copy(statusHint = "Delete component confirmed — mesh geometry updated") }
-            }
-            else -> {
-                _shell.update { it.copy(statusHint = "${tool.label} (Preview staged — full topology engine planned)") }
-            }
+            _shell.update { it.copy(statusHint = out.statusMessage) }
         }
     }
 
@@ -1631,28 +1902,434 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _shell.update { it.copy(statusHint = "Sculpt Brush: ${brush.label}") }
     }
 
-    fun updateSculptSettings(size: Float? = null, strength: Float? = null, symX: Boolean? = null) {
+    fun updateSculptSettings(
+        size: Float? = null,
+        strength: Float? = null,
+        symX: Boolean? = null,
+        symY: Boolean? = null,
+        symZ: Boolean? = null,
+        falloff: SculptFalloffType? = null,
+        dyntopo: Boolean? = null,
+        dyntopoDetail: Float? = null,
+        voxelRes: Int? = null
+    ) {
         _ui3D.update {
             it.copy(
                 sculptBrushSize = size ?: it.sculptBrushSize,
                 sculptBrushStrength = strength ?: it.sculptBrushStrength,
-                sculptSymmetryX = symX ?: it.sculptSymmetryX
+                sculptSymmetryX = symX ?: it.sculptSymmetryX,
+                sculptSymmetryY = symY ?: it.sculptSymmetryY,
+                sculptSymmetryZ = symZ ?: it.sculptSymmetryZ,
+                sculptFalloff = falloff ?: it.sculptFalloff,
+                sculptDyntopo = dyntopo ?: it.sculptDyntopo,
+                sculptDyntopoDetail = dyntopoDetail ?: it.sculptDyntopoDetail,
+                sculptVoxelResolution = voxelRes ?: it.sculptVoxelResolution
             )
         }
     }
 
     fun applySculptPreviewBump() {
         val ui = _ui3D.value
-        val delta = when (ui.activeSculptBrush) {
-            SculptBrushType.INFLATE, SculptBrushType.DRAW -> 0.08f * ui.sculptBrushStrength
-            SculptBrushType.PINCH, SculptBrushType.FLATTEN, SculptBrushType.SCRAPE -> -0.06f * ui.sculptBrushStrength
-            SculptBrushType.SMOOTH -> 0f
-            else -> 0.04f * ui.sculptBrushStrength
-        }
         updateSelectedObjects3D("Sculpt stroke (${ui.activeSculptBrush.label})") { obj ->
-            if (ui.activeSculptBrush == SculptBrushType.SMOOTH) obj.copy(vertexOffsetScale = obj.vertexOffsetScale * 0.5f)
-            else obj.copy(vertexOffsetScale = (obj.vertexOffsetScale + delta).coerceIn(-0.4f, 0.8f))
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val mesh = EditableMesh.fromSceneObject(obj)
+            if (mesh.vertices.isEmpty()) return@updateSelectedObjects3D obj
+            val (_, mx) = mesh.bounds()
+            val hitPos = Vec3(0f, mx.y * 0.7f, mx.z * 0.5f)
+            val hitNorm = hitPos.normalized()
+            val sculpted = SculptEngine.applyBrushStroke(
+                mesh = mesh,
+                hitPosLocal = hitPos,
+                hitNormalLocal = hitNorm,
+                strokeDeltaLocal = hitNorm * 0.14f,
+                brush = ui.activeSculptBrush,
+                radius = ui.sculptBrushSize,
+                strength = ui.sculptBrushStrength,
+                falloff = ui.sculptFalloff,
+                symX = ui.sculptSymmetryX,
+                symY = ui.sculptSymmetryY,
+                symZ = ui.sculptSymmetryZ,
+                dyntopo = ui.sculptDyntopo,
+                dyntopoDetail = ui.sculptDyntopoDetail
+            )
+            obj.copy(
+                primitiveType = null,
+                customMesh = sculpted.toCustomMeshData(obj.customMesh?.meshId ?: "sculpt_${obj.id}")
+            )
         }
+    }
+
+    fun applySculptMaskAction(action: String) {
+        updateSelectedObjects3D("Sculpt Mask: $action") { obj ->
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val m = EditableMesh.fromSceneObject(obj)
+            val next = when (action.uppercase()) {
+                "INVERT" -> SculptEngine.invertMask(m)
+                "SMOOTH" -> SculptEngine.smoothMask(m)
+                else -> SculptEngine.clearMask(m)
+            }
+            obj.copy(primitiveType = null, customMesh = next.toCustomMeshData(obj.customMesh?.meshId ?: "mask_${obj.id}"))
+        }
+    }
+
+    fun applySculptVoxelRemesh3D() {
+        val res = _ui3D.value.sculptVoxelResolution.coerceIn(8, 24)
+        updateSelectedObjects3D("Voxel Remesh (${res}^3)") { obj ->
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val m = EditableMesh.fromSceneObject(obj)
+            val remeshed = RetopologyEngine.voxelRemesh(m, resolution = res)
+            obj.copy(primitiveType = null, customMesh = remeshed.toCustomMeshData("voxel_${obj.id}"))
+        }
+    }
+
+    // ======================== PHASE 2 OBJECT MOVE MODE, HIERARCHY, BOOLEANS, CURVES & STUDIOS ========================
+
+    fun toggleObjectMoveMode(enabled: Boolean? = null) {
+        _ui3D.update { st ->
+            val next = enabled ?: !st.objectMoveMode
+            val nextTool = when {
+                next && st.transformTool == TransformTool3D.SELECT -> TransformTool3D.MOVE
+                !next && st.transformTool == TransformTool3D.MOVE -> TransformTool3D.SELECT
+                else -> st.transformTool
+            }
+            val nextBottom = if (next && st.activeBottomOp == BottomOp3D.SELECT) BottomOp3D.MOVE
+            else if (!next && st.activeBottomOp == BottomOp3D.MOVE) BottomOp3D.SELECT
+            else st.activeBottomOp
+            st.copy(objectMoveMode = next, transformTool = nextTool, activeBottomOp = nextBottom)
+        }
+        val on = _ui3D.value.objectMoveMode
+        _shell.update { it.copy(statusHint = if (on) "Move Mode ON — drag viewport to transform object(s)" else "Move Mode OFF — drag viewport to orbit camera") }
+    }
+
+    fun setTransformOrientation(orientation: TransformOrientation) {
+        _ui3D.update { it.copy(transformOrientation = orientation) }
+        _shell.update { it.copy(statusHint = "Orientation: ${orientation.label}") }
+    }
+
+    fun parentSelectedToActive3D() {
+        val sel = _ui3D.value.selectedObjectIds.toList()
+        if (sel.size < 2) {
+            _shell.update { it.copy(statusHint = "Select at least 2 objects to parent") }
+            return
+        }
+        val parentId = sel.last()
+        val children = sel.dropLast(1).toSet()
+        mutateProject(statusMsg = "Parented ${children.size} object(s) cleanly") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map {
+                if (it.id in children && it.id != parentId) it.copy(parentId = parentId) else it
+            }))
+        }
+    }
+
+    fun unparentSelected3D() {
+        val sel = _ui3D.value.selectedObjectIds
+        if (sel.isEmpty()) return
+        mutateProject(statusMsg = "Cleared parent hierarchy") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map {
+                if (it.id in sel) it.copy(parentId = null) else it
+            }))
+        }
+    }
+
+    fun ungroupSelected3D() {
+        val sel = _ui3D.value.selectedObjectIds
+        val scene = _shell.value.project?.state3D ?: return
+        val firstObj = scene.objects.firstOrNull { it.id in sel } ?: return
+        if (firstObj.joinedSourceSnapshots.isNotEmpty()) {
+            // Restore original independent objects from non-destructive compound snapshot
+            val restored = firstObj.joinedSourceSnapshots.mapNotNull { json ->
+                runCatching { ProjectJsonCodec.decodeSceneObjectJson(json) }.getOrNull()
+            }
+            if (restored.isNotEmpty()) {
+                mutateProject(statusMsg = "Unjoined compound into ${restored.size} parts") { doc ->
+                    doc.copy(state3D = doc.state3D.copy(
+                        objects = doc.state3D.objects.filterNot { it.id == firstObj.id } + restored
+                    ))
+                }
+                _ui3D.update { it.copy(selectedObjectIds = restored.map { r -> r.id }.toSet()) }
+                return
+            }
+        }
+        mutateProject(statusMsg = "Ungrouped objects") { doc ->
+            val nextObjs = doc.state3D.objects.mapNotNull { obj ->
+                when {
+                    obj.id in sel && obj.kind == ObjectKind3D.EMPTY -> null
+                    obj.parentId in sel -> obj.copy(parentId = null)
+                    else -> obj
+                }
+            }
+            doc.copy(state3D = doc.state3D.copy(objects = nextObjs))
+        }
+    }
+
+    fun joinSelected3D(preserveCompound: Boolean = true) {
+        val sel = _ui3D.value.selectedObjectIds
+        if (sel.size < 2) {
+            _shell.update { it.copy(statusHint = "Select 2+ meshes to join") }
+            return
+        }
+        val scene = _shell.value.project?.state3D ?: return
+        val targets = scene.objects.filter { it.id in sel && it.kind == ObjectKind3D.MESH }
+        if (targets.size < 2) {
+            groupSelected3D()
+            return
+        }
+        if (preserveCompound) {
+            val worldMap = HierarchyTransformResolver.resolveAll(scene.objects)
+            val anchor = targets.first()
+            val anchorWt = worldMap[anchor.id]
+            val originZero = Vec3d(0.0, 0.0, 0.0)
+            val mAnchor = FloatArray(16).also {
+                anchorWt?.writeRelativeMatrix(it, originZero) ?: Math3D.identityInto(it)
+            }
+            val invAnchor = Workspace3DPhase2Controller.invert4x4(mAnchor) ?: Math3D.identity()
+
+            val transformedParts = targets.map { part ->
+                val mPart = FloatArray(16).also {
+                    worldMap[part.id]?.writeRelativeMatrix(it, originZero) ?: Math3D.identityInto(it)
+                }
+                val rel = Math3D.multiply(invAnchor, mPart)
+                val em = EditableMesh.fromSceneObject(part)
+                for (i in em.vertices.indices) em.vertices[i] = Workspace3DPhase2Controller.transformPoint(rel, em.vertices[i])
+                em.recomputeNormals()
+                em
+            }
+            val combined = MeshEditingEngine.mergeMeshes(transformedParts)
+            val snapshots = targets.map { ProjectJsonCodec.encodeSceneObjectJson(it) }
+            val joinedObj = anchor.copy(
+                id = "joined_${UUID.randomUUID().toString().take(8)}",
+                name = "${anchor.name} +${targets.size - 1}",
+                primitiveType = null,
+                customMesh = combined.toCustomMeshData("joined_${UUID.randomUUID().toString().take(6)}"),
+                isCompoundGroup = true,
+                joinedSourceSnapshots = snapshots
+            )
+            mutateProject(statusMsg = "Joined ${targets.size} meshes (non-destructive snapshots saved)") { doc ->
+                doc.copy(state3D = doc.state3D.copy(
+                    objects = doc.state3D.objects.filterNot { it.id in sel && it.kind == ObjectKind3D.MESH } + joinedObj
+                ))
+            }
+            _ui3D.update { it.copy(selectedObjectIds = setOf(joinedObj.id)) }
+        } else {
+            val meshes = targets.map { EditableMesh.fromSceneObject(it) }
+            val merged = MeshEditingEngine.mergeMeshes(meshes)
+            val anchor = targets.first().copy(
+                id = "merged_${UUID.randomUUID().toString().take(8)}",
+                name = "${targets.first().name} Merged",
+                primitiveType = null,
+                customMesh = merged.toCustomMeshData("merged_${UUID.randomUUID().toString().take(6)}")
+            )
+            mutateProject(statusMsg = "Merged ${targets.size} meshes") { doc ->
+                doc.copy(state3D = doc.state3D.copy(
+                    objects = doc.state3D.objects.filterNot { it.id in sel && it.kind == ObjectKind3D.MESH } + anchor
+                ))
+            }
+            _ui3D.update { it.copy(selectedObjectIds = setOf(anchor.id)) }
+        }
+    }
+
+    fun separateLooseParts3D() {
+        val selId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
+        val scene = _shell.value.project?.state3D ?: return
+        val src = scene.objects.firstOrNull { it.id == selId && it.kind == ObjectKind3D.MESH } ?: return
+        val parts = MeshEditingEngine.separateLooseParts(EditableMesh.fromSceneObject(src))
+        if (parts.size <= 1) {
+            _shell.update { it.copy(statusHint = "Mesh has only 1 connected component") }
+            return
+        }
+        val created = parts.mapIndexed { idx, part ->
+            src.copy(
+                id = "part_${UUID.randomUUID().toString().take(8)}",
+                name = "${src.name}_Part_${idx + 1}",
+                primitiveType = null,
+                customMesh = part.toCustomMeshData("part_${idx}_${UUID.randomUUID().toString().take(6)}"),
+                modifiers = emptyList(),
+                isCompoundGroup = false,
+                joinedSourceSnapshots = emptyList()
+            )
+        }
+        mutateProject(statusMsg = "Separated into ${created.size} loose parts") { doc ->
+            doc.copy(state3D = doc.state3D.copy(
+                objects = doc.state3D.objects.filterNot { it.id == src.id } + created
+            ))
+        }
+        _ui3D.update { it.copy(selectedObjectIds = created.map { it.id }.toSet()) }
+    }
+
+    fun toggleIsolateSelected3D() {
+        val sel = _ui3D.value.selectedObjectIds
+        _ui3D.update { st ->
+            val nextIso = if (st.isolatedObjectIds.isNotEmpty() || sel.isEmpty()) emptySet() else sel
+            st.copy(isolatedObjectIds = nextIso)
+        }
+        val iso = _ui3D.value.isolatedObjectIds
+        _shell.update { it.copy(statusHint = if (iso.isEmpty()) "Showing all scene objects" else "Isolated ${iso.size} object(s)") }
+        _renderTick.value++
+    }
+
+    fun setOriginToGeometry3D() {
+        updateSelectedObjects3D("Moved origin to geometry center") { obj ->
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val mesh = EditableMesh.fromSceneObject(obj)
+            val center = mesh.centerOfBounds()
+            if (center.length() < 1e-4f) return@updateSelectedObjects3D obj
+            for (i in mesh.vertices.indices) mesh.vertices[i] = mesh.vertices[i] - center
+            obj.copy(
+                primitiveType = null,
+                customMesh = mesh.toCustomMeshData(obj.customMesh?.meshId ?: "orig_${obj.id}"),
+                pivotX = 0f, pivotY = 0f, pivotZ = 0f,
+                transform = obj.transform.copy(
+                    locX = obj.transform.locX + center.x * obj.transform.scaleX,
+                    locY = obj.transform.locY + center.y * obj.transform.scaleY,
+                    locZ = obj.transform.locZ + center.z * obj.transform.scaleZ
+                )
+            )
+        }
+    }
+
+    fun executeBooleanAction3D(targetObjectId: String, op: BooleanOperation) {
+        val scene = _shell.value.project?.state3D ?: return
+        val primaryId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
+        val primary = scene.objects.firstOrNull { it.id == primaryId && it.kind == ObjectKind3D.MESH } ?: return
+        val target = scene.objects.firstOrNull { it.id == targetObjectId && it.kind == ObjectKind3D.MESH && it.id != primaryId } ?: return
+        val resultObj = Workspace3DPhase2Controller.executeBoolean(primary, target, scene.objects, op)
+        mutateProject(statusMsg = "Boolean ${op.label}: ${primary.name} / ${target.name}") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map { if (it.id == primary.id) resultObj else it }))
+        }
+    }
+
+    fun applyWeightedNormals3D() {
+        updateSelectedObjects3D("Applied Face-Weighted Normals") { obj ->
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val wn = BooleanEngine.applyWeightedNormals(EditableMesh.fromSceneObject(obj))
+            obj.copy(primitiveType = null, customMesh = wn.toCustomMeshData(obj.customMesh?.meshId ?: "wn_${obj.id}"))
+        }
+    }
+
+    fun addHardSurfacePanelCutout3D() {
+        updateSelectedObjects3D("Carved recessed hard-surface panel cutout") { obj ->
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val m = EditableMesh.fromSceneObject(obj)
+            val (mn, mx) = m.bounds()
+            val w = ((mx.x - mn.x) * 0.55f).coerceAtLeast(0.2f)
+            val h = ((mx.y - mn.y) * 0.35f).coerceAtLeast(0.15f)
+            val d = ((mx.z - mn.z) * 0.55f).coerceAtLeast(0.2f)
+            val res = BooleanEngine.createPanelCutout(m, center = Vec3(0f, mx.y * 0.85f, 0f), width = w, height = h, depth = d)
+            obj.copy(primitiveType = null, customMesh = res.toCustomMeshData("panel_${obj.id}"))
+        }
+    }
+
+    fun addHardSurfaceFasteners3D() {
+        val selFaces = _ui3D.value.selectedFaces
+        updateSelectedObjects3D("Placed mechanical hex bolts") { obj ->
+            if (obj.kind != ObjectKind3D.MESH) return@updateSelectedObjects3D obj
+            val m = EditableMesh.fromSceneObject(obj)
+            val bolted = BooleanEngine.placeFastenersOnFaces(m, selFaces, fastenerRadius = 0.06f)
+            obj.copy(primitiveType = null, customMesh = bolted.toCustomMeshData("bolts_${obj.id}"))
+        }
+    }
+
+    fun addProceduralMesh3D(name: String, mesh: EditableMesh) {
+        val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
+        val obj = SceneObject3D(
+            id = "obj_${UUID.randomUUID().toString().take(8)}",
+            name = name,
+            kind = ObjectKind3D.MESH,
+            customMesh = mesh.toCustomMeshData("proc_${UUID.randomUUID().toString().take(8)}"),
+            transform = Transform3D(locX = cam.targetX, locY = cam.targetY + 0.5, locZ = cam.targetZ)
+        )
+        mutateProject(statusMsg = "Created $name") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
+        }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id)) }
+    }
+
+    fun createCurveObject3D(splineType: CurveSplineType = CurveSplineType.BEZIER) {
+        val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
+        val count = (_shell.value.project?.state3D?.objects?.count { it.kind == ObjectKind3D.CURVE } ?: 0) + 1
+        val obj = SceneObject3D(
+            id = "curve_${UUID.randomUUID().toString().take(8)}",
+            name = "${splineType.label} Curve $count",
+            kind = ObjectKind3D.CURVE,
+            curveData = CurveData(splineType = splineType),
+            transform = Transform3D(locX = cam.targetX, locY = cam.targetY + 0.5, locZ = cam.targetZ)
+        )
+        mutateProject(statusMsg = "Created ${splineType.label} Curve") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
+        }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), selectedCurvePointIdx = 0) }
+    }
+
+    fun updateSelectedCurve3D(status: String = "Updated Curve", fn: (CurveData) -> CurveData) {
+        updateSelectedObjects3D(status) { obj ->
+            if (obj.kind != ObjectKind3D.CURVE) obj
+            else obj.copy(curveData = fn(obj.curveData ?: CurveData()))
+        }
+    }
+
+    fun convertSelectedCurveToMesh3D() {
+        updateSelectedObjects3D("Converted Curve to Editable Mesh") { obj ->
+            val cd = obj.curveData ?: return@updateSelectedObjects3D obj
+            val mesh = CurveSplineEngine.toEditableMesh(cd)
+            obj.copy(
+                kind = ObjectKind3D.MESH,
+                curveData = null,
+                customMesh = mesh.toCustomMeshData("curve_mesh_${obj.id}")
+            )
+        }
+    }
+
+    fun addGeneratedAssembly3D(title: String, assembly: GeneratedAssembly) {
+        mutateProject(statusMsg = "Generated $title (${assembly.objects.size} parts)") { doc ->
+            val existingMatIds = doc.state3D.materials.map { it.id }.toSet()
+            val newMats = assembly.materials.filter { it.id !in existingMatIds }
+            doc.copy(
+                state3D = doc.state3D.copy(
+                    objects = doc.state3D.objects + assembly.objects,
+                    materials = doc.state3D.materials + newMats
+                )
+            )
+        }
+        val root = assembly.objects.firstOrNull()
+        if (root != null) {
+            _ui3D.update { it.copy(selectedObjectIds = setOf(root.id)) }
+        }
+    }
+
+    fun addHumanCharacter3D(scale: Float = 1.0f, includeFingers: Boolean = true, includeClothing: Boolean = true, includeHair: Boolean = true) {
+        val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
+        val prefix = "char_${UUID.randomUUID().toString().take(6)}"
+        val asm = DomainAssetGenerators.generateHumanCharacter(prefix, cam.targetX, cam.targetY, cam.targetZ, scale, includeFingers, includeClothing, includeHair)
+        addGeneratedAssembly3D("Human Character", asm)
+    }
+
+    fun addHypercarVehicle3D(scale: Float = 1.0f, includeInterior: Boolean = true, paintColorArgb: Long = 0xFFDC2626) {
+        val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
+        val prefix = "car_${UUID.randomUUID().toString().take(6)}"
+        val asm = DomainAssetGenerators.generateSportsHypercar(prefix, cam.targetX, cam.targetY, cam.targetZ, scale, includeInterior, paintColorArgb)
+        addGeneratedAssembly3D("Sports Hypercar", asm)
+    }
+
+    fun addProceduralTree3D(height: Float = 4.2f, branches: Int = 5) {
+        val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
+        val prefix = "tree_${UUID.randomUUID().toString().take(6)}"
+        val asm = DomainAssetGenerators.generateProceduralTree(prefix, cam.targetX, cam.targetY, cam.targetZ, height, branches, seed = (System.currentTimeMillis() % 1000).toInt())
+        addGeneratedAssembly3D("Procedural Tree", asm)
+    }
+
+    fun addProceduralRock3D(radius: Float = 1.0f) {
+        val mesh = DomainAssetGenerators.generateProceduralRockMesh(radius = radius, seed = (System.currentTimeMillis() % 1000).toInt())
+        addProceduralMesh3D("Procedural Boulder", mesh)
+    }
+
+    fun addProceduralTerrain3D(width: Float = 18f, resolution: Int = 20, amplitude: Float = 2.0f) {
+        val mesh = DomainAssetGenerators.generateTerrainMesh(width, width, resolution, amplitude, seed = (System.currentTimeMillis() % 1000).toInt())
+        addProceduralMesh3D("Terrain Mesh", mesh)
+    }
+
+    fun inspectMeshDiagnostics3D(obj: SceneObject3D): MeshDiagnostics? {
+        if (obj.kind != ObjectKind3D.MESH && obj.kind != ObjectKind3D.CURVE) return null
+        return EditableMesh.fromSceneObject(obj).diagnostics()
     }
 
     // 3D Animation Timeline (S-12)

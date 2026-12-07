@@ -164,6 +164,84 @@ data class LargeWorldFramePlan(
 )
 
 /**
+ * Cycle-safe hierarchical world transform evaluator for parented objects.
+ */
+object HierarchyTransformResolver {
+    data class WorldTransform(
+        val worldX: Double,
+        val worldY: Double,
+        val worldZ: Double,
+        // Column-major 3x3 linear part (rotation + scale)
+        val m00: Float, val m10: Float, val m20: Float,
+        val m01: Float, val m11: Float, val m21: Float,
+        val m02: Float, val m12: Float, val m22: Float
+    ) {
+        fun writeRelativeMatrix(out: FloatArray, origin: Vec3d, offsetX: Double = 0.0, offsetY: Double = 0.0, offsetZ: Double = 0.0) {
+            out[0] = m00; out[1] = m10; out[2] = m20; out[3] = 0f
+            out[4] = m01; out[5] = m11; out[6] = m21; out[7] = 0f
+            out[8] = m02; out[9] = m12; out[10] = m22; out[11] = 0f
+            out[12] = (worldX + offsetX - origin.x).toFloat()
+            out[13] = (worldY + offsetY - origin.y).toFloat()
+            out[14] = (worldZ + offsetZ - origin.z).toFloat()
+            out[15] = 1f
+        }
+    }
+
+    fun resolveAll(objects: List<SceneObject3D>): Map<String, WorldTransform> {
+        val byId = HashMap<String, SceneObject3D>(objects.size)
+        for (o in objects) byId[o.id] = o
+        val cache = HashMap<String, WorldTransform>(objects.size)
+        val visiting = HashSet<String>(8)
+        val localScratch = FloatArray(16)
+
+        fun resolve(obj: SceneObject3D): WorldTransform {
+            cache[obj.id]?.let { return it }
+            val t = obj.transform
+            Math3D.trsMatrixInto(
+                localScratch,
+                0f, 0f, 0f,
+                t.rotX, t.rotY, t.rotZ,
+                t.scaleX.toFloat(), t.scaleY.toFloat(), t.scaleZ.toFloat()
+            )
+            val parentObj = obj.parentId?.let { byId[it] }
+            val result = if (parentObj == null || !visiting.add(obj.id)) {
+                WorldTransform(
+                    t.locX, t.locY, t.locZ,
+                    localScratch[0], localScratch[1], localScratch[2],
+                    localScratch[4], localScratch[5], localScratch[6],
+                    localScratch[8], localScratch[9], localScratch[10]
+                )
+            } else {
+                val p = resolve(parentObj)
+                visiting.remove(obj.id)
+                val wx = p.worldX + p.m00 * t.locX + p.m01 * t.locY + p.m02 * t.locZ
+                val wy = p.worldY + p.m10 * t.locX + p.m11 * t.locY + p.m12 * t.locZ
+                val wz = p.worldZ + p.m20 * t.locX + p.m21 * t.locY + p.m22 * t.locZ
+                // 3x3 multiply: P * L
+                val r00 = p.m00 * localScratch[0] + p.m01 * localScratch[1] + p.m02 * localScratch[2]
+                val r10 = p.m10 * localScratch[0] + p.m11 * localScratch[1] + p.m12 * localScratch[2]
+                val r20 = p.m20 * localScratch[0] + p.m21 * localScratch[1] + p.m22 * localScratch[2]
+
+                val r01 = p.m00 * localScratch[4] + p.m01 * localScratch[5] + p.m02 * localScratch[6]
+                val r11 = p.m10 * localScratch[4] + p.m11 * localScratch[5] + p.m12 * localScratch[6]
+                val r21 = p.m20 * localScratch[4] + p.m21 * localScratch[5] + p.m22 * localScratch[6]
+
+                val r02 = p.m00 * localScratch[8] + p.m01 * localScratch[9] + p.m02 * localScratch[10]
+                val r12 = p.m10 * localScratch[8] + p.m11 * localScratch[9] + p.m12 * localScratch[10]
+                val r22 = p.m20 * localScratch[8] + p.m21 * localScratch[9] + p.m22 * localScratch[10]
+
+                WorldTransform(wx, wy, wz, r00, r10, r20, r01, r11, r21, r02, r12, r22)
+            }
+            cache[obj.id] = result
+            return result
+        }
+
+        for (o in objects) resolve(o)
+        return cache
+    }
+}
+
+/**
  * Persistent chunk spatial partition index: rebuilt ONLY when scene objects,
  * chunk size, or instancing mode change — NOT during camera orbit/pan/zoom.
  */
@@ -174,6 +252,7 @@ class SpatialChunkIndex {
         val worldX: Double,
         val worldY: Double,
         val worldZ: Double,
+        val worldTransform: HierarchyTransformResolver.WorldTransform,
         val boundingRadius: Double
     )
 
@@ -228,6 +307,8 @@ class SpatialChunkIndex {
         totalInstancesCount = 0
         rebuildCount++
 
+        val worldMap = HierarchyTransformResolver.resolveAll(objects)
+
         for (oIdx in objects.indices) {
             val obj = objects[oIdx]
             if (!obj.isVisible) continue
@@ -235,14 +316,20 @@ class SpatialChunkIndex {
             val radiusD = PrimitiveMeshGenerator.estimateBoundingRadius(obj)
             val instCount = if (gpuInstancingEnabled) obj.instanceCount.coerceIn(1, clampedCap) else 1
             val cols = ceil(sqrt(instCount.toDouble())).toInt().coerceAtLeast(1)
+            val wt = worldMap[obj.id] ?: HierarchyTransformResolver.WorldTransform(
+                obj.transform.locX, obj.transform.locY, obj.transform.locZ,
+                obj.transform.scaleX.toFloat(), 0f, 0f,
+                0f, obj.transform.scaleY.toFloat(), 0f,
+                0f, 0f, obj.transform.scaleZ.toFloat()
+            )
 
             for (i in 0 until instCount) {
                 totalInstancesCount++
                 val gx = i % cols
                 val gz = i / cols
-                val wx = obj.transform.locX + gx * obj.instanceSpacing
-                val wy = obj.transform.locY
-                val wz = obj.transform.locZ + gz * obj.instanceSpacing
+                val wx = wt.worldX + gx * obj.instanceSpacing
+                val wy = wt.worldY
+                val wz = wt.worldZ + gz * obj.instanceSpacing
                 val cx = floor(wx / safeChunkSize).toInt()
                 val cy = floor(wy / safeChunkSize).toInt()
                 val cz = floor(wz / safeChunkSize).toInt()
@@ -256,7 +343,7 @@ class SpatialChunkIndex {
                         entries = ArrayList(4)
                     )
                 }
-                bucket.entries.add(ChunkEntry(obj, i, wx, wy, wz, radiusD))
+                bucket.entries.add(ChunkEntry(obj, i, wx, wy, wz, wt, radiusD))
             }
         }
         return true
@@ -283,6 +370,7 @@ class LargeWorldEngine {
         val worldX: Double,
         val worldY: Double,
         val worldZ: Double,
+        val worldTransform: HierarchyTransformResolver.WorldTransform,
         val relX: Float,
         val relY: Float,
         val relZ: Float,
@@ -463,6 +551,7 @@ class LargeWorldEngine {
                         worldX = entry.worldX,
                         worldY = entry.worldY,
                         worldZ = entry.worldZ,
+                        worldTransform = entry.worldTransform,
                         relX = relX,
                         relY = relY,
                         relZ = relZ,
@@ -554,11 +643,13 @@ class LargeWorldEngine {
             }
             val meshKey = PrimitiveMeshGenerator.meshSignature(c.obj, adaptive.qualityTier.maxSegments, c.lod)
             val batchKey = "$meshKey|${c.obj.materialId}|${c.obj.kind}|${c.isSelected}"
-            val model = Math3D.trsMatrixRelative(
-                c.worldX, c.worldY, c.worldZ,
+            val model = FloatArray(16)
+            c.worldTransform.writeRelativeMatrix(
+                model,
                 origin,
-                c.obj.transform.rotX, c.obj.transform.rotY, c.obj.transform.rotZ,
-                c.obj.transform.scaleX, c.obj.transform.scaleY, c.obj.transform.scaleZ
+                offsetX = c.worldX - c.worldTransform.worldX,
+                offsetY = c.worldY - c.worldTransform.worldY,
+                offsetZ = c.worldZ - c.worldTransform.worldZ
             )
             if (!batchProtoScratch.containsKey(batchKey)) {
                 batchProtoScratch[batchKey] = c.obj to c.lod

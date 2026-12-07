@@ -220,19 +220,23 @@ class NativeViewportHost(
             curState.scene.copy(camera = cam)
         }
 
+        val visibleScene = if (curState.isolatedObjectIds.isNotEmpty()) {
+            effectiveScene.copy(objects = effectiveScene.objects.filter { it.id in curState.isolatedObjectIds })
+        } else effectiveScene
+
         val w = surfaceWidth.coerceAtLeast(1)
         val h = surfaceHeight.coerceAtLeast(1)
         val aspect = (w.toFloat() / h.toFloat()).coerceAtLeast(0.1f)
 
         val plan = largeWorldEngine.planFrame(
-            scene = effectiveScene,
+            scene = visibleScene,
             selectedIds = curState.selectedObjectIds,
             aspect = aspect,
             adaptive = curState.adaptiveConfig
         )
         onTelemetry(plan.telemetry)
 
-        uploadMissingMeshes(plan.batches, curState.maxSegmentsCap)
+        uploadMissingMeshes(plan.batches, curState.maxSegmentsCap, effectiveScene.objects)
 
         val origin = plan.originState.origin
         val eyeWorld = Math3D.cameraEyeD(cam.targetX, cam.targetY, cam.targetZ, cam.yawDeg, cam.pitchDeg, cam.distance)
@@ -319,7 +323,7 @@ class NativeViewportHost(
             }
 
             val isSelected = instances.firstOrNull()?.isSelected == true
-            val isMesh = proto.kind == ObjectKind3D.MESH
+            val isMesh = proto.kind == ObjectKind3D.MESH || proto.kind == ObjectKind3D.CURVE
             val matSlot = proto.materialId?.let { materialLookupScratch[it] }
             val hasVertexColors = proto.customMesh?.vertexColors != null
 
@@ -329,6 +333,7 @@ class NativeViewportHost(
             val isTransparent = isXRay || matAlpha < 0.99f
             val doubleSided = isXRay ||
                 proto.primitiveType == PrimitiveType.PLANE ||
+                proto.primitiveType == PrimitiveType.GRID ||
                 proto.primitiveType == PrimitiveType.CIRCLE ||
                 proto.customMesh?.doubleSided == true
             val castShadows = drawTris && !isTransparent
@@ -517,7 +522,11 @@ class NativeViewportHost(
         }
     }
 
-    private fun uploadMissingMeshes(batches: List<InstancedDrawBatch>, maxSegmentsCap: Int) {
+    private fun uploadMissingMeshes(
+        batches: List<InstancedDrawBatch>,
+        maxSegmentsCap: Int,
+        sceneObjects: List<SceneObject3D>
+    ) {
         if (batches.isEmpty() || !nativeReady || nativeHandle == 0L) return
         pendingSigOrder.clear()
         pendingBatchBySig.clear()
@@ -540,6 +549,7 @@ class NativeViewportHost(
         }
 
         val missingFlags = NativeRendererBridge.nativeFindMissingMeshes(nativeHandle, queryArr)
+        val lookup: (String) -> SceneObject3D? = { targetId -> sceneObjects.firstOrNull { it.id == targetId } }
         var uploads = 0
         for (i in 0 until minOf(queryCount, missingFlags.size)) {
             if (!missingFlags[i]) continue
@@ -552,7 +562,8 @@ class NativeViewportHost(
             val mesh = PrimitiveMeshGenerator.generateForObject(
                 obj = batch.prototypeObj,
                 maxSegmentsCap = maxSegmentsCap,
-                lodTier = batch.lodTier
+                lodTier = batch.lodTier,
+                sceneLookup = lookup
             )
             NativeRendererBridge.nativeUploadMesh(
                 handle = nativeHandle,

@@ -305,7 +305,7 @@ private fun buildLocalToolSearchItems(
             id = "mod_${m.name}",
             name = "${m.label} Modifier",
             category = "3D Modifiers",
-            availabilityLabel = if (has3DSelection) (if (m.isPreviewInteractive) "Available" else "Planned") else "Select Mesh First",
+            availabilityLabel = if (has3DSelection) "Available" else "Select Mesh First",
             availableInCurrentMode = has3DSelection,
             onSelect = { if (has3DSelection) vm.addModifier3D(m) }
         )
@@ -315,8 +315,8 @@ private fun buildLocalToolSearchItems(
             id = "edit_${e.name}",
             name = e.label,
             category = "3D Mesh Edit Mode",
-            availabilityLabel = if (mode3D == Mode3D.EDIT) (if (e.isStagedPreview) "Preview" else "Available") else "Edit Mode",
-            availableInCurrentMode = mode3D == Mode3D.EDIT,
+            availabilityLabel = if (mode3D == Mode3D.EDIT) "Available" else "Switches to Edit Mode",
+            availableInCurrentMode = has3DSelection,
             onSelect = {
                 if (has3DSelection) {
                     vm.set3DMode(Mode3D.EDIT)
@@ -330,8 +330,8 @@ private fun buildLocalToolSearchItems(
             id = "sculpt_${b.name}",
             name = "${b.label} Brush",
             category = "3D Sculpt Mode",
-            availabilityLabel = "Prototype",
-            availableInCurrentMode = mode3D == Mode3D.SCULPT,
+            availabilityLabel = if (mode3D == Mode3D.SCULPT) "Available" else "Switches to Sculpt Mode",
+            availableInCurrentMode = has3DSelection,
             onSelect = {
                 if (has3DSelection) {
                     vm.set3DMode(Mode3D.SCULPT)
@@ -340,5 +340,37 @@ private fun buildLocalToolSearchItems(
             }
         )
     }
+    list += ToolSearchItem(
+        id = "toggle_move_mode",
+        name = "Toggle Object Move Mode",
+        category = "3D Viewport",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.toggleObjectMoveMode() }
+    )
+    list += ToolSearchItem(
+        id = "add_human_character",
+        name = "Create Multi-Part Human Character",
+        category = "3D Domain Studios",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.addHumanCharacter3D() }
+    )
+    list += ToolSearchItem(
+        id = "add_sports_hypercar",
+        name = "Create Sports Hypercar",
+        category = "3D Domain Studios",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.addHypercarVehicle3D() }
+    )
+    list += ToolSearchItem(
+        id = "add_bezier_curve",
+        name = "Add Bezier Curve / Spline",
+        category = "3D Curves",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.createCurveObject3D(CurveSplineType.BEZIER) }
+    )
     return list
 }

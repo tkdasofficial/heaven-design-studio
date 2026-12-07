@@ -447,72 +447,7 @@ object ProjectJsonCodec {
             }
         })
         put("objects", JSONArray().apply {
-            s.objects.forEach { o ->
-                put(JSONObject().apply {
-                    put("id", o.id)
-                    put("name", o.name)
-                    put("kind", o.kind.name)
-                    put("primitiveType", o.primitiveType?.name ?: JSONObject.NULL)
-                    put("paramA", o.paramA.toDouble())
-                    put("paramB", o.paramB)
-                    put("collection", o.collection)
-                    put("parentId", o.parentId ?: JSONObject.NULL)
-                    put("isVisible", o.isVisible)
-                    put("isLocked", o.isLocked)
-                    put("materialId", o.materialId ?: JSONObject.NULL)
-                    put("vertexOffsetScale", o.vertexOffsetScale.toDouble())
-                    put("taperFactor", o.taperFactor.toDouble())
-                    put("extraSubdivisions", o.extraSubdivisions)
-                    put("instanceCount", o.instanceCount)
-                    put("instanceSpacing", o.instanceSpacing)
-                    put("lodBias", o.lodBias.toDouble())
-                    put("transform", JSONObject().apply {
-                        put("locX", o.transform.locX)
-                        put("locY", o.transform.locY)
-                        put("locZ", o.transform.locZ)
-                        put("rotX", o.transform.rotX.toDouble())
-                        put("rotY", o.transform.rotY.toDouble())
-                        put("rotZ", o.transform.rotZ.toDouble())
-                        put("scaleX", o.transform.scaleX)
-                        put("scaleY", o.transform.scaleY)
-                        put("scaleZ", o.transform.scaleZ)
-                    })
-                    put("modifiers", JSONArray().apply {
-                        o.modifiers.forEach { mod ->
-                            put(JSONObject().apply {
-                                put("id", mod.id)
-                                put("type", mod.type.name)
-                                put("enabled", mod.enabled)
-                                put("paramInt", mod.paramInt)
-                                put("paramFloat", mod.paramFloat.toDouble())
-                                put("axis", mod.axis)
-                            })
-                        }
-                    })
-                    o.lightProps?.let { lp ->
-                        put("lightProps", JSONObject().apply {
-                            put("lightType", lp.lightType.name)
-                            put("colorArgb", lp.colorArgb)
-                            put("intensity", lp.intensity.toDouble())
-                            put("sizeRadius", lp.sizeRadius.toDouble())
-                            put("spotAngleDeg", lp.spotAngleDeg.toDouble())
-                            put("castShadows", lp.castShadows)
-                        })
-                    }
-                    o.cameraProps?.let { cp ->
-                        put("cameraProps", JSONObject().apply {
-                            put("projection", cp.projection.name)
-                            put("focalLengthMm", cp.focalLengthMm.toDouble())
-                            put("fovDeg", cp.fovDeg.toDouble())
-                            put("clipNear", cp.clipNear.toDouble())
-                            put("clipFar", cp.clipFar.toDouble())
-                        })
-                    }
-                    o.customMesh?.let { cm ->
-                        put("customMesh", encodeCustomMesh(cm))
-                    }
-                })
-            }
+            s.objects.forEach { o -> put(encodeSceneObject(o)) }
         })
         put("keyframes", JSONArray().apply {
             s.keyframes.forEach { kf ->
@@ -606,88 +541,7 @@ object ProjectJsonCodec {
         }
 
         val objArr = obj.optJSONArray("objects") ?: JSONArray()
-        val objects = List(objArr.length()) { i ->
-            val o = objArr.getJSONObject(i)
-            val tObj = o.optJSONObject("transform")
-            val transform = if (tObj != null) {
-                Transform3D(
-                    locX = tObj.optDouble("locX", 0.0),
-                    locY = tObj.optDouble("locY", 0.0),
-                    locZ = tObj.optDouble("locZ", 0.0),
-                    rotX = tObj.optDouble("rotX", 0.0).toFloat(),
-                    rotY = tObj.optDouble("rotY", 0.0).toFloat(),
-                    rotZ = tObj.optDouble("rotZ", 0.0).toFloat(),
-                    scaleX = tObj.optDouble("scaleX", 1.0),
-                    scaleY = tObj.optDouble("scaleY", 1.0),
-                    scaleZ = tObj.optDouble("scaleZ", 1.0)
-                )
-            } else Transform3D()
-
-            val modArr = o.optJSONArray("modifiers") ?: JSONArray()
-            val modifiers = List(modArr.length()) { mIdx ->
-                val m = modArr.getJSONObject(mIdx)
-                Modifier3D(
-                    id = m.getString("id"),
-                    type = enumOrDefault(m.optString("type"), ModifierType.MIRROR),
-                    enabled = m.optBoolean("enabled", true),
-                    paramInt = m.optInt("paramInt", 2),
-                    paramFloat = m.optDouble("paramFloat", 0.25).toFloat(),
-                    axis = m.optString("axis", "X")
-                )
-            }
-
-            val lpObj = o.optJSONObject("lightProps")
-            val lightProps = lpObj?.let {
-                LightProperties3D(
-                    lightType = enumOrDefault(it.optString("lightType"), LightType.POINT),
-                    colorArgb = it.optLong("colorArgb", 0xFFFFF7ED),
-                    intensity = it.optDouble("intensity", 1.5).toFloat(),
-                    sizeRadius = it.optDouble("sizeRadius", 0.5).toFloat(),
-                    spotAngleDeg = it.optDouble("spotAngleDeg", 45.0).toFloat(),
-                    castShadows = it.optBoolean("castShadows", true)
-                )
-            }
-
-            val cpObj = o.optJSONObject("cameraProps")
-            val cameraProps = cpObj?.let {
-                CameraObjectProperties3D(
-                    projection = enumOrDefault(it.optString("projection"), ProjectionMode.PERSPECTIVE),
-                    focalLengthMm = it.optDouble("focalLengthMm", 35.0).toFloat(),
-                    fovDeg = it.optDouble("fovDeg", 50.0).toFloat(),
-                    clipNear = it.optDouble("clipNear", 0.1).toFloat(),
-                    clipFar = it.optDouble("clipFar", 50_000.0).toFloat()
-                )
-            }
-
-            val primName = o.optString("primitiveType", "")
-            val parentStr = o.optString("parentId", "")
-            val matStr = o.optString("materialId", "")
-            val customMesh = o.optJSONObject("customMesh")?.let { decodeCustomMesh(it) }
-            SceneObject3D(
-                id = o.getString("id"),
-                name = o.optString("name", "Object ${i + 1}"),
-                kind = enumOrDefault(o.optString("kind"), ObjectKind3D.MESH),
-                primitiveType = if (primName.isNotEmpty() && primName != "null") runCatching { PrimitiveType.valueOf(primName) }.getOrNull() else null,
-                paramA = o.optDouble("paramA", 1.0).toFloat(),
-                paramB = o.optInt("paramB", 16),
-                collection = o.optString("collection", "Scene Collection"),
-                parentId = if (parentStr.isNotEmpty() && parentStr != "null") parentStr else null,
-                isVisible = o.optBoolean("isVisible", true),
-                isLocked = o.optBoolean("isLocked", false),
-                transform = transform,
-                materialId = if (matStr.isNotEmpty() && matStr != "null") matStr else null,
-                modifiers = modifiers,
-                lightProps = lightProps,
-                cameraProps = cameraProps,
-                vertexOffsetScale = o.optDouble("vertexOffsetScale", 0.0).toFloat(),
-                taperFactor = o.optDouble("taperFactor", 0.0).toFloat(),
-                extraSubdivisions = o.optInt("extraSubdivisions", 0),
-                instanceCount = o.optInt("instanceCount", 1),
-                instanceSpacing = o.optDouble("instanceSpacing", 4.0),
-                lodBias = o.optDouble("lodBias", 1.0).toFloat(),
-                customMesh = customMesh
-            )
-        }
+        val objects = List(objArr.length()) { i -> decodeSceneObject(objArr.getJSONObject(i), i) }
 
         val kfArr = obj.optJSONArray("keyframes") ?: JSONArray()
         val keyframes = List(kfArr.length()) { i ->
@@ -748,8 +602,274 @@ object ProjectJsonCodec {
         return runCatching { enumValueOf<T>(name) }.getOrDefault(default)
     }
 
+    fun encodeSceneObjectJson(obj: SceneObject3D): String = encodeSceneObject(obj).toString()
+
+    fun decodeSceneObjectJson(json: String): SceneObject3D = decodeSceneObject(JSONObject(json), 0)
+
+    private fun encodeSceneObject(o: SceneObject3D): JSONObject = JSONObject().apply {
+        put("id", o.id)
+        put("name", o.name)
+        put("kind", o.kind.name)
+        put("primitiveType", o.primitiveType?.name ?: JSONObject.NULL)
+        put("paramA", o.paramA.toDouble())
+        put("paramB", o.paramB)
+        put("collection", o.collection)
+        put("parentId", o.parentId ?: JSONObject.NULL)
+        put("isVisible", o.isVisible)
+        put("isLocked", o.isLocked)
+        put("materialId", o.materialId ?: JSONObject.NULL)
+        put("vertexOffsetScale", o.vertexOffsetScale.toDouble())
+        put("taperFactor", o.taperFactor.toDouble())
+        put("extraSubdivisions", o.extraSubdivisions)
+        put("instanceCount", o.instanceCount)
+        put("instanceSpacing", o.instanceSpacing)
+        put("lodBias", o.lodBias.toDouble())
+        put("pivotX", o.pivotX.toDouble())
+        put("pivotY", o.pivotY.toDouble())
+        put("pivotZ", o.pivotZ.toDouble())
+        put("isCompoundGroup", o.isCompoundGroup)
+        if (o.joinedSourceSnapshots.isNotEmpty()) {
+            put("joinedSourceSnapshots", JSONArray(o.joinedSourceSnapshots))
+        }
+        o.primitiveParams?.let { pp ->
+            put("primitiveParams", JSONObject().apply {
+                put("width", pp.width.toDouble())
+                put("height", pp.height.toDouble())
+                put("depth", pp.depth.toDouble())
+                put("radius", pp.radius.toDouble())
+                put("innerRadius", pp.innerRadius.toDouble())
+                put("segments", pp.segments)
+                put("rings", pp.rings)
+                put("resolution", pp.resolution)
+                put("subdivisions", pp.subdivisions)
+                put("sides", pp.sides)
+                if (pp.polygonPoints.isNotEmpty()) {
+                    put("polygonPoints", JSONArray(pp.polygonPoints.map { it.toDouble() }))
+                }
+            })
+        }
+        o.curveData?.let { cd ->
+            put("curveData", JSONObject().apply {
+                put("splineType", cd.splineType.name)
+                put("closed", cd.closed)
+                put("resolution", cd.resolution)
+                put("extrudeDepth", cd.extrudeDepth.toDouble())
+                put("bevelRadius", cd.bevelRadius.toDouble())
+                put("bevelResolution", cd.bevelResolution)
+                put("points", JSONArray().apply {
+                    cd.points.forEach { pt ->
+                        put(JSONObject().apply {
+                            put("x", pt.x.toDouble()); put("y", pt.y.toDouble()); put("z", pt.z.toDouble())
+                            put("hInX", pt.handleInX.toDouble()); put("hInY", pt.handleInY.toDouble()); put("hInZ", pt.handleInZ.toDouble())
+                            put("hOutX", pt.handleOutX.toDouble()); put("hOutY", pt.handleOutY.toDouble()); put("hOutZ", pt.handleOutZ.toDouble())
+                            put("weight", pt.weight.toDouble())
+                        })
+                    }
+                })
+            })
+        }
+        put("transform", JSONObject().apply {
+            put("locX", o.transform.locX)
+            put("locY", o.transform.locY)
+            put("locZ", o.transform.locZ)
+            put("rotX", o.transform.rotX.toDouble())
+            put("rotY", o.transform.rotY.toDouble())
+            put("rotZ", o.transform.rotZ.toDouble())
+            put("scaleX", o.transform.scaleX)
+            put("scaleY", o.transform.scaleY)
+            put("scaleZ", o.transform.scaleZ)
+        })
+        put("modifiers", JSONArray().apply {
+            o.modifiers.forEach { mod ->
+                put(JSONObject().apply {
+                    put("id", mod.id)
+                    put("type", mod.type.name)
+                    put("enabled", mod.enabled)
+                    put("paramInt", mod.paramInt)
+                    put("paramFloat", mod.paramFloat.toDouble())
+                    put("axis", mod.axis)
+                    put("paramFloat2", mod.paramFloat2.toDouble())
+                    put("paramInt2", mod.paramInt2)
+                    put("targetObjectId", mod.targetObjectId ?: JSONObject.NULL)
+                    put("mode", mod.mode)
+                    put("subMode", mod.subMode)
+                })
+            }
+        })
+        o.lightProps?.let { lp ->
+            put("lightProps", JSONObject().apply {
+                put("lightType", lp.lightType.name)
+                put("colorArgb", lp.colorArgb)
+                put("intensity", lp.intensity.toDouble())
+                put("sizeRadius", lp.sizeRadius.toDouble())
+                put("spotAngleDeg", lp.spotAngleDeg.toDouble())
+                put("castShadows", lp.castShadows)
+            })
+        }
+        o.cameraProps?.let { cp ->
+            put("cameraProps", JSONObject().apply {
+                put("projection", cp.projection.name)
+                put("focalLengthMm", cp.focalLengthMm.toDouble())
+                put("fovDeg", cp.fovDeg.toDouble())
+                put("clipNear", cp.clipNear.toDouble())
+                put("clipFar", cp.clipFar.toDouble())
+            })
+        }
+        o.customMesh?.let { cm ->
+            put("customMesh", encodeCustomMesh(cm))
+        }
+    }
+
+    private fun decodeSceneObject(o: JSONObject, index: Int): SceneObject3D {
+        val tObj = o.optJSONObject("transform")
+        val transform = if (tObj != null) {
+            Transform3D(
+                locX = tObj.optDouble("locX", 0.0),
+                locY = tObj.optDouble("locY", 0.0),
+                locZ = tObj.optDouble("locZ", 0.0),
+                rotX = tObj.optDouble("rotX", 0.0).toFloat(),
+                rotY = tObj.optDouble("rotY", 0.0).toFloat(),
+                rotZ = tObj.optDouble("rotZ", 0.0).toFloat(),
+                scaleX = tObj.optDouble("scaleX", 1.0),
+                scaleY = tObj.optDouble("scaleY", 1.0),
+                scaleZ = tObj.optDouble("scaleZ", 1.0)
+            )
+        } else Transform3D()
+
+        val modArr = o.optJSONArray("modifiers") ?: JSONArray()
+        val modifiers = List(modArr.length()) { mIdx ->
+            val m = modArr.getJSONObject(mIdx)
+            val tgtStr = m.optString("targetObjectId", "")
+            Modifier3D(
+                id = m.getString("id"),
+                type = enumOrDefault(m.optString("type"), ModifierType.MIRROR),
+                enabled = m.optBoolean("enabled", true),
+                paramInt = m.optInt("paramInt", 2),
+                paramFloat = m.optDouble("paramFloat", 0.25).toFloat(),
+                axis = m.optString("axis", "X"),
+                paramFloat2 = m.optDouble("paramFloat2", 0.0).toFloat(),
+                paramInt2 = m.optInt("paramInt2", 1),
+                targetObjectId = if (tgtStr.isNotEmpty() && tgtStr != "null") tgtStr else null,
+                mode = m.optString("mode", ""),
+                subMode = m.optString("subMode", "")
+            )
+        }
+
+        val lpObj = o.optJSONObject("lightProps")
+        val lightProps = lpObj?.let {
+            LightProperties3D(
+                lightType = enumOrDefault(it.optString("lightType"), LightType.POINT),
+                colorArgb = it.optLong("colorArgb", 0xFFFFF7ED),
+                intensity = it.optDouble("intensity", 1.5).toFloat(),
+                sizeRadius = it.optDouble("sizeRadius", 0.5).toFloat(),
+                spotAngleDeg = it.optDouble("spotAngleDeg", 45.0).toFloat(),
+                castShadows = it.optBoolean("castShadows", true)
+            )
+        }
+
+        val cpObj = o.optJSONObject("cameraProps")
+        val cameraProps = cpObj?.let {
+            CameraObjectProperties3D(
+                projection = enumOrDefault(it.optString("projection"), ProjectionMode.PERSPECTIVE),
+                focalLengthMm = it.optDouble("focalLengthMm", 35.0).toFloat(),
+                fovDeg = it.optDouble("fovDeg", 50.0).toFloat(),
+                clipNear = it.optDouble("clipNear", 0.1).toFloat(),
+                clipFar = it.optDouble("clipFar", 50_000.0).toFloat()
+            )
+        }
+
+        val ppObj = o.optJSONObject("primitiveParams")
+        val primitiveParams = ppObj?.let { pp ->
+            val ptsArr = pp.optJSONArray("polygonPoints")
+            val polyPts = if (ptsArr != null) List(ptsArr.length()) { k -> ptsArr.optDouble(k, 0.0).toFloat() } else emptyList()
+            PrimitiveParams(
+                width = pp.optDouble("width", 1.5).toFloat(),
+                height = pp.optDouble("height", 1.5).toFloat(),
+                depth = pp.optDouble("depth", 1.5).toFloat(),
+                radius = pp.optDouble("radius", 1.0).toFloat(),
+                innerRadius = pp.optDouble("innerRadius", 0.65).toFloat(),
+                segments = pp.optInt("segments", 20),
+                rings = pp.optInt("rings", 12),
+                resolution = pp.optInt("resolution", 4),
+                subdivisions = pp.optInt("subdivisions", 1),
+                sides = pp.optInt("sides", 6),
+                polygonPoints = polyPts
+            )
+        }
+
+        val cdObj = o.optJSONObject("curveData")
+        val curveData = cdObj?.let { cd ->
+            val ptsArr = cd.optJSONArray("points") ?: JSONArray()
+            val pts = List(ptsArr.length()) { k ->
+                val p = ptsArr.getJSONObject(k)
+                val px = p.optDouble("x", 0.0).toFloat()
+                val py = p.optDouble("y", 0.0).toFloat()
+                val pz = p.optDouble("z", 0.0).toFloat()
+                CurveControlPoint(
+                    x = px, y = py, z = pz,
+                    handleInX = p.optDouble("hInX", px - 0.35).toFloat(),
+                    handleInY = p.optDouble("hInY", py.toDouble()).toFloat(),
+                    handleInZ = p.optDouble("hInZ", pz.toDouble()).toFloat(),
+                    handleOutX = p.optDouble("hOutX", px + 0.35).toFloat(),
+                    handleOutY = p.optDouble("hOutY", py.toDouble()).toFloat(),
+                    handleOutZ = p.optDouble("hOutZ", pz.toDouble()).toFloat(),
+                    weight = p.optDouble("weight", 1.0).toFloat()
+                )
+            }
+            CurveData(
+                splineType = enumOrDefault(cd.optString("splineType"), CurveSplineType.BEZIER),
+                points = pts,
+                closed = cd.optBoolean("closed", false),
+                resolution = cd.optInt("resolution", 12),
+                extrudeDepth = cd.optDouble("extrudeDepth", 0.0).toFloat(),
+                bevelRadius = cd.optDouble("bevelRadius", 0.08).toFloat(),
+                bevelResolution = cd.optInt("bevelResolution", 6)
+            )
+        }
+
+        val snapArr = o.optJSONArray("joinedSourceSnapshots")
+        val joinedSnapshots = if (snapArr != null) List(snapArr.length()) { idx -> snapArr.optString(idx) } else emptyList()
+
+        val primName = o.optString("primitiveType", "")
+        val parentStr = o.optString("parentId", "")
+        val matStr = o.optString("materialId", "")
+        val customMesh = o.optJSONObject("customMesh")?.let { decodeCustomMesh(it) }
+        return SceneObject3D(
+            id = o.getString("id"),
+            name = o.optString("name", "Object ${index + 1}"),
+            kind = enumOrDefault(o.optString("kind"), ObjectKind3D.MESH),
+            primitiveType = if (primName.isNotEmpty() && primName != "null") runCatching { PrimitiveType.valueOf(primName) }.getOrNull() else null,
+            paramA = o.optDouble("paramA", 1.0).toFloat(),
+            paramB = o.optInt("paramB", 16),
+            collection = o.optString("collection", "Scene Collection"),
+            parentId = if (parentStr.isNotEmpty() && parentStr != "null") parentStr else null,
+            isVisible = o.optBoolean("isVisible", true),
+            isLocked = o.optBoolean("isLocked", false),
+            transform = transform,
+            materialId = if (matStr.isNotEmpty() && matStr != "null") matStr else null,
+            modifiers = modifiers,
+            lightProps = lightProps,
+            cameraProps = cameraProps,
+            vertexOffsetScale = o.optDouble("vertexOffsetScale", 0.0).toFloat(),
+            taperFactor = o.optDouble("taperFactor", 0.0).toFloat(),
+            extraSubdivisions = o.optInt("extraSubdivisions", 0),
+            instanceCount = o.optInt("instanceCount", 1),
+            instanceSpacing = o.optDouble("instanceSpacing", 4.0),
+            lodBias = o.optDouble("lodBias", 1.0).toFloat(),
+            customMesh = customMesh,
+            primitiveParams = primitiveParams,
+            curveData = curveData,
+            pivotX = o.optDouble("pivotX", 0.0).toFloat(),
+            pivotY = o.optDouble("pivotY", 0.0).toFloat(),
+            pivotZ = o.optDouble("pivotZ", 0.0).toFloat(),
+            isCompoundGroup = o.optBoolean("isCompoundGroup", false),
+            joinedSourceSnapshots = joinedSnapshots
+        )
+    }
+
     private fun encodeCustomMesh(cm: CustomMeshData): JSONObject = JSONObject().apply {
         put("meshId", cm.meshId)
+        put("geometryRevision", cm.geometryRevision)
         put("doubleSided", cm.doubleSided)
         put("sourceSummary", cm.sourceSummary)
         put("symmetryAxis", cm.symmetryAxis)
@@ -760,6 +880,12 @@ object ProjectJsonCodec {
         put("wireIndicesB64", shortArrayToBase64(cm.wireIndices))
         cm.vertexColors?.let { put("vertexColorsB64", floatArrayToBase64(it)) }
         cm.uvs?.let { put("uvsB64", floatArrayToBase64(it)) }
+        cm.polyCounts?.let { put("polyCountsB64", intArrayToBase64(it)) }
+        cm.polyIndices?.let { put("polyIndicesB64", intArrayToBase64(it)) }
+        cm.creaseEdges?.let { put("creaseEdgesB64", longArrayToBase64(it)) }
+        cm.creaseWeights?.let { put("creaseWeightsB64", floatArrayToBase64(it)) }
+        cm.vertexCreases?.let { put("vertexCreasesB64", floatArrayToBase64(it)) }
+        cm.sculptMask?.let { put("sculptMaskB64", floatArrayToBase64(it)) }
     }
 
     private fun decodeCustomMesh(obj: JSONObject): CustomMeshData? {
@@ -770,6 +896,12 @@ object ProjectJsonCodec {
         val wires = base64ToShortArray(obj.optString("wireIndicesB64", ""))
         val colors = obj.optString("vertexColorsB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
         val uvs = obj.optString("uvsB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
+        val polyCounts = obj.optString("polyCountsB64", "").takeIf { it.isNotEmpty() }?.let { base64ToIntArray(it) }
+        val polyIndices = obj.optString("polyIndicesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToIntArray(it) }
+        val creaseEdges = obj.optString("creaseEdgesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToLongArray(it) }
+        val creaseWeights = obj.optString("creaseWeightsB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
+        val vertexCreases = obj.optString("vertexCreasesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
+        val sculptMask = obj.optString("sculptMaskB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
         return CustomMeshData(
             meshId = obj.optString("meshId", "cm_decoded"),
             vertices = verts,
@@ -781,7 +913,14 @@ object ProjectJsonCodec {
             sourceSummary = obj.optString("sourceSummary", ""),
             symmetryAxis = obj.optString("symmetryAxis", "X"),
             symmetryScore = obj.optDouble("symmetryScore", 1.0).toFloat(),
-            uvs = uvs?.takeIf { it.size == (verts.size / 3) * 2 }
+            uvs = uvs?.takeIf { it.size == (verts.size / 3) * 2 },
+            polyCounts = polyCounts,
+            polyIndices = polyIndices,
+            creaseEdges = creaseEdges,
+            creaseWeights = creaseWeights,
+            vertexCreases = vertexCreases,
+            sculptMask = sculptMask?.takeIf { it.size == verts.size / 3 },
+            geometryRevision = obj.optLong("geometryRevision", 0L)
         )
     }
 
@@ -812,6 +951,36 @@ object ProjectJsonCodec {
         val sb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val out = ShortArray(sb.remaining())
         sb.get(out)
+        return out
+    }
+
+    private fun intArrayToBase64(arr: IntArray): String {
+        val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        bb.asIntBuffer().put(arr)
+        return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
+    }
+
+    private fun base64ToIntArray(b64: String): IntArray {
+        if (b64.isEmpty()) return IntArray(0)
+        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        val ib = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+        val out = IntArray(ib.remaining())
+        ib.get(out)
+        return out
+    }
+
+    private fun longArrayToBase64(arr: LongArray): String {
+        val bb = ByteBuffer.allocate(arr.size * 8).order(ByteOrder.LITTLE_ENDIAN)
+        bb.asLongBuffer().put(arr)
+        return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
+    }
+
+    private fun base64ToLongArray(b64: String): LongArray {
+        if (b64.isEmpty()) return LongArray(0)
+        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        val lb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer()
+        val out = LongArray(lb.remaining())
+        lb.get(out)
         return out
     }
 }

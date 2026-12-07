@@ -38,12 +38,19 @@ enum class LeftPanelPage3D(val title: String) {
     OBJECT_CREATION("Object Creation"),
     PRIMITIVE_SHAPES("Primitive Shapes"),
     PRIMITIVE_SETTINGS("Primitive Settings"),
+    PROCEDURAL_CREATE("Procedural & Array"),
+    CURVE_SPLINE("Curves & Splines"),
+    CHARACTER_STUDIO("Character Studio"),
+    VEHICLE_STUDIO("Vehicle Studio"),
+    ENVIRONMENT_STUDIO("Environment Studio"),
     SCENE_HIERARCHY("Scene Hierarchy"),
     OBJECT_SELECTION("Object Selection"),
     EDIT_MODE("Edit Mode"),
     MESH_EDITING("Mesh Editing"),
+    BOOLEAN_HARD_SURFACE("Boolean & Hard Surface"),
     SCULPTING("Sculpting"),
     MODIFIERS("Modifiers"),
+    RETOPOLOGY_CLEANUP("Retopology & Cleanup"),
     OBJECT_ORGANIZATION("Organization")
 }
 
@@ -67,6 +74,19 @@ enum class AxisConstraint3D(val label: String) {
     ALL("All")
 }
 
+enum class TransformOrientation(val label: String) {
+    GLOBAL("Global"),
+    LOCAL("Local"),
+    NORMAL("Normal"),
+    VIEW("View")
+}
+
+enum class BooleanOperation(val label: String) {
+    UNION("Union"),
+    DIFFERENCE("Difference"),
+    INTERSECTION("Intersection")
+}
+
 enum class BottomOp3D(val label: String) {
     SELECT("Select"),
     MOVE("Move"),
@@ -79,6 +99,8 @@ enum class BottomOp3D(val label: String) {
     INSET("Inset"),
     BEVEL("Bevel"),
     SUBDIVIDE("Subdivide"),
+    LOOP_CUT("Loop Cut"),
+    KNIFE("Knife"),
     PROPORTIONAL("Proportional"),
     SYMMETRY_SCALE("Sym Scale"),
     AXIS_CONSTRAINT("Axis"),
@@ -122,23 +144,76 @@ enum class PrimitiveType(
     val defaultParamB: Int,
     val paramBLabel: String
 ) {
-    CUBE("Cube", "Basic box geometry", 1.5f, "Size", 1, "Subdivisions"),
-    UV_SPHERE("UV Sphere", "Segmented round sphere", 1.0f, "Radius", 16, "Segments"),
-    ICOSPHERE("Icosphere", "Triangulated geodesic sphere", 1.0f, "Radius", 2, "Subdivisions"),
-    PLANE("Plane", "Flat rectangular mesh", 2.5f, "Size", 2, "Subdivisions"),
-    CIRCLE("Circle", "Flat circular geometry", 1.0f, "Radius", 24, "Vertices"),
-    CYLINDER("Cylinder", "Circular extruded solid", 0.8f, "Radius", 20, "Segments"),
-    CONE("Cone", "Tapered circular solid", 0.9f, "Radius", 20, "Vertices"),
-    TORUS("Torus", "Ring primitive", 1.0f, "Major Radius", 24, "Segments"),
-    CAPSULE("Capsule", "Rounded cylinder capsule", 0.6f, "Radius", 16, "Segments")
+    CUBE("Cube", "Box primitive with adjustable width, height, depth, and cuts", 1.5f, "Size", 1, "Subdivisions"),
+    UV_SPHERE("UV Sphere", "Latitude/longitude segmented sphere", 1.0f, "Radius", 16, "Segments"),
+    ICOSPHERE("Icosphere", "Uniform geodesic icosahedron sphere", 1.0f, "Radius", 2, "Subdivisions"),
+    PLANE("Plane", "Flat rectangular quad surface", 2.5f, "Size", 2, "Subdivisions"),
+    CIRCLE("Circle", "Flat polygon circle or N-gon cap", 1.0f, "Radius", 24, "Vertices"),
+    CYLINDER("Cylinder", "Circular extruded cylinder with caps", 0.8f, "Radius", 20, "Segments"),
+    CONE("Cone", "Tapered cone solid with base cap", 0.9f, "Radius", 20, "Vertices"),
+    TORUS("Torus", "Revolved donut ring primitive", 1.0f, "Major Radius", 24, "Segments"),
+    CAPSULE("Capsule", "Rounded hemisphere-capped cylinder", 0.6f, "Radius", 16, "Segments"),
+    SPHERE("Sphere", "Normalized quad-cube sphere with clean quad topology", 1.0f, "Radius", 3, "Resolution"),
+    PYRAMID("Pyramid", "Tapered square/polygonal pyramid solid", 1.2f, "Base Size", 4, "Sides"),
+    GRID("Grid", "Multi-resolution deformable quad grid", 4.0f, "Width", 10, "Resolution"),
+    TUBE("Tube", "Hollow cylindrical pipe with wall thickness", 1.0f, "Outer Radius", 20, "Segments"),
+    CUSTOM_POLYGON("Custom Polygon", "Extrudable custom N-sided or custom profile polygon", 1.0f, "Radius", 6, "Sides")
 }
+
+data class PrimitiveParams(
+    val width: Float = 1.5f,
+    val height: Float = 1.5f,
+    val depth: Float = 1.5f,
+    val radius: Float = 1.0f,
+    val innerRadius: Float = 0.65f,
+    val segments: Int = 20,
+    val rings: Int = 12,
+    val resolution: Int = 4,
+    val subdivisions: Int = 1,
+    val sides: Int = 6,
+    val polygonPoints: List<Float> = emptyList() // flat (x, z) coordinates for CUSTOM_POLYGON
+)
 
 enum class ObjectKind3D(val label: String) {
     MESH("Mesh"),
     LIGHT("Light"),
     CAMERA("Camera"),
-    EMPTY("Empty / Group")
+    EMPTY("Empty / Group"),
+    CURVE("Curve")
 }
+
+enum class CurveSplineType(val label: String) {
+    BEZIER("Bezier"),
+    NURBS("NURBS"),
+    POLY("Poly")
+}
+
+data class CurveControlPoint(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val handleInX: Float = x - 0.35f,
+    val handleInY: Float = y,
+    val handleInZ: Float = z,
+    val handleOutX: Float = x + 0.35f,
+    val handleOutY: Float = y,
+    val handleOutZ: Float = z,
+    val weight: Float = 1.0f
+)
+
+data class CurveData(
+    val splineType: CurveSplineType = CurveSplineType.BEZIER,
+    val points: List<CurveControlPoint> = listOf(
+        CurveControlPoint(-1.5f, 0f, 0f, -2.0f, 0f, 0f, -0.8f, 0f, 0.8f),
+        CurveControlPoint(0f, 0.8f, 0.6f, -0.6f, 0.8f, 0.4f, 0.6f, 0.8f, 0.8f),
+        CurveControlPoint(1.5f, 0f, 0f, 0.8f, 0f, -0.8f, 2.0f, 0f, 0f)
+    ),
+    val closed: Boolean = false,
+    val resolution: Int = 12,
+    val extrudeDepth: Float = 0.0f,
+    val bevelRadius: Float = 0.08f,
+    val bevelResolution: Int = 6
+)
 
 enum class LightType(val label: String) {
     POINT("Point"),
@@ -160,15 +235,22 @@ data class Transform3D(
     val scaleZ: Double = 1.0
 )
 
-enum class ModifierType(val label: String, val isPreviewInteractive: Boolean) {
+enum class ModifierType(val label: String, val isPreviewInteractive: Boolean = true) {
     MIRROR("Mirror", true),
     ARRAY("Array", true),
-    BEVEL("Bevel", false),
+    BEVEL("Bevel", true),
     SOLIDIFY("Solidify", true),
     SUBDIVISION("Subdivision", true),
-    BOOLEAN("Boolean", false),
-    REMESH("Remesh", false),
-    DECIMATE("Decimate", false)
+    BOOLEAN("Boolean", true),
+    REMESH("Remesh", true),
+    DECIMATE("Decimate", true),
+    SMOOTH("Smooth", true),
+    WEIGHTED_NORMAL("Weighted Normal", true),
+    WIREFRAME("Wireframe", true),
+    DISPLACE("Displace", true),
+    SHRINKWRAP("Shrinkwrap", true),
+    SIMPLE_DEFORM("Simple Deform", true),
+    LATTICE_DEFORM("Lattice Deform", true)
 }
 
 data class Modifier3D(
@@ -177,7 +259,12 @@ data class Modifier3D(
     val enabled: Boolean = true,
     val paramInt: Int = 2,
     val paramFloat: Float = 0.25f,
-    val axis: String = "X"
+    val axis: String = "X",
+    val paramFloat2: Float = 0.0f,
+    val paramInt2: Int = 1,
+    val targetObjectId: String? = null,
+    val mode: String = "",
+    val subMode: String = ""
 )
 
 data class TextureSlot3D(
@@ -197,7 +284,7 @@ data class MaterialSlot3D(
     val specular: Float = 0.5f,
     val emissionArgb: Long = 0xFF000000,
     val emissionStrength: Float = 0f,
-    val normalMapLabel: String = "Planned (No bundled maps)",
+    val normalMapLabel: String = "PBR Micro-Normal",
     val textureResolution: String = "1K",
     val uvChannel: Int = 0
 )
@@ -230,16 +317,25 @@ data class CustomMeshData(
     val sourceSummary: String = "",
     val symmetryAxis: String = "X",
     val symmetryScore: Float = 1f,
-    val uvs: FloatArray? = null
+    val uvs: FloatArray? = null,
+    val polyCounts: IntArray? = null,
+    val polyIndices: IntArray? = null,
+    val creaseEdges: LongArray? = null,
+    val creaseWeights: FloatArray? = null,
+    val vertexCreases: FloatArray? = null,
+    val sculptMask: FloatArray? = null,
+    val geometryRevision: Long = 0L
 ) {
     val vertexCount: Int get() = vertices.size / 3
     val triangleCount: Int get() = triangleIndices.size / 3
     val edgeCount: Int get() = wireIndices.size / 2
+    val polygonFaceCount: Int get() = polyCounts?.size ?: triangleCount
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is CustomMeshData) return false
         return meshId == other.meshId &&
+            geometryRevision == other.geometryRevision &&
             doubleSided == other.doubleSided &&
             sourceSummary == other.sourceSummary &&
             symmetryAxis == other.symmetryAxis &&
@@ -249,11 +345,18 @@ data class CustomMeshData(
             triangleIndices.contentEquals(other.triangleIndices) &&
             wireIndices.contentEquals(other.wireIndices) &&
             (vertexColors?.contentEquals(other.vertexColors) ?: (other.vertexColors == null)) &&
-            (uvs?.contentEquals(other.uvs) ?: (other.uvs == null))
+            (uvs?.contentEquals(other.uvs) ?: (other.uvs == null)) &&
+            (polyCounts?.contentEquals(other.polyCounts) ?: (other.polyCounts == null)) &&
+            (polyIndices?.contentEquals(other.polyIndices) ?: (other.polyIndices == null)) &&
+            (creaseEdges?.contentEquals(other.creaseEdges) ?: (other.creaseEdges == null)) &&
+            (creaseWeights?.contentEquals(other.creaseWeights) ?: (other.creaseWeights == null)) &&
+            (vertexCreases?.contentEquals(other.vertexCreases) ?: (other.vertexCreases == null)) &&
+            (sculptMask?.contentEquals(other.sculptMask) ?: (other.sculptMask == null))
     }
 
     override fun hashCode(): Int {
         var result = meshId.hashCode()
+        result = 31 * result + geometryRevision.hashCode()
         result = 31 * result + vertices.size
         result = 31 * result + triangleIndices.size
         result = 31 * result + wireIndices.size
@@ -284,7 +387,14 @@ data class SceneObject3D(
     val instanceCount: Int = 1,
     val instanceSpacing: Double = 4.0,
     val lodBias: Float = 1.0f,
-    val customMesh: CustomMeshData? = null
+    val customMesh: CustomMeshData? = null,
+    val primitiveParams: PrimitiveParams? = null,
+    val curveData: CurveData? = null,
+    val pivotX: Float = 0f,
+    val pivotY: Float = 0f,
+    val pivotZ: Float = 0f,
+    val isCompoundGroup: Boolean = false,
+    val joinedSourceSnapshots: List<String> = emptyList()
 )
 
 enum class EditSelectionMode(val label: String) {
@@ -295,27 +405,73 @@ enum class EditSelectionMode(val label: String) {
 
 enum class EditTool3D(val label: String, val isStagedPreview: Boolean = false) {
     EXTRUDE("Extrude", false),
-    INSET("Inset", true),
-    BEVEL("Bevel", true),
-    LOOP_CUT("Loop Cut", true),
+    EXTRUDE_INDIVIDUAL("Extrude Indiv.", false),
+    INSET("Inset", false),
+    INSET_INDIVIDUAL("Inset Indiv.", false),
+    BEVEL("Bevel", false),
     SUBDIVIDE("Subdivide", false),
-    MERGE("Merge", true),
-    DISSOLVE("Dissolve", true),
-    FILL("Fill", true),
-    BRIDGE("Bridge", true),
+    LOOP_CUT("Loop Cut", false),
+    KNIFE("Knife Cut", false),
+    BISECT("Bisect", false),
+    BRIDGE("Bridge Loops", false),
+    FILL("Fill", false),
+    GRID_FILL("Grid Fill", false),
+    POKE("Poke Faces", false),
+    SPIN("Spin", false),
+    SCREW("Screw", false),
+    EDGE_SLIDE("Edge Slide", false),
+    VERTEX_SLIDE("Vertex Slide", false),
+    FACE_SLIDE("Face Slide", false),
+    EDGE_OFFSET("Edge Offset", false),
+    DUPLICATE_GEOMETRY("Duplicate", false),
+    MIRROR_EDIT("Mirror Geom", false),
+    SHEAR("Shear", false),
+    SHRINK_FATTEN("Shrink/Fatten", false),
+    MERGE("Merge", false),
+    WELD("Weld", false),
+    DISSOLVE("Dissolve", false),
+    EDGE_CREASE("Edge Crease", false),
+    VERTEX_CREASE("Vertex Crease", false),
+    TRIANGULATE("Triangulate", false),
+    QUADRANGULATE("Quadrangulate", false),
+    RECALCULATE_NORMALS("Recalc Normals", false),
+    SMOOTH("Smooth", false),
+    FLATTEN("Flatten", false),
+    DECIMATE("Decimate", false),
+    REMESH("Remesh", false),
+    RETOPOLOGY("Retopology", false),
+    CLEANUP("Mesh Cleanup", false),
+    SEPARATE("Separate", false),
     DELETE_COMPONENTS("Delete", false)
+}
+
+enum class SculptFalloffType(val label: String) {
+    SMOOTH("Smooth"),
+    LINEAR("Linear"),
+    SHARP("Sharp"),
+    CONSTANT("Constant")
 }
 
 enum class SculptBrushType(val label: String) {
     DRAW("Draw"),
-    SMOOTH("Smooth"),
-    GRAB("Grab"),
+    DRAW_SHARP("Draw Sharp"),
+    CLAY("Clay"),
+    CLAY_STRIPS("Clay Strips"),
+    CLAY_THUMB("Clay Thumb"),
     INFLATE("Inflate"),
+    DEFLATE("Deflate"),
+    GRAB("Grab"),
+    MOVE("Move"),
+    SMOOTH("Smooth"),
     FLATTEN("Flatten"),
-    CREASE("Crease"),
-    PINCH("Pinch"),
     SCRAPE("Scrape"),
-    MASK("Mask")
+    PINCH("Pinch"),
+    CREASE("Crease"),
+    BLOB("Blob"),
+    SNAKE_HOOK("Snake Hook"),
+    MASK("Mask"),
+    PAINT_MASK("Paint Mask"),
+    ELASTIC_DEFORM("Elastic Deform")
 }
 
 enum class KeyframeInterpolation(val label: String) {

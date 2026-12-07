@@ -541,4 +541,51 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("help_close_button").performClick()
         composeTestRule.waitForIdle()
     }
+
+    @Test
+    fun `project json codec round-trips phase 2 objects curves custom meshes and compound snapshots`() {
+        val curveObj = SceneObject3D(
+            id = "c1",
+            name = "Spline",
+            kind = ObjectKind3D.CURVE,
+            curveData = CurveData(splineType = CurveSplineType.NURBS, closed = true, bevelRadius = 0.14f)
+        )
+        val partSnap = ProjectJsonCodec.encodeSceneObjectJson(
+            SceneObject3D(id = "snap1", name = "Wheel", kind = ObjectKind3D.MESH, primitiveType = PrimitiveType.TORUS)
+        )
+        val compound = SceneObject3D(
+            id = "comp1",
+            name = "Compound",
+            kind = ObjectKind3D.MESH,
+            customMesh = ProceduralGeometryEngine.createBox(1f, 1f, 1f).toCustomMeshData("cm1"),
+            primitiveParams = PrimitiveParams(width = 2f, height = 3f, depth = 4f),
+            modifiers = listOf(Modifier3D("m1", ModifierType.BEVEL, paramInt = 2, paramFloat = 0.15f, targetObjectId = "c1", mode = "PERCENT")),
+            isCompoundGroup = true,
+            joinedSourceSnapshots = listOf(partSnap)
+        )
+        val doc = ProjectDocument(
+            metadata = ProjectMetadata(
+                id = "p1",
+                name = "Phase2Scene",
+                type = ProjectType.MODELING_3D,
+                createdAt = 1000L,
+                modifiedAt = 1000L,
+                lastOpenedAt = 1000L
+            ),
+            state3D = Workspace3DDocument(objects = listOf(curveObj, compound))
+        )
+
+        val json = ProjectJsonCodec.encode(doc)
+        val decoded = ProjectJsonCodec.decode(json)
+        val decCurve = decoded.state3D.objects.first { it.id == "c1" }
+        assertEquals(ObjectKind3D.CURVE, decCurve.kind)
+        assertEquals(CurveSplineType.NURBS, decCurve.curveData?.splineType)
+        assertEquals(true, decCurve.curveData?.closed)
+
+        val decComp = decoded.state3D.objects.first { it.id == "comp1" }
+        assertTrue(decComp.isCompoundGroup)
+        assertEquals(1, decComp.joinedSourceSnapshots.size)
+        val restoredPart = ProjectJsonCodec.decodeSceneObjectJson(decComp.joinedSourceSnapshots.first())
+        assertEquals(PrimitiveType.TORUS, restoredPart.primitiveType)
+    }
 }
