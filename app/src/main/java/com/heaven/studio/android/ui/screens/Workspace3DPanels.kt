@@ -151,6 +151,10 @@ internal fun LeftPanelContainer3D(
                         LeftPanelPage3D.RIGGING_STUDIO -> LeftRiggingStudioPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.IK_CONSTRAINTS_STUDIO -> LeftIkConstraintsStudioPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.RIG_VALIDATION_POSE -> LeftRigValidationPosePage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.UV_UNWRAP_STUDIO -> LeftUvUnwrapStudioPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.UV_SEAMS_ISLANDS -> LeftUvSeamsIslandsPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.UV_PACK_DENSITY -> LeftUvPackDensityPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.UV_VALIDATION_PREP -> LeftUvValidationPrepPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(ui3D, selectedObjects, viewModel, onRequestDeleteConfirm)
                     }
                 }
@@ -308,6 +312,44 @@ private fun LeftMainMenu3D(
             onClick = {
                 viewModel.set3DMode(Mode3D.RIGGING)
                 viewModel.navigateLeft3D(LeftPanelPage3D.RIG_VALIDATION_POSE)
+            }
+        )
+        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
+        Text("UV MAPPING", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(horizontal = 4.dp))
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Texture,
+            title = "UV Unwrap Studio",
+            testTag = "left_cat_uv_unwrap_studio",
+            onClick = {
+                viewModel.set3DMode(Mode3D.UV_EDIT)
+                viewModel.navigateLeft3D(LeftPanelPage3D.UV_UNWRAP_STUDIO)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.ContentCut,
+            title = "Seams & Islands",
+            testTag = "left_cat_uv_seams_islands",
+            onClick = {
+                viewModel.set3DMode(Mode3D.UV_EDIT)
+                viewModel.navigateLeft3D(LeftPanelPage3D.UV_SEAMS_ISLANDS)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.GridView,
+            title = "UV Pack & Density",
+            testTag = "left_cat_uv_pack_density",
+            onClick = {
+                viewModel.set3DMode(Mode3D.UV_EDIT)
+                viewModel.navigateLeft3D(LeftPanelPage3D.UV_PACK_DENSITY)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.FactCheck,
+            title = "UV Validation & Prep",
+            testTag = "left_cat_uv_validation_prep",
+            onClick = {
+                viewModel.set3DMode(Mode3D.UV_EDIT)
+                viewModel.navigateLeft3D(LeftPanelPage3D.UV_VALIDATION_PREP)
             }
         )
         HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
@@ -993,6 +1035,7 @@ internal fun RightPanelContainer3D(
                         RightPanelPage3D.MATERIAL -> RightMaterialPage3D(scene, primarySelected, viewModel)
                         RightPanelPage3D.MODIFIER_SETTINGS -> RightModifiersPage3D(primarySelected, viewModel)
                         RightPanelPage3D.BONE_RIG_PROPERTIES -> RightBoneRigPropertiesPage3D(ui3D, scene, viewModel)
+                        RightPanelPage3D.UV_PROPERTIES -> RightUvPropertiesPage3D(ui3D, scene, viewModel)
                         RightPanelPage3D.VISIBILITY -> RightVisibilityPage3D(primarySelected, viewModel, onRequestDeleteConfirm)
                         RightPanelPage3D.RENDER_VIEWPORT -> RightRenderViewportPage3D(
                             scene = scene,
@@ -1109,6 +1152,15 @@ private fun RightMainMenu3D(
                 onClick = { viewModel.navigateRight3D(RightPanelPage3D.BONE_RIG_PROPERTIES) }
             )
         }
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Texture,
+            title = "UV Properties",
+            testTag = "right_cat_uv_properties",
+            onClick = {
+                viewModel.ensureActiveMeshHasUvData()
+                viewModel.navigateRight3D(RightPanelPage3D.UV_PROPERTIES)
+            }
+        )
 
         PanelCategoryRow3D(
             icon = Icons.Outlined.GridOn,

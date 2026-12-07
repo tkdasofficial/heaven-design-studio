@@ -2,6 +2,8 @@ package com.heaven.studio.android.ui.viewmodel
 
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.*
+import com.heaven.studio.android.engine3d.uv.UVMappingEngine
+import com.heaven.studio.android.engine3d.uv.UVMeshIntegration
 import java.util.UUID
 import kotlin.math.*
 
@@ -100,8 +102,8 @@ object Workspace3DPhase2Controller {
             obj.isVisible && (ui3D.isolatedObjectIds.isEmpty() || obj.id in ui3D.isolatedObjectIds)
         }
 
-        // If in EDIT mode with an active object selected, try component or curve-point picking first
-        if (ui3D.mode == Mode3D.EDIT) {
+        // If in EDIT or UV_EDIT mode with an active object selected, try component or curve-point picking first
+        if (ui3D.mode == Mode3D.EDIT || ui3D.mode == Mode3D.UV_EDIT) {
             val activeId = ui3D.selectedObjectIds.firstOrNull()
             val activeObj = visibleObjs.firstOrNull { it.id == activeId }
             if (activeObj != null) {
@@ -334,11 +336,13 @@ object Workspace3DPhase2Controller {
             dyntopo = ui3D.sculptDyntopo,
             dyntopoDetail = ui3D.sculptDyntopoDetail
         )
-        val custom = sculpted.toCustomMeshData(
+        val syncedUv = UVMeshIntegration.syncAfterEdit(mesh, sculpted, obj.uvData, "Sculpt ${ui3D.activeSculptBrush.label}")
+        val customBase = sculpted.toCustomMeshData(
             meshId = obj.customMesh?.meshId ?: "sculpt_${obj.id}",
             summaryOverride = "Sculpted (${sculpted.vertices.size}v / ${sculpted.faces.size}f)"
         )
-        return obj.copy(customMesh = custom)
+        val custom = syncedUv?.activeMap?.let { customBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(sculpted, it)) } ?: customBase
+        return obj.copy(customMesh = custom, uvData = syncedUv)
     }
 
     fun applyEditDrag(
@@ -379,11 +383,13 @@ object Workspace3DPhase2Controller {
             symmetryY = ui3D.mirrorY,
             symmetryZ = ui3D.mirrorZ
         )
-        val custom = modified.toCustomMeshData(
+        val syncedUv = UVMeshIntegration.syncAfterEdit(mesh, modified, obj.uvData, "Transform Vertices")
+        val customBase = modified.toCustomMeshData(
             meshId = obj.customMesh?.meshId ?: "edit_${obj.id}",
             summaryOverride = "Edited (${modified.vertices.size}v / ${modified.faces.size}f)"
         )
-        return obj.copy(customMesh = custom)
+        val custom = syncedUv?.activeMap?.let { customBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(modified, it)) } ?: customBase
+        return obj.copy(customMesh = custom, uvData = syncedUv)
     }
 
     fun applyEditToolToObject(
@@ -537,12 +543,16 @@ object Workspace3DPhase2Controller {
             EditTool3D.SEPARATE -> {
                 val (remain, separated) = MeshEditingEngine.separateBySelection(mesh, sel, ui3D.editSelectionMode)
                 if (separated.faces.isNotEmpty()) {
+                    val sepUv = UVMeshIntegration.extractUvDataForSeparated(mesh, separated, obj.uvData)
+                    val sepCustomBase = separated.toCustomMeshData("sep_${UUID.randomUUID().toString().take(6)}")
+                    val sepCustom = sepUv?.activeMap?.let { sepCustomBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(separated, it)) } ?: sepCustomBase
                     spawnedObj = obj.copy(
                         id = "obj_${UUID.randomUUID().toString().take(8)}",
                         name = "${obj.name} Separated",
                         primitiveType = null,
-                        customMesh = separated.toCustomMeshData("sep_${UUID.randomUUID().toString().take(6)}"),
-                        modifiers = emptyList()
+                        customMesh = sepCustom,
+                        modifiers = emptyList(),
+                        uvData = sepUv
                     )
                 }
                 nextSel = MeshSelectionSet()
@@ -554,17 +564,22 @@ object Workspace3DPhase2Controller {
             }
         }
 
-        val updatedCustom = resultMesh.toCustomMeshData(
+        val syncedUv = UVMeshIntegration.syncAfterEdit(mesh, resultMesh, obj.uvData, tool.label)
+        val updatedCustomBase = resultMesh.toCustomMeshData(
             meshId = obj.customMesh?.meshId ?: "mesh_${obj.id}",
             summaryOverride = "${tool.label} (${resultMesh.vertices.size}v / ${resultMesh.faces.size}f)"
         )
+        val updatedCustom = syncedUv?.activeMap?.let {
+            updatedCustomBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(resultMesh, it))
+        } ?: updatedCustomBase
         return EditToolOutcome(
             updatedObject = obj.copy(
                 primitiveType = null,
                 customMesh = updatedCustom,
                 vertexOffsetScale = 0f,
                 taperFactor = 0f,
-                extraSubdivisions = 0
+                extraSubdivisions = 0,
+                uvData = syncedUv
             ),
             spawnedObject = spawnedObj,
             nextSelection = nextSel,
@@ -602,11 +617,13 @@ object Workspace3DPhase2Controller {
         }
         transformedB.recomputeNormals()
         val result = BooleanEngine.execute(meshA, transformedB, op)
-        val custom = result.toCustomMeshData(
+        val syncedUv = UVMeshIntegration.syncAfterEdit(meshA, result, primary.uvData, "Boolean ${op.label}")
+        val customBase = result.toCustomMeshData(
             meshId = "bool_${primary.id}",
             summaryOverride = "Boolean ${op.label} (${result.vertices.size}v)"
         )
-        return primary.copy(primitiveType = null, customMesh = custom)
+        val custom = syncedUv?.activeMap?.let { customBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(result, it)) } ?: customBase
+        return primary.copy(primitiveType = null, customMesh = custom, uvData = syncedUv)
     }
 
     private fun axisVec(axis: AxisConstraint3D): Vec3 = when (axis) {

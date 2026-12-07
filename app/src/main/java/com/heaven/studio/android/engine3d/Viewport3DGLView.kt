@@ -78,7 +78,9 @@ data class Viewport3DRenderState(
     val activeWeightBoneId: String? = null,
     val weightPaintMode: Boolean = false,
     val weightBrushRadius: Float = 0.22f,
-    val rigPoseRevision: Long = 0L
+    val rigPoseRevision: Long = 0L,
+    val showUvSeams: Boolean = true,
+    val uvRevision: Long = 0L
 )
 
 @Composable
@@ -328,10 +330,15 @@ private fun ViewportEditAndOverlayCanvas(
             renderState.activeMode == Mode3D.RIGGING ||
             armatures.any { it.id in renderState.selectedObjectIds || it.armatureData?.xRayBones == true }
         )
-    val showEditOverlay = renderState.activeMode == Mode3D.EDIT &&
+    val showEditOverlay = (renderState.activeMode == Mode3D.EDIT || renderState.activeMode == Mode3D.UV_EDIT) &&
         (renderState.selectedVertices.isNotEmpty() || renderState.selectedEdges.isNotEmpty() || renderState.selectedFaces.isNotEmpty() ||
             renderState.scene.objects.any { it.id in renderState.selectedObjectIds && it.kind == ObjectKind3D.CURVE })
-    val needsOverlay = showEditOverlay || showArmatureOverlay || boxDragStart != null || sculptCursorPos != null || renderState.objectMoveMode
+    val activeUvSeamObj = if (renderState.showUvSeams && (renderState.activeMode == Mode3D.UV_EDIT || renderState.activeMode == Mode3D.EDIT)) {
+        renderState.scene.objects.firstOrNull {
+            it.id in renderState.selectedObjectIds && it.kind == ObjectKind3D.MESH && (it.uvData?.seamEdges?.isNotEmpty() == true)
+        }
+    } else null
+    val needsOverlay = showEditOverlay || activeUvSeamObj != null || showArmatureOverlay || boxDragStart != null || sculptCursorPos != null || renderState.objectMoveMode
 
     if (!needsOverlay) return
 
@@ -394,8 +401,8 @@ private fun ViewportEditAndOverlayCanvas(
         }
         val vpM = Math3D.multiply(projM, viewM)
 
-        if (showEditOverlay) {
-            val activeObj = renderState.scene.objects.firstOrNull { it.id in renderState.selectedObjectIds }
+        if (showEditOverlay || activeUvSeamObj != null) {
+            val activeObj = renderState.scene.objects.firstOrNull { it.id in renderState.selectedObjectIds } ?: activeUvSeamObj
             if (activeObj != null) {
                 val worldMap = HierarchyTransformResolver.resolveAll(renderState.scene.objects)
                 val wt = worldMap[activeObj.id]
@@ -413,6 +420,21 @@ private fun ViewportEditAndOverlayCanvas(
                 val mvp = Math3D.multiply(vpM, modelM)
 
                 val editable = EditableMesh.fromSceneObject(activeObj)
+                if (renderState.showUvSeams && activeObj.uvData?.seamEdges?.isNotEmpty() == true) {
+                    val seams = activeObj.uvData.seamEdges
+                    val maxDraw = min(seams.size, 1800)
+                    for (si in 0 until maxDraw) {
+                        val ek = seams[si]
+                        val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
+                        if (a in editable.vertices.indices && b in editable.vertices.indices) {
+                            val pa = Math3D.projectPoint(editable.vertices[a], mvp, w, h)
+                            val pb = Math3D.projectPoint(editable.vertices[b], mvp, w, h)
+                            if (pa != null && pb != null) {
+                                drawLine(Color(0xFFFF3D57), Offset(pa.first, pa.second), Offset(pb.first, pb.second), 3.6f)
+                            }
+                        }
+                    }
+                }
                 for (ek in renderState.selectedEdges) {
                     val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
                     if (a in editable.vertices.indices && b in editable.vertices.indices) {

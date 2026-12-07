@@ -112,7 +112,7 @@ object ColladaX3dAmf3mfCodec {
                     var stride = 0
                     var posOff = -1; var posKey = ""
                     var nrmOff = -1; var nrmKey = ""
-                    var uvOff = -1; var uvKey = ""
+                    val uvInputs = ArrayList<Triple<Int, Int, String>>() // (setIndex, offset, srcKey)
                     for (k in 0 until inputs.length) {
                         val inEl = inputs.item(k) as? Element ?: continue
                         val off = inEl.getAttribute("offset").toIntOrNull() ?: 0
@@ -123,13 +123,19 @@ object ColladaX3dAmf3mfCodec {
                         when (sem) {
                             "VERTEX", "POSITION" -> if (posOff < 0) { posOff = off; posKey = resolvedSrc }
                             "NORMAL" -> if (nrmOff < 0) { nrmOff = off; nrmKey = resolvedSrc }
-                            "TEXCOORD" -> if (uvOff < 0) { uvOff = off; uvKey = resolvedSrc }
+                            "TEXCOORD" -> {
+                                val setIdx = inEl.getAttribute("set").toIntOrNull() ?: uvInputs.size
+                                uvInputs += Triple(setIdx, off, resolvedSrc)
+                            }
                         }
                     }
+                    uvInputs.sortBy { it.first }
                     if (posOff < 0 || stride <= 0) continue
                     val srcPos = sources[posKey] ?: continue
                     val srcNrm = sources[nrmKey]
-                    val srcUv = sources[uvKey]
+                    val activeUvSources = uvInputs.mapNotNull { (setIdx, off, key) ->
+                        sources[key]?.let { arr -> Triple(setIdx, off, arr) }
+                    }
                     val rawIdx = el.getElementsByTagName("p").item(0)?.textContent?.let { parseIntList(it) } ?: continue
                     val vcounts = if (isPolylist) {
                         el.getElementsByTagName("vcount").item(0)?.textContent?.let { parseIntList(it) }
@@ -137,15 +143,20 @@ object ColladaX3dAmf3mfCodec {
 
                     val outPos = ArrayList<Float>()
                     val outNrm = if (srcNrm != null) ArrayList<Float>() else null
-                    val outUv = if (srcUv != null) ArrayList<Float>() else null
+                    val outUvs = Array(activeUvSources.size) { ArrayList<Float>() }
                     val outIdx = ArrayList<Int>()
                     val cache = HashMap<String, Int>()
 
                     fun internCorner(cBase: Int): Int {
                         val vi = rawIdx.getOrElse(cBase + posOff) { 0 }
                         val ni = if (nrmOff >= 0) rawIdx.getOrElse(cBase + nrmOff) { -1 } else -1
-                        val ti = if (uvOff >= 0) rawIdx.getOrElse(cBase + uvOff) { -1 } else -1
-                        return cache.getOrPut("$vi/$ni/$ti") {
+                        val key = if (activeUvSources.isEmpty()) "$vi/$ni" else buildString {
+                            append(vi).append('/').append(ni)
+                            for ((_, uOff, _) in activeUvSources) {
+                                append('/').append(rawIdx.getOrElse(cBase + uOff) { -1 })
+                            }
+                        }
+                        return cache.getOrPut(key) {
                             val idx = outPos.size / 3
                             outPos.add(srcPos.getOrElse(vi * 3) { 0f })
                             outPos.add(srcPos.getOrElse(vi * 3 + 1) { 0f })
@@ -155,9 +166,10 @@ object ColladaX3dAmf3mfCodec {
                                 outNrm.add(srcNrm.getOrElse(ni * 3 + 1) { 1f })
                                 outNrm.add(srcNrm.getOrElse(ni * 3 + 2) { 0f })
                             }
-                            if (outUv != null && srcUv != null) {
-                                outUv.add(srcUv.getOrElse(ti * 2) { 0f })
-                                outUv.add(srcUv.getOrElse(ti * 2 + 1) { 0f })
+                            activeUvSources.forEachIndexed { ui, (_, uOff, srcArr) ->
+                                val ti = rawIdx.getOrElse(cBase + uOff) { -1 }
+                                outUvs[ui].add(srcArr.getOrElse(ti * 2) { 0f })
+                                outUvs[ui].add(srcArr.getOrElse(ti * 2 + 1) { 0f })
                             }
                             idx
                         }
@@ -188,14 +200,21 @@ object ColladaX3dAmf3mfCodec {
 
                     if (outIdx.size >= 3) {
                         val matRef = el.getAttribute("material")
+                        val primaryUv = outUvs.firstOrNull()?.toFloatArray()
+                        val extraChannels = if (outUvs.size > 1) {
+                            (1 until outUvs.size).map { ci ->
+                                UniversalUvChannel("UVMap.$ci", ci, outUvs[ci].toFloatArray(), false)
+                            }
+                        } else emptyList()
                         meshes += UniversalMesh(
                             id = "dae_mesh_${meshes.size}",
                             name = gName,
                             positions = outPos.toFloatArray(),
                             normals = outNrm?.toFloatArray(),
-                            uvs = outUv?.toFloatArray(),
+                            uvs = primaryUv,
                             indices = outIdx.toIntArray(),
-                            materialIndex = matIdxById[matRef] ?: 0
+                            materialIndex = matIdxById[matRef] ?: 0,
+                            extraUvChannels = extraChannels
                         )
                     }
                 }
@@ -372,8 +391,20 @@ object ColladaX3dAmf3mfCodec {
             sb.appendLine("""    <geometry id="$gid" name="${escapeXml(mesh.name)}"><mesh>""")
             sb.appendLine("""      <source id="${gid}_pos"><float_array id="${gid}_pos_arr" count="${scaledPos.size}">${scaledPos.joinToString(" ")}</float_array>""")
             sb.appendLine("""        <technique_common><accessor source="#${gid}_pos_arr" count="${mesh.vertexCount}" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>""")
+            val uvSets = ArrayList<Pair<Int, FloatArray>>()
+            mesh.uvs?.takeIf { it.size == mesh.vertexCount * 2 }?.let { uvSets += 0 to it }
+            mesh.extraUvChannels.take(3).forEachIndexed { ei, ch ->
+                if (ch.uvs.size == mesh.vertexCount * 2) uvSets += (ei + 1) to ch.uvs
+            }
+            for ((setIdx, arr) in uvSets) {
+                sb.appendLine("""      <source id="${gid}_uv_$setIdx"><float_array id="${gid}_uv_${setIdx}_arr" count="${arr.size}">${arr.joinToString(" ")}</float_array>""")
+                sb.appendLine("""        <technique_common><accessor source="#${gid}_uv_${setIdx}_arr" count="${mesh.vertexCount}" stride="2"><param name="S" type="float"/><param name="T" type="float"/></accessor></technique_common></source>""")
+            }
             sb.appendLine("""      <vertices id="${gid}_verts"><input semantic="POSITION" source="#${gid}_pos"/></vertices>""")
-            sb.appendLine("""      <triangles count="${mesh.triangleCount}"><input semantic="VERTEX" source="#${gid}_verts" offset="0"/><p>${mesh.indices.joinToString(" ")}</p></triangles>""")
+            val uvInputsXml = uvSets.joinToString("") { (setIdx, _) ->
+                """<input semantic="TEXCOORD" source="#${gid}_uv_$setIdx" offset="0" set="$setIdx"/>"""
+            }
+            sb.appendLine("""      <triangles count="${mesh.triangleCount}"><input semantic="VERTEX" source="#${gid}_verts" offset="0"/>$uvInputsXml<p>${mesh.indices.joinToString(" ")}</p></triangles>""")
             sb.appendLine("""    </mesh></geometry>""")
         }
         sb.appendLine("""  </library_geometries>""")

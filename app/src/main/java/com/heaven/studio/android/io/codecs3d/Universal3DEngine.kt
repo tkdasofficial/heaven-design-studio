@@ -1,10 +1,12 @@
 package com.heaven.studio.android.io.codecs3d
 
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
 import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.rigging.BoneHierarchySolver
+import com.heaven.studio.android.engine3d.uv.UVImportExportAdapter
 import com.heaven.studio.android.io.*
 import java.util.UUID
 import kotlin.math.min
@@ -86,9 +88,15 @@ object Universal3DEngine {
         val hasRig = scene.skins.isNotEmpty() || scene.meshes.any { it.jointWeights != null }
         val hasConstraints = scene.skins.any { it.constraintsSummary.isNotEmpty() }
         val compat = inspectRigExportCompatibility(hasRig, scene.meshes.any { it.jointWeights != null }, hasConstraints, format)
+        val hasAnyUv = scene.meshes.any { it.uvs != null || it.extraUvChannels.isNotEmpty() }
+        val uvCompat = UVImportExportAdapter.inspectUvExportCompatibility(format, scene)
         return rawOut.copy(
-            warnings = (rawOut.warnings + if (hasRig) compat.warnings else emptyList()).distinct(),
-            rigCompatibilityReport = compat
+            warnings = (rawOut.warnings +
+                (if (hasRig) compat.warnings else emptyList()) +
+                (if (hasAnyUv && (!uvCompat.supportsUvs || uvCompat.warnings.isNotEmpty())) uvCompat.warnings else emptyList())
+                ).distinct(),
+            rigCompatibilityReport = compat,
+            uvCompatibilityReport = uvCompat
         )
     }
 
@@ -295,6 +303,9 @@ object Universal3DEngine {
                         val objId = if (subIdx == 0) node.id else "${node.id}_m$meshIdx"
                         val matId = materials.getOrNull(um.materialIndex)?.id ?: materials.first().id
                         val binding = buildImportedBinding(um, custom, node.skinIndex)
+                        val importedUv = if (um.uvs != null || um.extraUvChannels.isNotEmpty()) {
+                            UVImportExportAdapter.reconstructMeshUvDataFromImport(um, EditableMesh.fromCustomMeshData(custom))
+                        } else null
                         val obj = SceneObject3D(
                             id = objId,
                             name = if (node.meshIndices.size > 1) um.name else node.name,
@@ -309,7 +320,8 @@ object Universal3DEngine {
                                 node.scale[0], node.scale[1], node.scale[2]
                             ),
                             customMesh = custom,
-                            rigBinding = binding
+                            rigBinding = binding,
+                            uvData = importedUv
                         )
                         objects += obj
                         meshIndexToObject[meshIdx] = obj
@@ -321,13 +333,17 @@ object Universal3DEngine {
                 val custom = toCustomMeshData(um, scene.sourceFormat, centerX, centerY, centerZ, normScale)
                 val matId = materials.getOrNull(um.materialIndex)?.id ?: materials.first().id
                 val binding = buildImportedBinding(um, custom, null)
+                val importedUv = if (um.uvs != null || um.extraUvChannels.isNotEmpty()) {
+                    UVImportExportAdapter.reconstructMeshUvDataFromImport(um, EditableMesh.fromCustomMeshData(custom))
+                } else null
                 objects += SceneObject3D(
                     id = "obj_imp_$idx",
                     name = um.name.ifBlank { "Mesh_${idx + 1}" },
                     kind = ObjectKind3D.MESH,
                     materialId = matId,
                     customMesh = custom,
-                    rigBinding = binding
+                    rigBinding = binding,
+                    uvData = importedUv
                 )
             }
         }
@@ -631,6 +647,77 @@ object Universal3DEngine {
             }
             i += 3
         }
+        // If Phase 4 per-face-corner uvData exists and matches base mesh topology, expand seam corners
+        // ONLY in the exported buffers (preserving Phase 3 joint weights & all UV channels).
+        val uvData = obj.uvData
+        val expanded = if (uvData != null && uvData.maps.isNotEmpty()) {
+            val baseMesh = EditableMesh.fromSceneObject(obj)
+            val activeFaceMatch = uvData.activeMap?.faceCount == baseMesh.faces.size && baseMesh.faces.isNotEmpty()
+            if (activeFaceMatch && baseMesh.vertices.size == vCount) {
+                UVImportExportAdapter.expandMeshForCornerAccurateExport(
+                    mesh = baseMesh,
+                    uvData = uvData,
+                    positions = outVerts,
+                    normals = outNorms,
+                    colors = localCols,
+                    jointIndices = jointIndices,
+                    jointWeights = jointWeights
+                )
+            } else if (activeFaceMatch && jointIndices == null && baseMesh.vertices.isNotEmpty()) {
+                val bmPos = FloatArray(baseMesh.vertices.size * 3)
+                val bmNorm = FloatArray(baseMesh.vertices.size * 3)
+                val accNx = FloatArray(baseMesh.vertices.size)
+                val accNy = FloatArray(baseMesh.vertices.size)
+                val accNz = FloatArray(baseMesh.vertices.size)
+                for (fi in baseMesh.faces.indices) {
+                    val fn = baseMesh.faceNormal(fi)
+                    for (vi in baseMesh.faces[fi]) {
+                        if (vi in accNx.indices) {
+                            accNx[vi] += fn.x; accNy[vi] += fn.y; accNz[vi] += fn.z
+                        }
+                    }
+                }
+                for (vi in baseMesh.vertices.indices) {
+                    val v = baseMesh.vertices[vi]
+                    val wp = BoneHierarchySolver.transformPoint(wm, v.x, v.y, v.z)
+                    bmPos[vi * 3] = wp.x; bmPos[vi * 3 + 1] = wp.y; bmPos[vi * 3 + 2] = wp.z
+                    val sn = Vec3(accNx[vi], accNy[vi], accNz[vi]).let { n ->
+                        if (n.x == 0f && n.y == 0f && n.z == 0f) Vec3(0f, 1f, 0f) else n.normalized()
+                    }
+                    val wn = BoneHierarchySolver.transformDir(wm, sn.x, sn.y, sn.z).normalized()
+                    bmNorm[vi * 3] = wn.x; bmNorm[vi * 3 + 1] = wn.y; bmNorm[vi * 3 + 2] = wn.z
+                }
+                UVImportExportAdapter.expandMeshForCornerAccurateExport(
+                    mesh = baseMesh,
+                    uvData = uvData,
+                    positions = bmPos,
+                    normals = bmNorm,
+                    colors = null,
+                    jointIndices = null,
+                    jointWeights = null
+                )
+            } else null
+        } else null
+
+        if (expanded != null) {
+            return UniversalMesh(
+                id = obj.id,
+                name = obj.name,
+                positions = expanded.positions,
+                normals = expanded.normals,
+                uvs = expanded.primaryUvs,
+                colors = expanded.colors,
+                indices = expanded.indices,
+                materialIndex = matIndex,
+                doubleSided = custom?.doubleSided ?: false,
+                jointIndices = expanded.jointIndices,
+                jointWeights = expanded.jointWeights,
+                uvChannelName = expanded.primaryChannelName,
+                extraUvChannels = expanded.extraChannels,
+                uvSeams = expanded.seamEdges
+            )
+        }
+
         return UniversalMesh(
             id = obj.id,
             name = obj.name,

@@ -33,6 +33,7 @@ import com.heaven.studio.android.engine3d.OfflineReconstructionEngine
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
 import com.heaven.studio.android.engine3d.ProceduralGeometryEngine
 import com.heaven.studio.android.engine3d.RetopologyEngine
+import com.heaven.studio.android.engine3d.uv.*
 import com.heaven.studio.android.engine3d.SculptEngine
 import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.Vec3d
@@ -146,7 +147,30 @@ data class Workspace3DUiState(
     val pendingSkeletonPreviousArm: SceneObject3D? = null,
     val rigJobActive: Boolean = false,
     val rigJobMessage: String = "",
-    val rigJobProgress: Float = 0f
+    val rigJobProgress: Float = 0f,
+    // Phase 4: Professional UV Mapping, Unwrapping & Editing Engine State
+    val uvWorkflowMode: UvWorkflowMode = UvWorkflowMode.AUTOMATIC,
+    val uvEditorLayoutMode: UvEditorLayoutMode = UvEditorLayoutMode.SPLIT,
+    val uvSelection: UvSelectionState = UvSelectionState(),
+    val uvTransformTool: UvTransformTool = UvTransformTool.SELECT,
+    val uvOverlayMode: UvOverlayMode = UvOverlayMode.CHECKER,
+    val uvSnapToGrid: Boolean = false,
+    val uvGridSubdivisions: Int = 16,
+    val uvSnapToPixels: Boolean = false,
+    val uvSymmetryEnabled: Boolean = false,
+    val uvSymmetryAxis: UvSymmetryAxis = UvSymmetryAxis.X,
+    val uvUnwrapMethod: UvUnwrapMethod = UvUnwrapMethod.SMART_UV_PROJECT,
+    val smartUvSettings: SmartUvSettings = SmartUvSettings(),
+    val uvProjectionSettings: UvProjectionSettings = UvProjectionSettings(),
+    val uvPackingSettings: UvPackingSettings = UvPackingSettings(),
+    val showSeamsIn3D: Boolean = true,
+    val uvPreviewBeforeApply: Boolean = false,
+    val lastUvValidationReport: UvValidationReport? = null,
+    val pendingUvPreview: UvPreviewSnapshot? = null,
+    val uvJobActive: Boolean = false,
+    val uvJobMessage: String = "",
+    val uvJobProgress: Float = 0f,
+    val uvRevision: Long = 0L
 ) {
     val currentLeftPage: LeftPanelPage3D get() = leftNavStack.lastOrNull() ?: LeftPanelPage3D.MAIN_MENU
     val currentRightPage: RightPanelPage3D get() = rightNavStack.lastOrNull() ?: RightPanelPage3D.MAIN_MENU
@@ -211,6 +235,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     private var aiCreateJob: Job? = null
     private var openProjectJob: Job? = null
     private var rigBackgroundJob: Job? = null
+    private var uvBackgroundJob: Job? = null
     private var continuousUndoArmed = false
 
     fun updateWorldTelemetry(telemetry: WorldRenderTelemetry) {
@@ -1280,6 +1305,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _ui3D.update {
             val nextOp = when (mode) {
                 Mode3D.EDIT -> BottomOp3D.EXTRUDE
+                Mode3D.UV_EDIT -> BottomOp3D.SELECT
                 Mode3D.SKELETON -> BottomOp3D.SELECT
                 Mode3D.RIGGING -> BottomOp3D.SELECT
                 Mode3D.OBJECT -> if (it.activeBottomOp == BottomOp3D.EXTRUDE || it.activeBottomOp == BottomOp3D.INSET || it.activeBottomOp == BottomOp3D.BEVEL) BottomOp3D.SELECT else it.activeBottomOp
@@ -1289,9 +1315,13 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 mode = mode,
                 activeBottomOp = nextOp,
+                editSelectionMode = if (mode == Mode3D.UV_EDIT) EditSelectionMode.EDGE else it.editSelectionMode,
                 weightHeatmapEnabled = nextHeatmap,
                 weightPaintMode = if (mode == Mode3D.RIGGING) it.weightPaintMode else false
             )
+        }
+        if (mode == Mode3D.UV_EDIT) {
+            ensureActiveMeshHasUvData()
         }
         syncRigRegistryNow()
         _shell.update { it.copy(statusHint = "${mode.label} Mode") }
@@ -1571,6 +1601,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     obj, scene.objects, cam, origin, maxDist, dxPx, dyPx, viewW, viewH, ui
                 ) ?: return
                 updateObjectById3D(obj.id, "Edit Transform", isContinuous = true) { updated }
+            }
+            Mode3D.UV_EDIT -> {
+                // Dragging directly on the 3D pane in UV Edit mode orbits camera cleanly; UV drag edits live in UvEditorPane
             }
             Mode3D.OBJECT, Mode3D.ANIMATE -> {
                 if (!ui.objectMoveMode && ui.transformTool == TransformTool3D.SELECT) return
@@ -2257,14 +2290,23 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 em
             }
             val combined = MeshEditingEngine.mergeMeshes(transformedParts)
+            val mergedUv = UVMeshIntegration.mergeUvDataForJoin(
+                targets.mapIndexed { idx, part -> transformedParts[idx] to part.uvData },
+                combined
+            )
+            val combinedCustomBase = combined.toCustomMeshData("joined_${UUID.randomUUID().toString().take(6)}")
+            val combinedCustom = mergedUv?.activeMap?.let {
+                combinedCustomBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(combined, it))
+            } ?: combinedCustomBase
             val snapshots = targets.map { ProjectJsonCodec.encodeSceneObjectJson(it) }
             val joinedObj = anchor.copy(
                 id = "joined_${UUID.randomUUID().toString().take(8)}",
                 name = "${anchor.name} +${targets.size - 1}",
                 primitiveType = null,
-                customMesh = combined.toCustomMeshData("joined_${UUID.randomUUID().toString().take(6)}"),
+                customMesh = combinedCustom,
                 isCompoundGroup = true,
-                joinedSourceSnapshots = snapshots
+                joinedSourceSnapshots = snapshots,
+                uvData = mergedUv
             )
             mutateProject(statusMsg = "Joined ${targets.size} meshes (non-destructive snapshots saved)") { doc ->
                 doc.copy(state3D = doc.state3D.copy(
@@ -2275,11 +2317,20 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             val meshes = targets.map { EditableMesh.fromSceneObject(it) }
             val merged = MeshEditingEngine.mergeMeshes(meshes)
+            val mergedUv = UVMeshIntegration.mergeUvDataForJoin(
+                targets.mapIndexed { idx, part -> meshes[idx] to part.uvData },
+                merged
+            )
+            val mergedCustomBase = merged.toCustomMeshData("merged_${UUID.randomUUID().toString().take(6)}")
+            val mergedCustom = mergedUv?.activeMap?.let {
+                mergedCustomBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(merged, it))
+            } ?: mergedCustomBase
             val anchor = targets.first().copy(
                 id = "merged_${UUID.randomUUID().toString().take(8)}",
                 name = "${targets.first().name} Merged",
                 primitiveType = null,
-                customMesh = merged.toCustomMeshData("merged_${UUID.randomUUID().toString().take(6)}")
+                customMesh = mergedCustom,
+                uvData = mergedUv
             )
             mutateProject(statusMsg = "Merged ${targets.size} meshes") { doc ->
                 doc.copy(state3D = doc.state3D.copy(
@@ -4014,6 +4065,667 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         return Universal3DEngine.inspectRigExportCompatibility(formatId, scene)
     }
 
+    // ==================== PHASE 4: UV MAPPING, UNWRAPPING & EDITING ====================
+
+    fun resolveActiveUvMeshObject(): SceneObject3D? {
+        val scene = _shell.value.project?.state3D ?: return null
+        return Workspace3DUvController.resolveTargetMeshObject(scene, _ui3D.value)
+    }
+
+    fun ensureActiveMeshHasUvData() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        if (obj.uvData != null && obj.uvData.maps.isNotEmpty()) return
+        val initialized = Workspace3DUvController.ensureObjectUvInitialized(obj)
+        if (initialized != obj) {
+            _shell.update { st ->
+                val proj = st.project ?: return@update st
+                st.copy(
+                    project = proj.copy(
+                        state3D = proj.state3D.copy(
+                            objects = proj.state3D.objects.map { if (it.id == obj.id) initialized else it }
+                        )
+                    )
+                )
+            }
+            _ui3D.update { it.copy(uvRevision = it.uvRevision + 1) }
+            _renderTick.value++
+        }
+    }
+
+    fun setUvWorkflowMode(mode: UvWorkflowMode) = _ui3D.update { it.copy(uvWorkflowMode = mode) }
+    fun setUvEditorLayoutMode(layout: UvEditorLayoutMode) = _ui3D.update { it.copy(uvEditorLayoutMode = layout) }
+    fun setUvSelectionMode(mode: UvSelectionMode) = _ui3D.update { it.copy(uvSelection = it.uvSelection.copy(mode = mode)) }
+    fun setUvTransformTool(tool: UvTransformTool) = _ui3D.update { it.copy(uvTransformTool = tool) }
+    fun setUvOverlayMode(mode: UvOverlayMode) = _ui3D.update { it.copy(uvOverlayMode = mode) }
+    fun cycleUvOverlayMode() = _ui3D.update { st ->
+        val entries = UvOverlayMode.entries
+        st.copy(uvOverlayMode = entries[(entries.indexOf(st.uvOverlayMode) + 1) % entries.size])
+    }
+    fun setUvSnapToGrid(enabled: Boolean) = _ui3D.update { it.copy(uvSnapToGrid = enabled) }
+    fun setUvGridSubdivisions(subs: Int) = _ui3D.update { it.copy(uvGridSubdivisions = subs.coerceIn(4, 32)) }
+    fun setUvSnapToPixels(enabled: Boolean) = _ui3D.update { it.copy(uvSnapToPixels = enabled) }
+    fun setUvSymmetry(enabled: Boolean, axis: UvSymmetryAxis = _ui3D.value.uvSymmetryAxis) =
+        _ui3D.update { it.copy(uvSymmetryEnabled = enabled, uvSymmetryAxis = axis) }
+    fun setShowSeamsIn3D(show: Boolean) {
+        _ui3D.update { it.copy(showSeamsIn3D = show, uvRevision = it.uvRevision + 1) }
+        _renderTick.value++
+    }
+    fun setUvPreviewBeforeApply(enabled: Boolean) = _ui3D.update { it.copy(uvPreviewBeforeApply = enabled) }
+    fun setUvUnwrapMethod(method: UvUnwrapMethod) = _ui3D.update { it.copy(uvUnwrapMethod = method) }
+    fun updateSmartUvSettings(block: (SmartUvSettings) -> SmartUvSettings) =
+        _ui3D.update { it.copy(smartUvSettings = block(it.smartUvSettings)) }
+    fun updateUvProjectionSettings(block: (UvProjectionSettings) -> UvProjectionSettings) =
+        _ui3D.update { it.copy(uvProjectionSettings = block(it.uvProjectionSettings)) }
+    fun updateUvPackingSettings(block: (UvPackingSettings) -> UvPackingSettings) =
+        _ui3D.update { it.copy(uvPackingSettings = block(it.uvPackingSettings)) }
+
+    fun cancelActiveUvJob() {
+        uvBackgroundJob?.cancel()
+        uvBackgroundJob = null
+        _ui3D.update { it.copy(uvJobActive = false, uvJobMessage = "", uvJobProgress = 0f) }
+        _shell.update { it.copy(statusHint = "UV task cancelled") }
+    }
+
+    private fun commitUvOutcome(outcome: UvOperationOutcome, isContinuous: Boolean = false) {
+        updateObjectById3D(outcome.updatedObject.id, outcome.statusMessage, isContinuous = isContinuous) { outcome.updatedObject }
+        _ui3D.update { st ->
+            st.copy(
+                uvSelection = outcome.nextSelection ?: st.uvSelection,
+                lastUvValidationReport = outcome.report ?: st.lastUvValidationReport,
+                uvRevision = st.uvRevision + 1
+            )
+        }
+    }
+
+    fun runUvUnwrap(
+        method: UvUnwrapMethod = _ui3D.value.uvUnwrapMethod,
+        selectedFacesOnly: Boolean = false,
+        asPreview: Boolean = _ui3D.value.uvPreviewBeforeApply,
+        synchronous: Boolean = false
+    ) {
+        val obj = resolveActiveUvMeshObject() ?: run {
+            _shell.update { it.copy(statusHint = "Select a 3D mesh first") }
+            return
+        }
+        val ui = _ui3D.value
+        val cam = _liveCamera3D.value
+        val targetFaces = if (selectedFacesOnly) {
+            val meshFaces = ui.selectedFaces
+            val uvFaces = obj.uvData?.activeMap?.let { UVSelectionSystem.resolveSelectedFaces(it, ui.uvSelection) }.orEmpty()
+            (meshFaces + uvFaces).takeIf { it.isNotEmpty() }
+        } else null
+
+        if (synchronous || (obj.customMesh?.triangleCount ?: 0) <= 2500) {
+            if (asPreview) {
+                val snap = Workspace3DUvController.buildUnwrapPreview(
+                    obj, method, ui.smartUvSettings, ui.uvProjectionSettings, ui.uvPackingSettings, cam, targetFaces
+                )
+                _ui3D.update { it.copy(pendingUvPreview = snap, uvRevision = it.uvRevision + 1) }
+                _shell.update { it.copy(statusHint = "Previewing ${method.shortLabel} (${snap.islandCount} islands)") }
+            } else {
+                val outcome = Workspace3DUvController.runUnwrap(
+                    obj, method, ui.smartUvSettings, ui.uvProjectionSettings, ui.uvPackingSettings, cam, targetFaces
+                )
+                _ui3D.update { it.copy(pendingUvPreview = null) }
+                commitUvOutcome(outcome)
+            }
+            return
+        }
+
+        uvBackgroundJob?.cancel()
+        _ui3D.update { it.copy(uvJobActive = true, uvJobMessage = "Unwrapping (${method.shortLabel})…", uvJobProgress = 0.08f) }
+        uvBackgroundJob = viewModelScope.launch(Dispatchers.Default) {
+            val progressCb: (Float, String) -> Unit = { p, msg ->
+                _ui3D.update { it.copy(uvJobProgress = p.coerceIn(0f, 1f), uvJobMessage = msg) }
+            }
+            if (asPreview) {
+                val snap = Workspace3DUvController.buildUnwrapPreview(
+                    obj, method, ui.smartUvSettings, ui.uvProjectionSettings, ui.uvPackingSettings, cam, targetFaces, progressCb
+                )
+                _ui3D.update { it.copy(pendingUvPreview = snap, uvJobActive = false, uvJobProgress = 1f, uvRevision = it.uvRevision + 1) }
+                _shell.update { it.copy(statusHint = "Previewing ${method.shortLabel} (${snap.islandCount} islands)") }
+            } else {
+                val outcome = Workspace3DUvController.runUnwrap(
+                    obj, method, ui.smartUvSettings, ui.uvProjectionSettings, ui.uvPackingSettings, cam, targetFaces, progressCb
+                )
+                _ui3D.update { it.copy(pendingUvPreview = null, uvJobActive = false, uvJobProgress = 1f) }
+                commitUvOutcome(outcome)
+            }
+        }
+    }
+
+    fun confirmUvPreview() {
+        val snap = _ui3D.value.pendingUvPreview ?: return
+        val scene = _shell.value.project?.state3D ?: return
+        val obj = scene.objects.firstOrNull { it.id == snap.objectId } ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val applied = UVRiggingCompatibility.applyUvSafelyToRiggedObject(obj, mesh, snap.previewUvData)
+        _ui3D.update { it.copy(pendingUvPreview = null) }
+        commitUvOutcome(UvOperationOutcome(applied, statusMessage = "Applied UV preview: ${snap.label} (${snap.islandCount} islands)"))
+    }
+
+    fun discardUvPreview() {
+        if (_ui3D.value.pendingUvPreview == null) return
+        _ui3D.update { it.copy(pendingUvPreview = null, uvRevision = it.uvRevision + 1) }
+        _shell.update { it.copy(statusHint = "Discarded UV preview") }
+    }
+
+    fun applyUvSpecializedPreset(preset: UvSpecializedPreset) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val outcome = Workspace3DUvController.applySpecializedPreset(obj, preset)
+        _ui3D.update { it.copy(pendingUvPreview = null) }
+        commitUvOutcome(outcome)
+    }
+
+    // UV Map CRUD
+    fun createUvMap(name: String? = null, purpose: UvMapPurpose = UvMapPurpose.MATERIAL, resolution: Int = _ui3D.value.smartUvSettings.resolution) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.createUvMap(obj, name, purpose, resolution))
+    }
+
+    fun renameUvMap(mapId: String, newName: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.renameUvMap(obj, mapId, newName))
+    }
+
+    fun duplicateUvMap(mapId: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.duplicateUvMap(obj, mapId))
+    }
+
+    fun deleteUvMap(mapId: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.deleteUvMap(obj, mapId))
+    }
+
+    fun setActiveUvMap(mapId: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.setActiveUvMap(obj, mapId))
+    }
+
+    fun toggleUvMapVisibility(mapId: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.toggleUvMapVisibility(obj, mapId))
+    }
+
+    fun setActiveUvMapResolution(resolution: Int) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val data = UVMappingEngine.ensureUvData(mesh, obj.uvData)
+        val activeId = data.activeMap?.id ?: return
+        val next = UVMappingEngine.setMapResolution(mesh, data, activeId, resolution, resolution)
+        commitUvOutcome(UvOperationOutcome(UVRiggingCompatibility.applyUvSafelyToRiggedObject(obj, mesh, next), statusMessage = "UV resolution set to ${resolution}px"))
+    }
+
+    fun updateUvBakePrepSettings(bakeMarginPx: Int? = null, previewLabel: String? = null, targetTd: Float? = null) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        var data = UVMappingEngine.ensureUvData(mesh, obj.uvData)
+        if (bakeMarginPx != null) data = data.copy(bakeMarginPx = bakeMarginPx.coerceIn(0, 64))
+        if (targetTd != null) data = data.copy(targetTexelDensity = targetTd.coerceIn(16f, 8192f))
+        if (previewLabel != null && data.activeMap != null) {
+            data = UVMappingEngine.setPreviewTextureLabel(data, data.activeMap!!.id, previewLabel)
+        }
+        commitUvOutcome(UvOperationOutcome(UVRiggingCompatibility.applyUvSafelyToRiggedObject(obj, mesh, data), statusMessage = "Updated UV texture prep settings"))
+    }
+
+    // Seam management
+    fun markSelectedEdgesAsSeams() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val edges = ui.selectedEdges.ifEmpty {
+            // Also resolve from selected faces boundary or UV edge selection
+            val fromFaces = MeshSelectionSet(ui.selectedVertices, ui.selectedEdges, ui.selectedFaces)
+                .resolvedEdges(mesh, ui.editSelectionMode)
+            fromFaces.ifEmpty {
+                obj.uvData?.activeMap?.let { UVSelectionSystem.syncToMeshSelection(mesh, it, ui.uvSelection).second }.orEmpty()
+            }
+        }
+        if (edges.isEmpty()) {
+            _shell.update { it.copy(statusHint = "Select 3D or UV edges first to mark seams") }
+            return
+        }
+        commitUvOutcome(Workspace3DUvController.markOrClearSeams(obj, edges, clear = false, ui.uvSymmetryEnabled, ui.uvSymmetryAxis))
+    }
+
+    fun clearSelectedEdgeSeams() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val edges = ui.selectedEdges.ifEmpty {
+            obj.uvData?.activeMap?.let { UVSelectionSystem.syncToMeshSelection(mesh, it, ui.uvSelection).second }.orEmpty()
+        }
+        if (edges.isEmpty()) {
+            _shell.update { it.copy(statusHint = "Select seam edges to clear") }
+            return
+        }
+        commitUvOutcome(Workspace3DUvController.markOrClearSeams(obj, edges, clear = true, ui.uvSymmetryEnabled, ui.uvSymmetryAxis))
+    }
+
+    fun clearAllUvSeams() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(Workspace3DUvController.clearAllSeams(obj))
+    }
+
+    fun autoSuggestUvSeams() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        commitUvOutcome(
+            Workspace3DUvController.autoSuggestSeams(
+                obj, ui.smartUvSettings.angleThresholdDeg, ui.smartUvSettings.seamSensitivity, ui.uvSymmetryEnabled
+            )
+        )
+    }
+
+    fun selectAllUvSeamsIn3D() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val seams = obj.uvData?.seamSet().orEmpty()
+        _ui3D.update { it.copy(selectedEdges = seams, editSelectionMode = EditSelectionMode.EDGE) }
+        _shell.update { it.copy(statusHint = "Selected ${seams.size} UV seam edge(s)") }
+        _renderTick.value++
+    }
+
+    fun selectUvSeamLoopsIn3D() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val data = UVMappingEngine.ensureUvData(mesh, obj.uvData)
+        val loop = SeamManagementSystem.selectSeamLoops(mesh, data, _ui3D.value.selectedEdges, followGeometryLoop = true)
+        _ui3D.update { it.copy(selectedEdges = loop, editSelectionMode = EditSelectionMode.EDGE) }
+        _shell.update { it.copy(statusHint = "Selected seam loop (${loop.size} edges)") }
+        _renderTick.value++
+    }
+
+    // UV 2D Selection actions
+    fun tapSelectUv(u: Float, v: Float, hitRadiusUv: Float, additive: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val map = _ui3D.value.pendingUvPreview?.previewUvData?.activeMap ?: obj.uvData?.activeMap ?: return
+        val next = UVSelectionSystem.pickTap(map, u, v, hitRadiusUv, _ui3D.value.uvSelection, additive)
+        _ui3D.update { it.copy(uvSelection = next) }
+    }
+
+    fun boxSelectUv(u0: Float, v0: Float, u1: Float, v1: Float, additive: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val map = obj.uvData?.activeMap ?: return
+        val next = UVSelectionSystem.boxSelect(map, u0, v0, u1, v1, _ui3D.value.uvSelection, additive)
+        _ui3D.update { it.copy(uvSelection = next) }
+    }
+
+    fun lassoSelectUv(poly: List<Pair<Float, Float>>, additive: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val map = obj.uvData?.activeMap ?: return
+        val next = UVSelectionSystem.lassoSelect(map, poly, _ui3D.value.uvSelection, additive)
+        _ui3D.update { it.copy(uvSelection = next) }
+    }
+
+    fun selectAllUvs() {
+        val map = resolveActiveUvMeshObject()?.uvData?.activeMap ?: return
+        _ui3D.update { it.copy(uvSelection = UVSelectionSystem.selectAll(map, it.uvSelection.mode)) }
+    }
+
+    fun clearUvSelection() {
+        _ui3D.update { it.copy(uvSelection = UVSelectionSystem.clearSelection(it.uvSelection.mode)) }
+    }
+
+    fun invertUvSelection() {
+        val map = resolveActiveUvMeshObject()?.uvData?.activeMap ?: return
+        _ui3D.update { it.copy(uvSelection = UVSelectionSystem.invertSelection(map, it.uvSelection)) }
+    }
+
+    fun selectUvSmart(kind: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val mesh = EditableMesh.fromSceneObject(obj)
+        val map = UVMappingEngine.ensureUvData(mesh, obj.uvData).activeMap ?: return
+        val next = when (kind) {
+            "linked" -> UVSelectionSystem.selectLinkedUvs(map, _ui3D.value.uvSelection)
+            "overlapping" -> UVSelectionSystem.selectOverlappingUvs(mesh, map, includeIntentional = false)
+            "pinned" -> UVSelectionSystem.selectPinnedUvs(map)
+            "distorted" -> UVSelectionSystem.selectDistortedUvs(mesh, map)
+            "oob" -> UVSelectionSystem.selectOutOfBoundsUvs(map)
+            "boundaries" -> UVSelectionSystem.selectBoundaryUvs(map)
+            else -> _ui3D.value.uvSelection
+        }
+        _ui3D.update { it.copy(uvSelection = next) }
+        val cnt = maxOf(next.selectedUvVertices.size, next.selectedUvEdges.size, next.selectedFaces.size, next.selectedIslandIds.size)
+        _shell.update { it.copy(statusHint = "Selected $cnt $kind UV element(s)") }
+    }
+
+    fun selectUvIslandById(islandId: String, additive: Boolean = false) {
+        _ui3D.update { st ->
+            val cur = if (additive) st.uvSelection.selectedIslandIds else emptySet()
+            val next = if (additive && islandId in cur) cur - islandId else cur + islandId
+            st.copy(uvSelection = UvSelectionState(mode = UvSelectionMode.ISLAND, selectedIslandIds = next))
+        }
+    }
+
+    fun selectUvValidationIssue(issue: UvValidationIssue) {
+        val sel = when {
+            issue.affectedFaces.isNotEmpty() -> UvSelectionState(UvSelectionMode.FACE, selectedFaces = issue.affectedFaces)
+            issue.affectedIslandIds.isNotEmpty() -> UvSelectionState(UvSelectionMode.ISLAND, selectedIslandIds = issue.affectedIslandIds)
+            issue.affectedUvVertices.isNotEmpty() -> UvSelectionState(UvSelectionMode.VERTEX, selectedUvVertices = issue.affectedUvVertices)
+            else -> return
+        }
+        _ui3D.update { it.copy(uvSelection = sel) }
+        _shell.update { it.copy(statusHint = "Highlighted: ${issue.title}") }
+    }
+
+    // Manual UV Transform, Pin, Relax, Optimize, Straighten, Symmetry, Island Ops
+    fun dragTransformUv(du: Float, dv: Float, tool: UvTransformTool) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        val outcome = Workspace3DUvController.transformActiveMap(obj, "${tool.label} UVs") { mesh, map ->
+            val verts = UVSelectionSystem.resolveSelectedUvVertices(map, ui.uvSelection)
+            when (tool) {
+                UvTransformTool.MOVE -> {
+                    if (ui.uvSymmetryEnabled && verts.isNotEmpty()) {
+                        UVSymmetrySystem.applySymmetricalMove(mesh, map, verts, du, dv, ui.uvSymmetryAxis)
+                    } else {
+                        UVTransformTools.moveUvs(mesh, map, verts, du, dv)
+                    }
+                }
+                UvTransformTool.ROTATE -> UVTransformTools.rotateUvs(mesh, map, verts, angleDeg = (du - dv) * 180f)
+                UvTransformTool.SCALE -> {
+                    val f = (1f + (du + dv) * 1.8f).coerceIn(0.25f, 4f)
+                    UVTransformTools.scaleUvs(mesh, map, verts, f, f)
+                }
+                else -> map
+            }
+        }
+        commitUvOutcome(outcome, isContinuous = true)
+    }
+
+    fun finishDragTransformUv() {
+        val obj = resolveActiveUvMeshObject()
+        val ui = _ui3D.value
+        if (obj != null && (ui.uvSnapToGrid || ui.uvSnapToPixels)) {
+            val outcome = Workspace3DUvController.transformActiveMap(obj, "Snap UVs") { mesh, map ->
+                val verts = UVSelectionSystem.resolveSelectedUvVertices(map, ui.uvSelection)
+                var m = map
+                if (ui.uvSnapToGrid) m = UVTransformTools.snapToGrid(mesh, m, verts, ui.uvGridSubdivisions)
+                if (ui.uvSnapToPixels) m = UVTransformTools.snapToPixels(mesh, m, verts, m.textureWidth, m.textureHeight)
+                m
+            }
+            commitUvOutcome(outcome, isContinuous = true)
+        }
+        finishInteractiveEdit3D()
+    }
+
+    fun applyUvNumericTransform(transform: UvNumericTransform) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Numeric UV Transform") { mesh, map ->
+                val verts = UVSelectionSystem.resolveSelectedUvVertices(map, ui.uvSelection)
+                UVTransformTools.applyNumericTransform(mesh, map, verts, transform, useSelectionCentroid = true)
+            }
+        )
+    }
+
+    fun mirrorSelectedUvs(horizontal: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, if (horizontal) "Mirror UVs H" else "Mirror UVs V") { mesh, map ->
+                UVTransformTools.mirrorUvs(mesh, map, UVSelectionSystem.resolveSelectedUvVertices(map, sel), horizontal)
+            }
+        )
+    }
+
+    fun flipSelectedUvIslands(horizontal: Boolean = true) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Flip UV Island(s)") { mesh, map ->
+                UVTransformTools.flipIslands(mesh, map, UVSelectionSystem.resolveSelectedIslands(map, sel), horizontal)
+            }
+        )
+    }
+
+    fun alignUvIslands(mode: UvAlignMode) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, mode.label) { mesh, map ->
+                UVTransformTools.alignOrDistributeIslands(mesh, map, UVSelectionSystem.resolveSelectedIslands(map, sel), mode)
+            }
+        )
+    }
+
+    fun pinOrUnpinSelectedUvs(pin: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, if (pin) "Pin UVs" else "Unpin UVs") { _, map ->
+                val verts = UVSelectionSystem.resolveSelectedUvVertices(map, sel)
+                if (pin) UVTransformTools.pinVertices(map, verts) else UVTransformTools.unpinVertices(map, verts)
+            }
+        )
+    }
+
+    fun relaxSelectedUvs(iterations: Int = 8) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Relax UVs") { mesh, map ->
+                UVTransformTools.relaxUvs(mesh, map, UVSelectionSystem.resolveSelectedUvVertices(map, sel), iterations, 0.42f)
+            }
+        )
+    }
+
+    fun optimizeSelectedUvs() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Optimize UV Stretch") { mesh, map ->
+                UVTransformTools.optimizeUvs(mesh, map, UVSelectionSystem.resolveSelectedUvVertices(map, sel), iterations = 10)
+            }
+        )
+    }
+
+    fun snapSelectedUvsNow(toPixels: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, if (toPixels) "Snap UVs to Pixels" else "Snap UVs to Grid") { mesh, map ->
+                val verts = UVSelectionSystem.resolveSelectedUvVertices(map, ui.uvSelection)
+                if (toPixels) UVTransformTools.snapToPixels(mesh, map, verts)
+                else UVTransformTools.snapToGrid(mesh, map, verts, ui.uvGridSubdivisions)
+            }
+        )
+    }
+
+    fun straightenSelectedUvs(wholeIslandBoundary: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, if (wholeIslandBoundary) "Straighten Island Bounds" else "Straighten UV Edges") { mesh, map ->
+                if (wholeIslandBoundary) {
+                    UVIslandManager.straightenIslandBoundaries(mesh, map, UVSelectionSystem.resolveSelectedIslands(map, sel))
+                } else {
+                    UVIslandManager.straightenUvEdges(mesh, map, sel.selectedUvEdges)
+                }
+            }
+        )
+    }
+
+    fun applySymmetryMatchUvs(overlapMirrored: Boolean) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val axis = _ui3D.value.uvSymmetryAxis
+        val label = if (overlapMirrored) "Generate Mirrored Overlapping UVs (${axis.name})" else "Match Symmetrical UVs (${axis.name})"
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, label) { mesh, map ->
+                UVSymmetrySystem.matchLeftRightUvs(mesh, map, axis, mirrorCenterU = 0.5f, overlapMirrored = overlapMirrored)
+            }
+        )
+    }
+
+    // Island CRUD
+    fun splitSelectedUvIsland() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Split UV Island") { mesh, map ->
+                val faces = UVSelectionSystem.resolveSelectedFaces(map, ui.uvSelection).ifEmpty { ui.selectedFaces }
+                if (faces.isEmpty()) map else UVIslandManager.splitIsland(mesh, map, faces)
+            }
+        )
+    }
+
+    fun mergeSelectedUvIslands() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Merge Compatible UV Islands") { mesh, map ->
+                UVIslandManager.mergeCompatibleIslands(mesh, map, UVSelectionSystem.resolveSelectedIslands(map, sel)).first
+            }
+        )
+    }
+
+    fun duplicateSelectedUvIsland() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Detach / Offset Island UVs") { mesh, map ->
+                UVIslandManager.detachDuplicateIslandUvs(mesh, map, UVSelectionSystem.resolveSelectedIslands(map, sel))
+            }
+        )
+    }
+
+    fun deleteSelectedFaceUvs() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Delete Selected Face UVs") { mesh, map ->
+                val faces = UVSelectionSystem.resolveSelectedFaces(map, ui.uvSelection).ifEmpty { ui.selectedFaces }
+                if (faces.isEmpty()) map else UVIslandManager.deleteUvForFaces(mesh, map, faces)
+            }
+        )
+    }
+
+    fun renameUvIsland(islandId: String, newName: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Rename UV Island") { _, map ->
+                UVIslandManager.renameIsland(map, islandId, newName)
+            }
+        )
+    }
+
+    fun groupSelectedUvIslands(groupName: String) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Group UV Islands") { _, map ->
+                UVIslandManager.groupIslands(map, UVSelectionSystem.resolveSelectedIslands(map, sel), groupName)
+            }
+        )
+    }
+
+    fun moveSelectedUvIslandsToUdim(udimTile: Int) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Move to UDIM $udimTile") { mesh, map ->
+                UVIslandManager.moveIslandsToUdimTile(mesh, map, UVSelectionSystem.resolveSelectedIslands(map, sel), udimTile)
+            }
+        )
+    }
+
+    // Packing & Texel Density
+    fun packActiveUvIslands() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val ui = _ui3D.value
+        val selIds = obj.uvData?.activeMap?.let { UVSelectionSystem.resolveSelectedIslands(it, ui.uvSelection) }.orEmpty()
+        commitUvOutcome(Workspace3DUvController.packIslands(obj, ui.uvPackingSettings, selIds))
+    }
+
+    fun applyTargetTexelDensity(targetPxPerMeter: Float, preserveRelative: Boolean = false) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val sel = _ui3D.value.uvSelection
+        val outcome = Workspace3DUvController.transformActiveMap(obj, "Set Texel Density ${targetPxPerMeter.toInt()} px/m") { mesh, map ->
+            TexelDensityManager.applyTargetDensity(
+                mesh, map, targetPxPerMeter, UVSelectionSystem.resolveSelectedIslands(map, sel), preserveRelative
+            )
+        }
+        val withTarget = outcome.updatedObject.copy(uvData = outcome.updatedObject.uvData?.copy(targetTexelDensity = targetPxPerMeter))
+        commitUvOutcome(outcome.copy(updatedObject = withTarget))
+    }
+
+    fun matchIslandTexelDensity() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val refId = _ui3D.value.uvSelection.selectedIslandIds.firstOrNull()
+        commitUvOutcome(
+            Workspace3DUvController.transformActiveMap(obj, "Matched island texel density") { mesh, map ->
+                TexelDensityManager.matchIslandsDensity(mesh, map, refId)
+            }
+        )
+    }
+
+    // Multi-Object UV workflows (never merges 3D meshes!)
+    fun batchUnwrapSelectedObjects() {
+        val scene = _shell.value.project?.state3D ?: return
+        val targets = Workspace3DUvController.resolveSelectedMeshObjects(scene, _ui3D.value)
+        if (targets.isEmpty()) return
+        val ui = _ui3D.value
+        val updated = MultiObjectUVManager.batchUnwrap(
+            targets, ui.uvUnwrapMethod, ui.smartUvSettings, ui.uvProjectionSettings, ui.uvPackingSettings, _liveCamera3D.value
+        ).associateBy { it.id }
+        mutateProject(statusMsg = "Batch unwrapped ${updated.size} object(s) (${ui.uvUnwrapMethod.shortLabel})") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map { updated[it.id] ?: it }))
+        }
+        _ui3D.update { it.copy(uvRevision = it.uvRevision + 1) }
+    }
+
+    fun packSharedAtlasAcrossSelectedObjects() {
+        val scene = _shell.value.project?.state3D ?: return
+        val targets = scene.objects.filter { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH }
+            .ifEmpty { scene.objects.filter { it.kind == ObjectKind3D.MESH && it.isVisible } }
+        if (targets.size < 2) {
+            _shell.update { it.copy(statusHint = "Select 2+ visible meshes for shared atlas packing") }
+            return
+        }
+        val packed = MultiObjectUVManager.packSharedAtlas(targets, _ui3D.value.uvPackingSettings).associateBy { it.id }
+        mutateProject(statusMsg = "Packed ${packed.size} separate meshes into shared UV atlas") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map { packed[it.id] ?: it }))
+        }
+        _ui3D.update { it.copy(uvRevision = it.uvRevision + 1) }
+    }
+
+    fun matchTexelDensityAcrossSelectedObjects() {
+        val scene = _shell.value.project?.state3D ?: return
+        val targets = scene.objects.filter { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH }
+            .ifEmpty { scene.objects.filter { it.kind == ObjectKind3D.MESH && it.isVisible } }
+        if (targets.size < 2) {
+            _shell.update { it.copy(statusHint = "Select 2+ visible meshes to match texel density") }
+            return
+        }
+        val matched = MultiObjectUVManager.matchTexelDensityAcrossObjects(targets).associateBy { it.id }
+        mutateProject(statusMsg = "Matched texel density across ${matched.size} meshes") { doc ->
+            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map { matched[it.id] ?: it }))
+        }
+        _ui3D.update { it.copy(uvRevision = it.uvRevision + 1) }
+    }
+
+    // Validation & Safe Auto-Fix
+    fun runUvValidation() {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val report = Workspace3DUvController.validateObject(obj)
+        _ui3D.update { it.copy(lastUvValidationReport = report) }
+        _shell.update { it.copy(statusHint = "UV Score ${report.score}/100 · ${report.summary}") }
+    }
+
+    fun runUvAutoFix(allowRemoveIntentionalOverlaps: Boolean = false) {
+        val obj = resolveActiveUvMeshObject() ?: return
+        val outcome = Workspace3DUvController.autoFixObject(obj, allowRemoveIntentionalOverlaps)
+        commitUvOutcome(outcome)
+    }
+
+    fun inspectUvExportCompatibility(formatId: FileFormatId): UvExportCompatibilityReport? {
+        val doc = _shell.value.project ?: return null
+        val uScene = Universal3DEngine.fromProjectDocument(doc)
+        return UVImportExportAdapter.inspectUvExportCompatibility(formatId, uScene)
+    }
+
     override fun onCleared() {
         super.onCleared()
         openProjectJob?.cancel()
@@ -4023,5 +4735,6 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         interactionResetJob?.cancel()
         aiCreateJob?.cancel()
         rigBackgroundJob?.cancel()
+        uvBackgroundJob?.cancel()
     }
 }

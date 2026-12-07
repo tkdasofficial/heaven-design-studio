@@ -6,6 +6,7 @@ enum class Mode3D(val label: String) {
     SCULPT("Sculpt"),
     SKELETON("Skeleton"),
     RIGGING("Rigging"),
+    UV_EDIT("UV Edit"),
     ANIMATE("Animate")
 }
 
@@ -57,6 +58,10 @@ enum class LeftPanelPage3D(val title: String) {
     RIGGING_STUDIO("Rigging & Weights"),
     IK_CONSTRAINTS_STUDIO("IK / FK & Constraints"),
     RIG_VALIDATION_POSE("Validation & Pose Test"),
+    UV_UNWRAP_STUDIO("UV Unwrap & Maps"),
+    UV_SEAMS_ISLANDS("Seams & Islands"),
+    UV_PACK_DENSITY("Packing & Texel Density"),
+    UV_VALIDATION_PREP("UV Validation & Prep"),
     OBJECT_ORGANIZATION("Organization")
 }
 
@@ -68,6 +73,7 @@ enum class RightPanelPage3D(val title: String) {
     MATERIAL("Material Properties"),
     MODIFIER_SETTINGS("Modifier Settings"),
     BONE_RIG_PROPERTIES("Bone & Rig Properties"),
+    UV_PROPERTIES("UV Properties"),
     VISIBILITY("Visibility & Lock"),
     RENDER_VIEWPORT("Render & Viewport"),
     ANIMATION("Animation Timeline"),
@@ -404,7 +410,8 @@ data class SceneObject3D(
     val isCompoundGroup: Boolean = false,
     val joinedSourceSnapshots: List<String> = emptyList(),
     val armatureData: ArmatureData? = null,
-    val rigBinding: MeshRigBinding? = null
+    val rigBinding: MeshRigBinding? = null,
+    val uvData: MeshUvData? = null
 )
 
 enum class EditSelectionMode(val label: String) {

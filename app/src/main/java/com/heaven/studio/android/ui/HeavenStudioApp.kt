@@ -429,5 +429,50 @@ private fun buildLocalToolSearchItems(
             vm.runRigValidation()
         }
     )
+    list += ToolSearchItem(
+        id = "phase4_uv_unwrap_studio",
+        name = "UV Unwrap Studio (Auto, Smart UV, LSCM, ABF, Projections)",
+        category = "3D UV Mapping",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.UV_EDIT)
+            vm.navigateLeft3D(LeftPanelPage3D.UV_UNWRAP_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase4_uv_seams_islands",
+        name = "UV Seams, Islands & Manual Editing",
+        category = "3D UV Mapping",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.UV_EDIT)
+            vm.navigateLeft3D(LeftPanelPage3D.UV_SEAMS_ISLANDS)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase4_uv_pack_density",
+        name = "UV Packing, Shared Atlas & Texel Density",
+        category = "3D UV Mapping",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.UV_EDIT)
+            vm.navigateLeft3D(LeftPanelPage3D.UV_PACK_DENSITY)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase4_uv_validation_prep",
+        name = "UV Validation, Distortion & Bake Prep",
+        category = "3D UV Mapping",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.UV_EDIT)
+            vm.navigateLeft3D(LeftPanelPage3D.UV_VALIDATION_PREP)
+            vm.runUvValidation()
+        }
+    )
     return list
 }

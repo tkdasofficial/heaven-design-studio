@@ -236,14 +236,44 @@ object Fbx3dsCodec {
                 val tris = triangulateFbxPolygons(polyIdx)
                 if (tris.size >= 3) {
                     val vCount = verts.size / 3
-                    val uvs = uvBlock?.let { parseDoubleFloats(it) }?.takeIf { it.size >= vCount * 2 }?.copyOf(vCount * 2)
+                    // Parse all LayerElementUV channels (0, 1, 2, ...) preserving names
+                    val layerUvRegex = Regex("""LayerElementUV:\s*(\d+)\s*\{""")
+                    val parsedChannels = ArrayList<Pair<String, FloatArray>>()
+                    for (lm in layerUvRegex.findAll(block)) {
+                        val bStart = block.indexOf('{', lm.range.first)
+                        val bEnd = findMatchingBrace(block, bStart) ?: continue
+                        val sub = block.substring(bStart, bEnd)
+                        val chName = Regex("""Name:\s*"([^"]*)"""").find(sub)?.groupValues?.getOrNull(1)
+                            ?.takeIf { it.isNotBlank() } ?: "UVMap${if (parsedChannels.isEmpty()) "" else ".${parsedChannels.size}"}"
+                        val arrStr = extractFbxArrayBlock(sub, "UV:")
+                        val arr = arrStr?.let { parseDoubleFloats(it) }?.takeIf { it.size >= vCount * 2 }?.copyOf(vCount * 2)
+                        if (arr != null) parsedChannels += chName to arr
+                    }
+                    val uvs = parsedChannels.firstOrNull()?.second
+                        ?: uvBlock?.let { parseDoubleFloats(it) }?.takeIf { it.size >= vCount * 2 }?.copyOf(vCount * 2)
+                    val primaryUvName = parsedChannels.firstOrNull()?.first ?: "UVMap"
+                    val extraUvs = if (parsedChannels.size > 1) {
+                        parsedChannels.drop(1).mapIndexed { i, (cn, arr) ->
+                            UniversalUvChannel(cn, i + 1, arr, cn.contains("lightmap", true))
+                        }
+                    } else emptyList()
                     val norms = nrmBlock?.let { parseDoubleFloats(it) }?.takeIf { it.size >= verts.size }?.copyOf(verts.size)
                     val header = text.substring(geomStart, minOf(geomStart + 160, text.length))
                     val geomId = Regex("""Geometry:\s*(\d+)""").find(header)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: (100_000L + meshes.size * 10L)
                     val nameMatch = Regex("Geometry::([^\"\\r\\n]+)").find(header)
                     val name = nameMatch?.groupValues?.getOrNull(1) ?: "FbxMesh_${meshes.size}"
                     geomIds += geomId
-                    meshes += UniversalMesh("fbx_${meshes.size}", name, verts, norms, uvs, null, tris)
+                    meshes += UniversalMesh(
+                        id = "fbx_${meshes.size}",
+                        name = name,
+                        positions = verts,
+                        normals = norms,
+                        uvs = uvs,
+                        colors = null,
+                        indices = tris,
+                        uvChannelName = primaryUvName,
+                        extraUvChannels = extraUvs
+                    )
                 }
             }
             searchPos = blockEnd
@@ -537,7 +567,15 @@ object Fbx3dsCodec {
                 sb.appendLine("""    LayerElementNormal: 0 { Normals: *${norms.size} { a: ${norms.joinToString(",")} } }""")
             }
             mesh.uvs?.takeIf { it.size == mesh.vertexCount * 2 }?.let { uvs ->
-                sb.appendLine("""    LayerElementUV: 0 { UV: *${uvs.size} { a: ${uvs.joinToString(",")} } }""")
+                val chName = mesh.uvChannelName.replace("\"", "").ifBlank { "UVMap" }
+                sb.appendLine("""    LayerElementUV: 0 { Version: 101 Name: "$chName" MappingInformationType: "ByVertice" ReferenceInformationType: "Direct" UV: *${uvs.size} { a: ${uvs.joinToString(",")} } }""")
+            }
+            mesh.extraUvChannels.take(7).forEachIndexed { eIdx, ch ->
+                if (ch.uvs.size == mesh.vertexCount * 2) {
+                    val slot = eIdx + 1
+                    val chName = ch.name.replace("\"", "").ifBlank { "UVMap.$slot" }
+                    sb.appendLine("""    LayerElementUV: $slot { Version: 101 Name: "$chName" MappingInformationType: "ByVertice" ReferenceInformationType: "Direct" UV: *${ch.uvs.size} { a: ${ch.uvs.joinToString(",")} } }""")
+                }
             }
             sb.appendLine("""    GeometryVersion: 124""")
             sb.appendLine("  }")

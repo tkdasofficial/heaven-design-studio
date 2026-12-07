@@ -102,6 +102,18 @@ object UsdAndCadInspector {
                 }
                 if (tris.size >= 3) {
                     val vCount = points.size / 3
+                    val extraUvs = ArrayList<UniversalUvChannel>()
+                    for (ch in 1..3) {
+                        val key = "primvars:st$ch"
+                        val arr = parseUsdaTuples2(extractUsdaField(section, key))
+                        if (arr.size == vCount * 2) {
+                            val chName = Regex("""custom\s+string\s+uvChannelName$ch\s*=\s*"([^"]+)"""")
+                                .find(section)?.groupValues?.getOrNull(1) ?: "UVMap.$ch"
+                            extraUvs += UniversalUvChannel(chName, ch, arr, chName.contains("lightmap", true))
+                        }
+                    }
+                    val primaryName = Regex("""custom\s+string\s+uvChannelName0\s*=\s*"([^"]+)"""")
+                        .find(section)?.groupValues?.getOrNull(1) ?: "UVMap"
                     meshes += UniversalMesh(
                         id = "usda_$idx",
                         name = name,
@@ -109,7 +121,9 @@ object UsdAndCadInspector {
                         uvs = uvs.takeIf { it.size == vCount * 2 },
                         indices = tris.toIntArray(),
                         jointIndices = jointIdx.takeIf { it.size == vCount * 4 },
-                        jointWeights = jointWeights.takeIf { it.size == vCount * 4 }
+                        jointWeights = jointWeights.takeIf { it.size == vCount * 4 },
+                        uvChannelName = primaryName,
+                        extraUvChannels = extraUvs
                     )
                 }
             }
@@ -169,6 +183,15 @@ object UsdAndCadInspector {
             m.uvs?.takeIf { it.size == m.vertexCount * 2 }?.let { uvs ->
                 val uvStr = (0 until m.vertexCount).joinToString(", ") { i -> String.format(Locale.US, "(%.5f, %.5f)", uvs[i * 2], uvs[i * 2 + 1]) }
                 sb.appendLine("${indent}  texCoord2f[] primvars:st = [$uvStr] (interpolation = \"vertex\")")
+                sb.appendLine("${indent}  custom string uvChannelName0 = \"${m.uvChannelName.replace("\"", "")}\"")
+            }
+            m.extraUvChannels.take(3).forEachIndexed { eIdx, ch ->
+                if (ch.uvs.size == m.vertexCount * 2) {
+                    val slot = eIdx + 1
+                    val uvStr = (0 until m.vertexCount).joinToString(", ") { i -> String.format(Locale.US, "(%.5f, %.5f)", ch.uvs[i * 2], ch.uvs[i * 2 + 1]) }
+                    sb.appendLine("${indent}  texCoord2f[] primvars:st$slot = [$uvStr] (interpolation = \"vertex\")")
+                    sb.appendLine("${indent}  custom string uvChannelName$slot = \"${ch.name.replace("\"", "")}\"")
+                }
             }
             if (hasSkel && m.jointIndices != null && m.jointWeights != null) {
                 sb.appendLine("${indent}  rel skel:skeleton = </World/SkelRoot/Skeleton>")

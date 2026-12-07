@@ -1,0 +1,698 @@
+package com.heaven.studio.android.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.EditableMesh
+import com.heaven.studio.android.engine3d.uv.UVDistortionAnalyzer
+import com.heaven.studio.android.engine3d.uv.UVSelectionSystem
+import com.heaven.studio.android.ui.theme.*
+import kotlin.math.*
+
+/**
+ * Dedicated interactive touchscreen 2D UV Editor pane.
+ *
+ * Features:
+ * - Pinch-to-zoom & 2-finger pan, Fit / Reset Center controls
+ * - Configurable UV grid subdivisions, UDIM tile outlines & labels (1001, 1002...)
+ * - Coordinate rulers (0.0..1.0 + pixel ticks for active texture resolution)
+ * - Live diagnostic overlays: Wire, Checker, Stretch heatmap, Angle Distortion heatmap,
+ *   Overlap highlights (unintended crimson vs intentional mirrored cyan), Texel Density,
+ *   Missing UV banner, and Out-of-Bounds highlight
+ * - Per-face-corner wireframe, bright seam boundary highlights, pinned UV double-rings,
+ *   selected elements highlight, island bounding box & transform gizmo
+ * - 1-finger tap select (Vertex / Edge / Face / Island), Box marquee, Lasso polygon,
+ *   and live drag Move / Rotate / Scale transforms
+ */
+@Composable
+fun UvEditorPane(
+    activeObject: SceneObject3D?,
+    uvMap: UvMapData?,
+    seamCount: Int,
+    selection: UvSelectionState,
+    transformTool: UvTransformTool,
+    overlayMode: UvOverlayMode,
+    layoutMode: UvEditorLayoutMode,
+    snapToGrid: Boolean,
+    gridSubdivisions: Int,
+    snapToPixels: Boolean,
+    previewSnapshot: UvPreviewSnapshot?,
+    uvRevision: Long,
+    onLayoutModeChange: (UvEditorLayoutMode) -> Unit,
+    onSelectionModeChange: (UvSelectionMode) -> Unit,
+    onTransformToolChange: (UvTransformTool) -> Unit,
+    onCycleOverlay: () -> Unit,
+    onToggleGridSnap: () -> Unit,
+    onTogglePixelSnap: () -> Unit,
+    onTapSelect: (u: Float, v: Float, hitRadiusUv: Float, additive: Boolean) -> Unit,
+    onBoxSelect: (u0: Float, v0: Float, u1: Float, v1: Float, additive: Boolean) -> Unit,
+    onLassoSelect: (poly: List<Pair<Float, Float>>, additive: Boolean) -> Unit,
+    onDragTransform: (du: Float, dv: Float, tool: UvTransformTool) -> Unit,
+    onDragTransformEnd: () -> Unit,
+    onConfirmPreview: () -> Unit,
+    onDiscardPreview: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var zoom by remember { mutableFloatStateOf(0.82f) }
+    var panU by remember { mutableFloatStateOf(0.5f) }
+    var panV by remember { mutableFloatStateOf(0.5f) }
+    var canvasSize by remember { mutableStateOf(IntSize(400, 400)) }
+    var additiveMode by remember { mutableStateOf(false) }
+
+    // Live marquee / lasso state
+    var marqueeStart by remember { mutableStateOf<Offset?>(null) }
+    var marqueeEnd by remember { mutableStateOf<Offset?>(null) }
+    var lassoPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
+
+    val displayMap = previewSnapshot?.previewUvData?.activeMap ?: uvMap
+    val mesh = remember(activeObject?.id, activeObject?.customMesh?.geometryRevision, activeObject?.primitiveType, activeObject?.paramA, activeObject?.paramB) {
+        activeObject?.takeIf { it.kind == ObjectKind3D.MESH }?.let { EditableMesh.fromSceneObject(it) }
+    }
+    val metrics = remember(displayMap?.id, displayMap?.revision, uvRevision, overlayMode, mesh) {
+        if (mesh != null && displayMap != null && displayMap.uvVertexCount > 0 &&
+            overlayMode != UvOverlayMode.NONE && overlayMode != UvOverlayMode.CHECKER
+        ) {
+            UVDistortionAnalyzer.analyze(mesh, displayMap)
+        } else null
+    }
+
+    val selectedVerts = remember(displayMap?.revision, selection) {
+        displayMap?.let { UVSelectionSystem.resolveSelectedUvVertices(it, selection) } ?: emptySet()
+    }
+    val selectedFaces = remember(displayMap?.revision, selection) {
+        displayMap?.let { UVSelectionSystem.resolveSelectedFaces(it, selection) } ?: emptySet()
+    }
+
+    // UV boundary edges for seam visualization on 2D canvas
+    val boundaryEdges = remember(displayMap?.id, displayMap?.revision, uvRevision) {
+        val m = displayMap ?: return@remember emptySet<Long>()
+        val counts = HashMap<Long, Int>(m.faceUvIndices.size)
+        val offsets = m.buildFaceOffsets()
+        for (fi in 0 until m.faceCount) {
+            val off = offsets[fi]; val cnt = m.faceUvCounts[fi]
+            if (cnt < 3) continue
+            for (k in 0 until cnt) {
+                val a = m.faceUvIndices[off + k]
+                val b = m.faceUvIndices[off + (k + 1) % cnt]
+                if (a >= 0 && b >= 0) {
+                    val ek = UvSelectionState.uvEdgeKey(a, b)
+                    counts[ek] = (counts[ek] ?: 0) + 1
+                }
+            }
+        }
+        counts.entries.filter { it.value == 1 }.mapTo(HashSet()) { it.key }
+    }
+
+    fun fitToView() {
+        val m = displayMap
+        if (m == null || m.islands.isEmpty()) {
+            panU = 0.5f; panV = 0.5f; zoom = 0.82f; return
+        }
+        val minU = min(0f, m.islands.minOf { it.minU })
+        val maxU = max(1f, m.islands.maxOf { it.maxU })
+        val minV = min(0f, m.islands.minOf { it.minV })
+        val maxV = max(1f, m.islands.maxOf { it.maxV })
+        panU = (minU + maxU) * 0.5f
+        panV = (minV + maxV) * 0.5f
+        val span = max(maxU - minU, maxV - minV).coerceAtLeast(0.1f)
+        zoom = (0.82f / span).coerceIn(0.2f, 12f)
+    }
+
+    fun unitPx(size: IntSize): Float = min(size.width, size.height).coerceAtLeast(100) * zoom
+    fun screenToUv(pt: Offset, size: IntSize): Pair<Float, Float> {
+        val px = unitPx(size)
+        val u = panU + (pt.x - size.width * 0.5f) / px
+        val v = panV - (pt.y - size.height * 0.5f) / px
+        return u to v
+    }
+
+    Column(
+        modifier = modifier
+            .background(Color(0xFF131315))
+            .border(1.dp, StudioBorderBalancedDark)
+            .testTag("uv_editor_pane")
+    ) {
+        // Compact UV mini-toolbar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .background(StudioPanelCharcoal)
+                .border(0.5.dp, StudioBorderBalancedDark)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = displayMap?.name ?: "UV Editor",
+                color = StudioPureWhite,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(end = 4.dp)
+            )
+            // Layout switcher
+            UvMiniChip(
+                label = when (layoutMode) {
+                    UvEditorLayoutMode.SPLIT -> "Split"
+                    UvEditorLayoutMode.UV_ONLY -> "Full UV"
+                    UvEditorLayoutMode.VIEWPORT_ONLY -> "3D"
+                },
+                active = layoutMode == UvEditorLayoutMode.UV_ONLY,
+                tag = "uv_layout_toggle_btn"
+            ) {
+                val next = if (layoutMode == UvEditorLayoutMode.SPLIT) UvEditorLayoutMode.UV_ONLY else UvEditorLayoutMode.SPLIT
+                onLayoutModeChange(next)
+            }
+            Box(Modifier.width(1.dp).height(18.dp).background(StudioBorderBalancedDark))
+            // Selection Mode: V / E / F / Isl
+            listOf(
+                UvSelectionMode.VERTEX to "V",
+                UvSelectionMode.EDGE to "E",
+                UvSelectionMode.FACE to "F",
+                UvSelectionMode.ISLAND to "Isl"
+            ).forEach { (m, short) ->
+                UvMiniChip(
+                    label = short,
+                    active = selection.mode == m,
+                    tag = "uv_sel_mode_${m.name.lowercase()}"
+                ) { onSelectionModeChange(m) }
+            }
+            UvMiniChip(
+                label = "+Multi",
+                active = additiveMode,
+                tag = "uv_additive_sel_btn"
+            ) { additiveMode = !additiveMode }
+            Box(Modifier.width(1.dp).height(18.dp).background(StudioBorderBalancedDark))
+            // Transform / marquee tool chips
+            listOf(
+                UvTransformTool.SELECT to "Tap",
+                UvTransformTool.BOX_SELECT to "Box",
+                UvTransformTool.LASSO_SELECT to "Lasso",
+                UvTransformTool.MOVE to "Move",
+                UvTransformTool.ROTATE to "Rot",
+                UvTransformTool.SCALE to "Scale"
+            ).forEach { (t, lbl) ->
+                UvMiniChip(
+                    label = lbl,
+                    active = transformTool == t,
+                    tag = "uv_tool_${t.name.lowercase()}"
+                ) { onTransformToolChange(t) }
+            }
+            Box(Modifier.width(1.dp).height(18.dp).background(StudioBorderBalancedDark))
+            UvMiniChip(
+                label = "Map:${overlayMode.label}",
+                active = overlayMode != UvOverlayMode.NONE,
+                tag = "uv_overlay_cycle_btn"
+            ) { onCycleOverlay() }
+            UvMiniChip(label = "Grid", active = snapToGrid, tag = "uv_snap_grid_btn") { onToggleGridSnap() }
+            UvMiniChip(label = "Px", active = snapToPixels, tag = "uv_snap_px_btn") { onTogglePixelSnap() }
+            UvMiniChip(label = "Fit", active = false, tag = "uv_fit_view_btn") { fitToView() }
+        }
+
+        // Preview-before-Apply banner when active
+        if (previewSnapshot != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1F2B38))
+                    .border(0.5.dp, StudioInfo)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Preview: ${previewSnapshot.label} · ${previewSnapshot.islandCount} isl · ${"%.1f".format(previewSnapshot.coveragePercent)}% cov",
+                    color = StudioPureWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    UvMiniChip("Discard", active = false, tag = "uv_preview_discard_btn") { onDiscardPreview() }
+                    UvMiniChip("Apply", active = true, accent = StudioSuccess, tag = "uv_preview_apply_btn") { onConfirmPreview() }
+                }
+            }
+        }
+
+        // Main interactive 2D Canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clipToBounds()
+                .onSizeChanged { canvasSize = it }
+                .pointerInput(transformTool, selection.mode, additiveMode, displayMap?.id) {
+                    detectTapGestures { offset ->
+                        val (u, v) = screenToUv(offset, canvasSize)
+                        val px = unitPx(canvasSize)
+                        val hitR = (26f / px).coerceIn(0.012f, 0.14f)
+                        onTapSelect(u, v, hitR, additiveMode)
+                    }
+                }
+                .pointerInput(transformTool, selection.mode, additiveMode, displayMap?.id) {
+                    detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                        if (abs(gestureZoom - 1f) > 0.002f) {
+                            val prevPx = unitPx(canvasSize)
+                            val beforeU = panU + (centroid.x - canvasSize.width * 0.5f) / prevPx
+                            val beforeV = panV - (centroid.y - canvasSize.height * 0.5f) / prevPx
+                            zoom = (zoom * gestureZoom).coerceIn(0.15f, 24f)
+                            val nextPx = unitPx(canvasSize)
+                            panU = beforeU - (centroid.x - canvasSize.width * 0.5f) / nextPx
+                            panV = beforeV + (centroid.y - canvasSize.height * 0.5f) / nextPx
+                        }
+                        if (transformTool == UvTransformTool.SELECT || abs(gestureZoom - 1f) > 0.004f) {
+                            val px = unitPx(canvasSize)
+                            panU -= pan.x / px
+                            panV += pan.y / px
+                        }
+                    }
+                }
+                .pointerInput(transformTool, selection.mode, additiveMode, displayMap?.id) {
+                    if (transformTool == UvTransformTool.SELECT) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = { start ->
+                            when (transformTool) {
+                                UvTransformTool.BOX_SELECT -> {
+                                    marqueeStart = start; marqueeEnd = start
+                                }
+                                UvTransformTool.LASSO_SELECT -> {
+                                    lassoPoints = listOf(start)
+                                }
+                                else -> {}
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            when (transformTool) {
+                                UvTransformTool.BOX_SELECT -> marqueeEnd = change.position
+                                UvTransformTool.LASSO_SELECT -> {
+                                    val last = lassoPoints.lastOrNull()
+                                    if (last == null || hypot(change.position.x - last.x, change.position.y - last.y) > 8f) {
+                                        lassoPoints = lassoPoints + change.position
+                                    }
+                                }
+                                UvTransformTool.MOVE, UvTransformTool.ROTATE, UvTransformTool.SCALE -> {
+                                    val px = unitPx(canvasSize).coerceAtLeast(24f)
+                                    val du = dragAmount.x / px
+                                    val dv = -dragAmount.y / px
+                                    onDragTransform(du, dv, transformTool)
+                                }
+                                else -> {}
+                            }
+                        },
+                        onDragEnd = {
+                            when (transformTool) {
+                                UvTransformTool.BOX_SELECT -> {
+                                    val a = marqueeStart; val b = marqueeEnd
+                                    if (a != null && b != null) {
+                                        val (u0, v0) = screenToUv(a, canvasSize)
+                                        val (u1, v1) = screenToUv(b, canvasSize)
+                                        onBoxSelect(u0, v0, u1, v1, additiveMode)
+                                    }
+                                    marqueeStart = null; marqueeEnd = null
+                                }
+                                UvTransformTool.LASSO_SELECT -> {
+                                    if (lassoPoints.size >= 3) {
+                                        onLassoSelect(lassoPoints.map { screenToUv(it, canvasSize) }, additiveMode)
+                                    }
+                                    lassoPoints = emptyList()
+                                }
+                                UvTransformTool.MOVE, UvTransformTool.ROTATE, UvTransformTool.SCALE -> onDragTransformEnd()
+                                else -> {}
+                            }
+                        },
+                        onDragCancel = {
+                            marqueeStart = null; marqueeEnd = null; lassoPoints = emptyList()
+                        }
+                    )
+                }
+                .testTag("uv_editor_canvas")
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val px = min(size.width, size.height).coerceAtLeast(100f) * zoom
+                fun uvToX(u: Float) = size.width * 0.5f + (u - panU) * px
+                fun uvToY(v: Float) = size.height * 0.5f - (v - panV) * px
+
+                // 1. Dark editor background
+                drawRect(Color(0xFF111114))
+
+                // 2. Unit [0,1]^2 tile background & optional checker pattern
+                val x0 = uvToX(0f); val y0 = uvToY(1f)
+                val x1 = uvToX(1f); val y1 = uvToY(0f)
+                drawRect(Color(0xFF1A1B20), topLeft = Offset(x0, y0), size = Size(x1 - x0, y1 - y0))
+
+                if (overlayMode == UvOverlayMode.CHECKER) {
+                    drawDiagnosticChecker(x0, y0, x1 - x0, y1 - y0, tiles = 8)
+                }
+
+                // 3. Visible UDIM tile outlines (1001, 1002, ...)
+                val usedTiles = displayMap?.islands?.map { it.udimTile }?.distinct().orEmpty().ifEmpty { listOf(1001) }
+                val tilesToDraw = (usedTiles + 1001).distinct()
+                val rulerPaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.argb(145, 190, 196, 208)
+                    textSize = 20f
+                    isAntiAlias = true
+                }
+                for (udim in tilesToDraw) {
+                    val uOff = (udim - 1001) % 10
+                    val vOff = (udim - 1001) / 10
+                    val tx0 = uvToX(uOff.toFloat()); val ty0 = uvToY((vOff + 1).toFloat())
+                    val tw = px; val th = px
+                    drawRect(
+                        color = if (udim == 1001) Color(0xFF6B7280) else Color(0xFF475569),
+                        topLeft = Offset(tx0, ty0),
+                        size = Size(tw, th),
+                        style = Stroke(width = if (udim == 1001) 1.8f else 1.1f)
+                    )
+                    drawContext.canvas.nativeCanvas.drawText("$udim", tx0 + 6f, ty0 + 22f, rulerPaint)
+                }
+
+                // 4. Grid subdivisions inside primary [0,1]^2 square
+                val subs = gridSubdivisions.coerceIn(4, 32)
+                for (i in 1 until subs) {
+                    val t = i.toFloat() / subs
+                    val isMajor = i % max(1, subs / 4) == 0
+                    val col = if (isMajor) Color(0x44FFFFFF) else Color(0x1CFFFFFF)
+                    val gx = uvToX(t); val gy = uvToY(t)
+                    drawLine(col, Offset(gx, y0), Offset(gx, y1), strokeWidth = if (isMajor) 1.1f else 0.7f)
+                    drawLine(col, Offset(x0, gy), Offset(x1, gy), strokeWidth = if (isMajor) 1.1f else 0.7f)
+                }
+
+                // 5. Coordinate Axes (U = soft red, V = soft green)
+                drawLine(Color(0xAAEF4444), Offset(0f, uvToY(0f)), Offset(size.width, uvToY(0f)), strokeWidth = 1.6f)
+                drawLine(Color(0xAA22C55E), Offset(uvToX(0f), 0f), Offset(uvToX(0f), size.height), strokeWidth = 1.6f)
+
+                // 6. UV Faces (with diagnostic heatmap / selection tint)
+                val map = displayMap
+                if (map != null && map.isVisible && map.uvVertexCount > 0) {
+                    val offsets = map.buildFaceOffsets()
+                    val path = Path()
+                    val avgTd = metrics?.averageTexelDensity?.coerceAtLeast(1f) ?: 1f
+
+                    for (fi in 0 until map.faceCount) {
+                        val off = offsets[fi]; val cnt = map.faceUvCounts[fi]
+                        if (cnt < 3) continue
+                        var valid = true
+                        path.reset()
+                        for (k in 0 until cnt) {
+                            val ui = map.faceUvIndices[off + k]
+                            if (ui !in 0 until map.uvVertexCount) { valid = false; break }
+                            val u = map.uvCoords[ui * 2]; val v = map.uvCoords[ui * 2 + 1]
+                            if (!u.isFinite() || !v.isFinite()) { valid = false; break }
+                            val sx = uvToX(u); val sy = uvToY(v)
+                            if (k == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                        }
+                        if (!valid) continue
+                        path.close()
+
+                        val isSel = fi in selectedFaces
+                        val fillColor = computeFaceFillColor(fi, isSel, overlayMode, metrics, avgTd)
+                        drawPath(path, color = fillColor)
+                    }
+
+                    // 7. Wireframe edges + seam boundaries + selected UV edges
+                    val drawnEdges = HashSet<Long>(map.faceUvIndices.size)
+                    for (fi in 0 until map.faceCount) {
+                        val off = offsets[fi]; val cnt = map.faceUvCounts[fi]
+                        if (cnt < 3) continue
+                        for (k in 0 until cnt) {
+                            val a = map.faceUvIndices[off + k]
+                            val b = map.faceUvIndices[off + (k + 1) % cnt]
+                            if (a !in 0 until map.uvVertexCount || b !in 0 until map.uvVertexCount) continue
+                            val ek = UvSelectionState.uvEdgeKey(a, b)
+                            if (!drawnEdges.add(ek)) continue
+                            val p1 = Offset(uvToX(map.uvCoords[a * 2]), uvToY(map.uvCoords[a * 2 + 1]))
+                            val p2 = Offset(uvToX(map.uvCoords[b * 2]), uvToY(map.uvCoords[b * 2 + 1]))
+                            val isEdgeSel = ek in selection.selectedUvEdges || (a in selectedVerts && b in selectedVerts)
+                            val isSeamBnd = ek in boundaryEdges
+                            val col = when {
+                                isEdgeSel -> Color(0xFFFFB74D)
+                                isSeamBnd -> Color(0xFFFF5252)
+                                else -> Color(0xB8E2E8F0)
+                            }
+                            drawLine(col, p1, p2, strokeWidth = when {
+                                isEdgeSel -> 2.4f
+                                isSeamBnd -> 1.8f
+                                else -> 1.0f
+                            })
+                        }
+                    }
+
+                    // 8. Vertices & Pinned UV rings (drawn clearly when vertex count reasonable or in vertex mode)
+                    val pinnedSet = map.pinnedUvVertices.toHashSet()
+                    val showAllVerts = selection.mode == UvSelectionMode.VERTEX || map.uvVertexCount <= 600
+                    for (ui in 0 until map.uvVertexCount) {
+                        val isPin = ui in pinnedSet
+                        val isSel = ui in selectedVerts
+                        if (!showAllVerts && !isPin && !isSel) continue
+                        val sx = uvToX(map.uvCoords[ui * 2])
+                        val sy = uvToY(map.uvCoords[ui * 2 + 1])
+                        if (isPin) {
+                            drawCircle(Color(0xFFEF4444), radius = 6.5f, center = Offset(sx, sy), style = Stroke(2f))
+                            drawCircle(Color(0xFFFFCDD2), radius = 2.6f, center = Offset(sx, sy))
+                        } else if (isSel) {
+                            drawCircle(Color(0xFFFFB74D), radius = 4.2f, center = Offset(sx, sy))
+                        } else {
+                            drawCircle(Color(0xCCFFFFFF), radius = 2.2f, center = Offset(sx, sy))
+                        }
+                    }
+
+                    // 9. Selection bounding box & transform gizmo handle
+                    if (selectedVerts.isNotEmpty()) {
+                        var sMinU = Float.POSITIVE_INFINITY; var sMaxU = Float.NEGATIVE_INFINITY
+                        var sMinV = Float.POSITIVE_INFINITY; var sMaxV = Float.NEGATIVE_INFINITY
+                        for (ui in selectedVerts) {
+                            val u = map.uvCoords[ui * 2]; val v = map.uvCoords[ui * 2 + 1]
+                            if (u.isFinite() && v.isFinite()) {
+                                if (u < sMinU) sMinU = u; if (u > sMaxU) sMaxU = u
+                                if (v < sMinV) sMinV = v; if (v > sMaxV) sMaxV = v
+                            }
+                        }
+                        if (sMinU.isFinite()) {
+                            val bx0 = uvToX(sMinU); val by0 = uvToY(sMaxV)
+                            val bx1 = uvToX(sMaxU); val by1 = uvToY(sMinV)
+                            drawRect(
+                                color = Color(0xCCFFB74D),
+                                topLeft = Offset(bx0 - 4f, by0 - 4f),
+                                size = Size((bx1 - bx0) + 8f, (by1 - by0) + 8f),
+                                style = Stroke(1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                            )
+                            val cx = (bx0 + bx1) * 0.5f; val cy = (by0 + by1) * 0.5f
+                            drawLine(Color(0xFFEF4444), Offset(cx, cy), Offset(cx + 28f, cy), 2.5f)
+                            drawLine(Color(0xFF22C55E), Offset(cx, cy), Offset(cx, cy - 28f), 2.5f)
+                            drawCircle(Color.White, radius = 4.5f, center = Offset(cx, cy))
+                        }
+                    }
+                }
+
+                // 10. Active Box Select marquee / Lasso path
+                val ms = marqueeStart; val me = marqueeEnd
+                if (ms != null && me != null) {
+                    val left = min(ms.x, me.x); val top = min(ms.y, me.y)
+                    val w = abs(me.x - ms.x); val h = abs(me.y - ms.y)
+                    drawRect(Color(0x2860A5FA), topLeft = Offset(left, top), size = Size(w, h))
+                    drawRect(Color(0xFF60A5FA), topLeft = Offset(left, top), size = Size(w, h), style = Stroke(1.6f))
+                }
+                if (lassoPoints.size >= 2) {
+                    val lp = Path().apply {
+                        moveTo(lassoPoints.first().x, lassoPoints.first().y)
+                        for (i in 1 until lassoPoints.size) lineTo(lassoPoints[i].x, lassoPoints[i].y)
+                    }
+                    drawPath(lp, color = Color(0xFF60A5FA), style = Stroke(1.8f))
+                }
+
+                // 11. Subtle coordinate rulers (0.0, 0.5, 1.0 & pixel resolution)
+                val texW = displayMap?.textureWidth ?: 1024
+                val tickPaint = android.graphics.Paint().apply {
+                    color = android.graphics.Color.argb(175, 180, 186, 198)
+                    textSize = 18f
+                    isAntiAlias = true
+                }
+                for (t in floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+                    val sx = uvToX(t)
+                    val sy = uvToY(t)
+                    if (sx in 18f..(size.width - 24f)) {
+                        drawContext.canvas.nativeCanvas.drawText("%.2f".format(t), sx - 12f, size.height - 6f, tickPaint)
+                    }
+                    if (sy in 22f..(size.height - 18f)) {
+                        drawContext.canvas.nativeCanvas.drawText("${(t * texW).toInt()}", 4f, sy + 5f, tickPaint)
+                    }
+                }
+            }
+
+            // Bottom-left compact stats HUD
+            val map = displayMap
+            val statsText = if (map == null) {
+                "Select a 3D mesh to edit UVs"
+            } else {
+                val pinTxt = if (map.pinnedUvVertices.isNotEmpty()) " · ${map.pinnedUvVertices.size} pin" else ""
+                val covTxt = metrics?.let { " · ${"%.1f".format(it.uvCoveragePercent)}% cov" }.orEmpty()
+                val missCount = metrics?.perFaceMissing?.count { it } ?: 0
+                val missTxt = if (missCount > 0) " · $missCount missing!" else ""
+                "${map.islands.size} isl · ${map.uvVertexCount} uvv · $seamCount seams · ${map.textureWidth}px$pinTxt$covTxt$missTxt"
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xBF141417))
+                    .border(0.5.dp, StudioBorderBalancedDark, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = statsText,
+                    color = StudioTextSecondaryBalanced,
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawDiagnosticChecker(x0: Float, y0: Float, w: Float, h: Float, tiles: Int) {
+    val cw = w / tiles; val ch = h / tiles
+    val paletteA = listOf(Color(0xFF2B303A), Color(0xFF3A4454), Color(0xFF2F3E46), Color(0xFF3D344B))
+    val paletteB = listOf(Color(0xFFDCE1E9), Color(0xFFC5D1E0), Color(0xFFCDE0DA), Color(0xFFDCD3E8))
+    val textPaint = android.graphics.Paint().apply {
+        textSize = (min(cw, ch) * 0.34f).coerceIn(10f, 26f)
+        isAntiAlias = true
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    for (r in 0 until tiles) {
+        for (c in 0 until tiles) {
+            val isLight = (r + c) % 2 == 0
+            val pIdx = ((r / 2) + (c / 2)) % 4
+            val col = if (isLight) paletteB[pIdx].copy(alpha = 0.24f) else paletteA[pIdx].copy(alpha = 0.55f)
+            val tx = x0 + c * cw; val ty = y0 + r * ch
+            drawRect(col, topLeft = Offset(tx, ty), size = Size(cw, ch))
+            if (cw >= 24f && ch >= 24f) {
+                textPaint.color = if (isLight) android.graphics.Color.argb(120, 240, 244, 248) else android.graphics.Color.argb(90, 175, 185, 198)
+                val label = "${'A' + r}${c + 1}"
+                drawContext.canvas.nativeCanvas.drawText(label, tx + cw * 0.5f, ty + ch * 0.58f, textPaint)
+            }
+        }
+    }
+}
+
+private fun computeFaceFillColor(
+    fi: Int,
+    isSel: Boolean,
+    mode: UvOverlayMode,
+    metrics: UvDistortionMetrics?,
+    avgTd: Float
+): Color {
+    if (isSel) return Color(0x55FFB74D)
+    if (metrics == null) {
+        return if (mode == UvOverlayMode.CHECKER) Color(0x18FFFFFF) else Color(0x2294A3B8)
+    }
+    return when (mode) {
+        UvOverlayMode.STRETCH -> {
+            val s = metrics.perFaceStretch.getOrElse(fi) { 1f }
+            val t = ((s - 1f) / 1.5f).coerceIn(0f, 1f)
+            heatmapColor(t, 0.52f)
+        }
+        UvOverlayMode.DISTORTION -> {
+            val a = metrics.perFaceAngleDistortion.getOrElse(fi) { 0f }
+            val t = (a / 0.45f).coerceIn(0f, 1f)
+            heatmapColor(t, 0.52f)
+        }
+        UvOverlayMode.OVERLAP -> when {
+            fi in metrics.overlappingFaces -> Color(0x88FF1744)
+            fi in metrics.intentionalOverlapFaces -> Color(0x6606B6D4)
+            else -> Color(0x2094A3B8)
+        }
+        UvOverlayMode.TEXEL_DENSITY -> {
+            val td = metrics.perFaceTexelDensity.getOrElse(fi) { avgTd }
+            val ratio = (td / avgTd.coerceAtLeast(1f)).coerceIn(0.25f, 2.5f)
+            val t = ((ratio - 0.5f) / 1.5f).coerceIn(0f, 1f)
+            heatmapColor(t, 0.48f)
+        }
+        UvOverlayMode.OUT_OF_BOUNDS -> {
+            if (metrics.perFaceOutOfBounds.getOrElse(fi) { false }) Color(0x88F59E0B) else Color(0x2094A3B8)
+        }
+        UvOverlayMode.MISSING -> {
+            if (metrics.perFaceDegenerate.getOrElse(fi) { false }) Color(0x88EF4444) else Color(0x2222C55E)
+        }
+        else -> Color(0x2294A3B8)
+    }
+}
+
+private fun heatmapColor(t: Float, alpha: Float): Color {
+    val c = t.coerceIn(0f, 1f)
+    return when {
+        c < 0.33f -> {
+            val k = c / 0.33f
+            Color(red = 0.12f, green = 0.35f + 0.55f * k, blue = 0.92f - 0.32f * k, alpha = alpha)
+        }
+        c < 0.66f -> {
+            val k = (c - 0.33f) / 0.33f
+            Color(red = 0.12f + 0.85f * k, green = 0.9f, blue = 0.6f * (1f - k), alpha = alpha)
+        }
+        else -> {
+            val k = (c - 0.66f) / 0.34f
+            Color(red = 0.97f, green = 0.9f - 0.72f * k, blue = 0.1f, alpha = alpha)
+        }
+    }
+}
+
+@Composable
+private fun UvMiniChip(
+    label: String,
+    active: Boolean,
+    tag: String,
+    accent: Color = StudioPureWhite,
+    onClick: () -> Unit
+) {
+    val bg = if (active) accent.copy(alpha = 0.22f) else StudioSecondaryPanelDark
+    val stroke = if (active) accent else StudioBorderBalancedDark
+    val txt = if (active) StudioPureWhite else StudioTextSecondaryBalanced
+    Box(
+        modifier = Modifier
+            .height(24.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(bg)
+            .border(0.8.dp, stroke, RoundedCornerShape(5.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = label, color = txt, fontSize = 10.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+    }
+}

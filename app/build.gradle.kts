@@ -76,7 +76,16 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all { testTask ->
+        System.getProperties().stringPropertyNames()
+          .filter { it.startsWith("robolectric.") }
+          .forEach { key -> testTask.systemProperty(key, System.getProperty(key)) }
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

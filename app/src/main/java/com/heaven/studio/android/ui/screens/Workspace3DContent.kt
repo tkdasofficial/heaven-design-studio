@@ -60,6 +60,7 @@ import com.heaven.studio.android.ui.components.ProjectDetailsDialog
 import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.components.UnsavedChangesDialog
+import com.heaven.studio.android.ui.components.UvEditorPane
 import com.heaven.studio.android.ui.theme.AxisXColor
 import com.heaven.studio.android.ui.theme.AxisYColor
 import com.heaven.studio.android.ui.theme.AxisZColor
@@ -274,6 +275,16 @@ fun Workspace3DScreen(
                         }
                     }
 
+                    val inUvMode = ui3D.mode == Mode3D.UV_EDIT
+                    val uvLayout = if (inUvMode) ui3D.uvEditorLayoutMode else UvEditorLayoutMode.VIEWPORT_ONLY
+                    val show3DViewport = uvLayout != UvEditorLayoutMode.UV_ONLY
+                    val show2DUvEditor = inUvMode && uvLayout != UvEditorLayoutMode.VIEWPORT_ONLY
+                    val activeUvMesh = remember(primarySelected, scene.objects, ui3D.selectedObjectIds) {
+                        selectedObjects.firstOrNull { it.kind == ObjectKind3D.MESH }
+                            ?: primarySelected?.takeIf { it.kind == ObjectKind3D.MESH }
+                    }
+                    val activeUvMap = activeUvMesh?.uvData?.activeMap
+
                     Box(
                         modifier = Modifier
                             .size(width = vpWidth.coerceAtLeast(1.dp), height = vpHeight.coerceAtLeast(1.dp))
@@ -292,116 +303,190 @@ fun Workspace3DScreen(
                         val targetArmObj = remember(scene.objects, ui3D.selectedObjectIds) {
                             viewModel.resolveTargetArmatureFromList(scene.objects)
                         }
-                        Viewport3DView(
-                            renderState = Viewport3DRenderState(
-                                scene = scene,
-                                selectedObjectIds = ui3D.selectedObjectIds,
-                                activeMode = ui3D.mode,
-                                editSelectionMode = ui3D.editSelectionMode,
-                                selectedEditIndex = ui3D.selectedEditIndex,
-                                maxSegmentsCap = effectiveMaxSegs,
-                                resolutionScale = effectiveResScale,
-                                fpsCap = settings.fpsCap,
-                                isInteracting = false,
-                                adaptiveConfig = adaptiveConfig,
-                                manualOriginRebaseNonce = manualRebaseNonce,
-                                renderTick = renderTick,
-                                objectMoveMode = ui3D.objectMoveMode,
-                                transformTool = ui3D.transformTool,
-                                boxSelectMode = ui3D.boxSelectMode,
-                                selectedVertices = ui3D.selectedVertices,
-                                selectedEdges = ui3D.selectedEdges,
-                                selectedFaces = ui3D.selectedFaces,
-                                activeSculptBrush = ui3D.activeSculptBrush,
-                                sculptBrushRadius = ui3D.sculptBrushSize,
-                                isolatedObjectIds = ui3D.isolatedObjectIds,
-                                selectedCurvePointIndex = ui3D.selectedCurvePointIdx,
-                                showSkeletons = ui3D.showBoneOverlay,
-                                showWeightHeatmap = ui3D.weightHeatmapEnabled,
-                                activeWeightBoneId = targetArmObj?.armatureData?.activeBoneId,
-                                weightPaintMode = ui3D.weightPaintMode,
-                                weightBrushRadius = ui3D.weightPaintRadius,
-                                rigPoseRevision = ui3D.rigPoseRevision
-                            ),
-                            liveCameraFlow = viewModel.liveCamera3D,
-                            onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
-                            onPanDelta = { dx, dy -> viewModel.panCamera3D(dx, dy) },
-                            onZoomFactor = { z -> viewModel.zoomCamera3D(z) },
-                            onTapViewport = { x, y, w, h -> viewModel.selectObjectAtTap3D(x, y, w, h) },
-                            onDoubleTapViewport = { viewModel.focusSelected3D() },
-                            onInteractionStateChanged = { active ->
-                                if (!active) viewModel.commitLiveCameraToProject()
-                            },
-                            onTelemetryUpdate = { viewModel.updateWorldTelemetry(it) },
-                            onViewportDragAction = { dx, dy, px, py, vw, vh, phase ->
-                                viewModel.onViewportDragAction3D(dx, dy, px, py, vw, vh, phase)
-                            },
-                            onBoxSelectComplete = { minX, minY, maxX, maxY, vw, vh ->
-                                viewModel.onBoxSelectComplete3D(minX, minY, maxX, maxY, vw, vh)
-                            },
-                            modifier = Modifier.fillMaxSize().testTag("viewport_3d_surface")
-                        )
 
-                        Viewport3DOverlayHUD(
-                            scene = scene,
-                            ui3D = ui3D,
-                            liveCameraFlow = viewModel.liveCamera3D,
-                            onToggleMoveMode = { viewModel.toggleObjectMoveMode() },
-                            onCycleDisplayMode = {
-                                val entries = ViewportDisplayMode.entries
-                                val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
-                                viewModel.update3DScene("Display: ${next.label}") { it.copy(displayMode = next) }
-                            },
-                            onToggleProjection = {
-                                val curCam = viewModel.liveCamera3D.value
-                                val next = if (curCam.projection == ProjectionMode.PERSPECTIVE) {
-                                    ProjectionMode.ORTHOGRAPHIC
-                                } else {
-                                    ProjectionMode.PERSPECTIVE
-                                }
-                                viewModel.update3DScene("Projection: ${next.label}") { it.copy(camera = curCam.copy(projection = next)) }
-                            },
-                            onFrameAll = { viewModel.frameAll3D() },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (show3DViewport) {
+                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    Viewport3DView(
+                                        renderState = Viewport3DRenderState(
+                                            scene = scene,
+                                            selectedObjectIds = ui3D.selectedObjectIds,
+                                            activeMode = ui3D.mode,
+                                            editSelectionMode = ui3D.editSelectionMode,
+                                            selectedEditIndex = ui3D.selectedEditIndex,
+                                            maxSegmentsCap = effectiveMaxSegs,
+                                            resolutionScale = effectiveResScale,
+                                            fpsCap = settings.fpsCap,
+                                            isInteracting = false,
+                                            adaptiveConfig = adaptiveConfig,
+                                            manualOriginRebaseNonce = manualRebaseNonce,
+                                            renderTick = renderTick,
+                                            objectMoveMode = ui3D.objectMoveMode,
+                                            transformTool = ui3D.transformTool,
+                                            boxSelectMode = ui3D.boxSelectMode,
+                                            selectedVertices = ui3D.selectedVertices,
+                                            selectedEdges = ui3D.selectedEdges,
+                                            selectedFaces = ui3D.selectedFaces,
+                                            activeSculptBrush = ui3D.activeSculptBrush,
+                                            sculptBrushRadius = ui3D.sculptBrushSize,
+                                            isolatedObjectIds = ui3D.isolatedObjectIds,
+                                            selectedCurvePointIndex = ui3D.selectedCurvePointIdx,
+                                            showSkeletons = ui3D.showBoneOverlay,
+                                            showWeightHeatmap = ui3D.weightHeatmapEnabled,
+                                            activeWeightBoneId = targetArmObj?.armatureData?.activeBoneId,
+                                            weightPaintMode = ui3D.weightPaintMode,
+                                            weightBrushRadius = ui3D.weightPaintRadius,
+                                            rigPoseRevision = ui3D.rigPoseRevision,
+                                            showUvSeams = ui3D.showSeamsIn3D,
+                                            uvRevision = ui3D.uvRevision
+                                        ),
+                                        liveCameraFlow = viewModel.liveCamera3D,
+                                        onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
+                                        onPanDelta = { dx, dy -> viewModel.panCamera3D(dx, dy) },
+                                        onZoomFactor = { z -> viewModel.zoomCamera3D(z) },
+                                        onTapViewport = { x, y, w, h -> viewModel.selectObjectAtTap3D(x, y, w, h) },
+                                        onDoubleTapViewport = { viewModel.focusSelected3D() },
+                                        onInteractionStateChanged = { active ->
+                                            if (!active) viewModel.commitLiveCameraToProject()
+                                        },
+                                        onTelemetryUpdate = { viewModel.updateWorldTelemetry(it) },
+                                        onViewportDragAction = { dx, dy, px, py, vw, vh, phase ->
+                                            viewModel.onViewportDragAction3D(dx, dy, px, py, vw, vh, phase)
+                                        },
+                                        onBoxSelectComplete = { minX, minY, maxX, maxY, vw, vh ->
+                                            viewModel.onBoxSelectComplete3D(minX, minY, maxX, maxY, vw, vh)
+                                        },
+                                        modifier = Modifier.fillMaxSize().testTag("viewport_3d_surface")
+                                    )
 
-                        // Minimal Empty Scene Guidance
-                        if (scene.objects.isEmpty()) {
-                            Surface(
-                                modifier = Modifier.align(Alignment.Center).testTag("empty_3d_scene_hint"),
-                                color = StudioPanelCharcoal.copy(alpha = 0.94f),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, StudioHairlineBorder)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text("Empty Scene", style = MaterialTheme.typography.titleSmall, color = StudioTextPrimary)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = { viewModel.addPrimitive3D(PrimitiveType.CUBE) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier.defaultMinSize(minHeight = 38.dp).testTag("empty_add_cube")
+                                    Viewport3DOverlayHUD(
+                                        scene = scene,
+                                        ui3D = ui3D,
+                                        liveCameraFlow = viewModel.liveCamera3D,
+                                        onToggleMoveMode = { viewModel.toggleObjectMoveMode() },
+                                        onCycleDisplayMode = {
+                                            val entries = ViewportDisplayMode.entries
+                                            val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
+                                            viewModel.update3DScene("Display: ${next.label}") { it.copy(displayMode = next) }
+                                        },
+                                        onToggleProjection = {
+                                            val curCam = viewModel.liveCamera3D.value
+                                            val next = if (curCam.projection == ProjectionMode.PERSPECTIVE) {
+                                                ProjectionMode.ORTHOGRAPHIC
+                                            } else {
+                                                ProjectionMode.PERSPECTIVE
+                                            }
+                                            viewModel.update3DScene("Projection: ${next.label}") { it.copy(camera = curCam.copy(projection = next)) }
+                                        },
+                                        onFrameAll = { viewModel.frameAll3D() },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+
+                                    // Minimal Empty Scene Guidance
+                                    if (scene.objects.isEmpty()) {
+                                        Surface(
+                                            modifier = Modifier.align(Alignment.Center).testTag("empty_3d_scene_hint"),
+                                            color = StudioPanelCharcoal.copy(alpha = 0.94f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, StudioHairlineBorder)
                                         ) {
-                                            Text("+ Cube")
-                                        }
-                                        OutlinedButton(
-                                            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PRIMITIVE_SHAPES) },
-                                            shape = RoundedCornerShape(8.dp),
-                                            colors = ButtonDefaults.outlinedButtonColors(
-                                                containerColor = StudioButtonIdleFill,
-                                                contentColor = StudioButtonIdleLabel
-                                            ),
-                                            border = BorderStroke(1.dp, StudioButtonIdleBorder),
-                                            modifier = Modifier.defaultMinSize(minHeight = 38.dp)
-                                        ) {
-                                            Text("Primitives")
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text("Empty Scene", style = MaterialTheme.typography.titleSmall, color = StudioTextPrimary)
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        onClick = { viewModel.addPrimitive3D(PrimitiveType.CUBE) },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        modifier = Modifier.defaultMinSize(minHeight = 38.dp).testTag("empty_add_cube")
+                                                    ) {
+                                                        Text("+ Cube")
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PRIMITIVE_SHAPES) },
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                            containerColor = StudioButtonIdleFill,
+                                                            contentColor = StudioButtonIdleLabel
+                                                        ),
+                                                        border = BorderStroke(1.dp, StudioButtonIdleBorder),
+                                                        modifier = Modifier.defaultMinSize(minHeight = 38.dp)
+                                                    ) {
+                                                        Text("Primitives")
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
+                            }
+
+                            if (show3DViewport && show2DUvEditor) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(StudioBorderBalancedDark)
+                                )
+                            }
+
+                            if (show2DUvEditor) {
+                                UvEditorPane(
+                                    activeObject = activeUvMesh,
+                                    uvMap = activeUvMap,
+                                    seamCount = activeUvMesh?.uvData?.seamEdges?.size ?: 0,
+                                    selection = ui3D.uvSelection,
+                                    transformTool = ui3D.uvTransformTool,
+                                    overlayMode = ui3D.uvOverlayMode,
+                                    layoutMode = ui3D.uvEditorLayoutMode,
+                                    snapToGrid = ui3D.uvSnapToGrid,
+                                    gridSubdivisions = ui3D.uvGridSubdivisions,
+                                    snapToPixels = ui3D.uvSnapToPixels,
+                                    previewSnapshot = ui3D.pendingUvPreview,
+                                    uvRevision = ui3D.uvRevision,
+                                    onLayoutModeChange = { viewModel.setUvEditorLayoutMode(it) },
+                                    onSelectionModeChange = { viewModel.setUvSelectionMode(it) },
+                                    onTransformToolChange = { viewModel.setUvTransformTool(it) },
+                                    onCycleOverlay = { viewModel.cycleUvOverlayMode() },
+                                    onToggleGridSnap = { viewModel.setUvSnapToGrid(!ui3D.uvSnapToGrid) },
+                                    onTogglePixelSnap = { viewModel.setUvSnapToPixels(!ui3D.uvSnapToPixels) },
+                                    onTapSelect = { u, v, r, add -> viewModel.tapSelectUv(u, v, r, add) },
+                                    onBoxSelect = { u0, v0, u1, v1, add -> viewModel.boxSelectUv(u0, v0, u1, v1, add) },
+                                    onLassoSelect = { poly, add -> viewModel.lassoSelectUv(poly, add) },
+                                    onDragTransform = { du, dv, tool -> viewModel.dragTransformUv(du, dv, tool) },
+                                    onDragTransformEnd = { viewModel.finishInteractiveEdit3D() },
+                                    onConfirmPreview = { viewModel.confirmUvPreview() },
+                                    onDiscardPreview = { viewModel.discardUvPreview() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
+                        }
+
+                        // Compact UV Split toggle pill when in UV_EDIT & VIEWPORT_ONLY so user can return to 2D UV pane
+                        if (inUvMode && !show2DUvEditor) {
+                            Surface(
+                                color = StudioPanelCharcoal.copy(alpha = 0.92f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { viewModel.setUvEditorLayoutMode(UvEditorLayoutMode.SPLIT) }
+                                    .testTag("uv_reopen_split_button")
+                            ) {
+                                Text(
+                                    text = "Show UV Editor",
+                                    color = StudioPureWhite,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
                             }
                         }
                     }

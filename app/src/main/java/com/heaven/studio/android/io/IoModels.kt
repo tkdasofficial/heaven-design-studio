@@ -2,6 +2,7 @@ package com.heaven.studio.android.io
 
 import com.heaven.studio.android.domain.model.ProjectDocument
 import com.heaven.studio.android.domain.model.RigExportCompatibilityReport
+import com.heaven.studio.android.domain.model.UvExportCompatibilityReport
 
 enum class IoAssetCategory(val label: String) {
     PROJECT("HEAVEN STUDIO Project"),
@@ -257,6 +258,13 @@ data class UniversalMaterial(
     val metallicRoughnessTextureId: String? = null
 )
 
+data class UniversalUvChannel(
+    val name: String,
+    val channelIndex: Int,
+    val uvs: FloatArray,
+    val isLightmap: Boolean = false
+)
+
 data class UniversalMesh(
     val id: String,
     val name: String,
@@ -268,7 +276,10 @@ data class UniversalMesh(
     val materialIndex: Int = 0,
     val doubleSided: Boolean = false,
     val jointIndices: IntArray? = null,
-    val jointWeights: FloatArray? = null
+    val jointWeights: FloatArray? = null,
+    val uvChannelName: String = "UVMap",
+    val extraUvChannels: List<UniversalUvChannel> = emptyList(),
+    val uvSeams: LongArray? = null
 ) {
     val vertexCount: Int get() = positions.size / 3
     val triangleCount: Int get() = indices.size / 3
@@ -487,7 +498,8 @@ data class UniversalExportOutput(
     val primaryBytes: ByteArray,
     val companionFiles: Map<String, ByteArray> = emptyMap(),
     val warnings: List<String> = emptyList(),
-    val rigCompatibilityReport: RigExportCompatibilityReport? = null
+    val rigCompatibilityReport: RigExportCompatibilityReport? = null,
+    val uvCompatibilityReport: UvExportCompatibilityReport? = null
 ) {
     val requiresBundleZip: Boolean get() = companionFiles.isNotEmpty()
 }

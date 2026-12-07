@@ -258,6 +258,20 @@ object GltfGlbCodec {
                 val pos = readFloats(posIdx, 3) ?: return@forEachIndexed
                 val norm = attrs.intVal("NORMAL", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
                 val uv = attrs.intVal("TEXCOORD_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 2) }
+                val uvNames = ((prim.obj("extras")?.arr("uvChannelNames")) as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                val lmFlags = ((prim.obj("extras")?.arr("uvChannelLightmap")) as? List<*>)?.map { it == true }.orEmpty()
+                val extraUvs = ArrayList<UniversalUvChannel>()
+                for (ch in 1..3) {
+                    val accIdx = attrs.intVal("TEXCOORD_$ch", -1)
+                    if (accIdx >= 0) {
+                        val chFloats = readFloats(accIdx, 2)
+                        if (chFloats != null && chFloats.size == (pos.size / 3) * 2) {
+                            val chName = uvNames.getOrNull(ch)?.takeIf { it.isNotBlank() } ?: "UVMap.$ch"
+                            val isLm = lmFlags.getOrNull(ch) == true || chName.contains("lightmap", true)
+                            extraUvs += UniversalUvChannel(chName, ch, chFloats, isLm)
+                        }
+                    }
+                }
                 val col = attrs.intVal("COLOR_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
                 val joints0 = attrs.intVal("JOINTS_0", -1).takeIf { it >= 0 }?.let { readJointInts(it, 4) }
                 val weights0 = attrs.intVal("WEIGHTS_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 4) }
@@ -265,7 +279,21 @@ object GltfGlbCodec {
                 val matIdx = prim.intVal("material", 0).coerceAtLeast(0)
                 val ds = materials.getOrNull(matIdx)?.doubleSided ?: false
                 val subName = if (prims.size > 1) "${mName}_$pIdx" else mName
-                outMeshes += UniversalMesh("mesh_${outMeshes.size}", subName, pos, norm, uv, col, idx, matIdx, ds, joints0, weights0)
+                outMeshes += UniversalMesh(
+                    id = "mesh_${outMeshes.size}",
+                    name = subName,
+                    positions = pos,
+                    normals = norm,
+                    uvs = uv,
+                    colors = col,
+                    indices = idx,
+                    materialIndex = matIdx,
+                    doubleSided = ds,
+                    jointIndices = joints0,
+                    jointWeights = weights0,
+                    uvChannelName = uvNames.firstOrNull()?.takeIf { it.isNotBlank() } ?: "UVMap",
+                    extraUvChannels = extraUvs
+                )
             }
         }
 
@@ -415,10 +443,24 @@ object GltfGlbCodec {
                 attrs["NORMAL"] = accessors.size
                 accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC3")
             }
+            val exportedUvNames = ArrayList<String>()
+            val exportedLmFlags = ArrayList<Boolean>()
             mesh.uvs?.takeIf { it.size == vCount * 2 }?.let { u ->
                 val bv = appendBytes(floatsToLeBytes(u), 34962)
                 attrs["TEXCOORD_0"] = accessors.size
                 accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC2")
+                exportedUvNames += mesh.uvChannelName.ifBlank { "UVMap" }
+                exportedLmFlags += mesh.uvChannelName.contains("lightmap", true)
+            }
+            mesh.extraUvChannels.take(3).forEachIndexed { eIdx, ch ->
+                if (ch.uvs.size == vCount * 2) {
+                    val slot = eIdx + 1
+                    val bv = appendBytes(floatsToLeBytes(ch.uvs), 34962)
+                    attrs["TEXCOORD_$slot"] = accessors.size
+                    accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC2")
+                    exportedUvNames += ch.name.ifBlank { "UVMap.$slot" }
+                    exportedLmFlags += ch.isLightmap
+                }
             }
             mesh.colors?.takeIf { it.size == pos.size }?.let { c ->
                 val bv = appendBytes(floatsToLeBytes(c), 34962)
@@ -446,6 +488,12 @@ object GltfGlbCodec {
             prim["indices"] = idxAcc
             if (options.includeMaterials && mesh.materialIndex in scene.materials.indices) {
                 prim["material"] = mesh.materialIndex
+            }
+            if (exportedUvNames.isNotEmpty()) {
+                prim["extras"] = mapOf(
+                    "uvChannelNames" to exportedUvNames,
+                    "uvChannelLightmap" to exportedLmFlags
+                )
             }
             gltfMeshes += mapOf("name" to mesh.name.ifBlank { "Mesh_$idx" }, "primitives" to listOf(prim))
         }

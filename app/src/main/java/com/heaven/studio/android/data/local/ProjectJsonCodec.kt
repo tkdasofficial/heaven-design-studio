@@ -2,6 +2,7 @@ package com.heaven.studio.android.data.local
 
 import android.util.Base64
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.uv.UVDataSerializer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -724,6 +725,9 @@ object ProjectJsonCodec {
         o.rigBinding?.let { rb ->
             put("rigBinding", encodeMeshRigBinding(rb))
         }
+        o.uvData?.let { uv ->
+            put("uvData", UVDataSerializer.encodeMeshUvData(uv))
+        }
     }
 
     private fun decodeSceneObject(o: JSONObject, index: Int): SceneObject3D {
@@ -842,6 +846,7 @@ object ProjectJsonCodec {
         val customMesh = o.optJSONObject("customMesh")?.let { decodeCustomMesh(it) }
         val armatureData = o.optJSONObject("armatureData")?.let { decodeArmatureData(it) }
         val rigBinding = o.optJSONObject("rigBinding")?.let { decodeMeshRigBinding(it) }
+        val uvData = o.optJSONObject("uvData")?.let { UVDataSerializer.decodeMeshUvData(it) }
         return SceneObject3D(
             id = o.getString("id"),
             name = o.optString("name", "Object ${index + 1}"),
@@ -873,7 +878,8 @@ object ProjectJsonCodec {
             isCompoundGroup = o.optBoolean("isCompoundGroup", false),
             joinedSourceSnapshots = joinedSnapshots,
             armatureData = armatureData,
-            rigBinding = rigBinding
+            rigBinding = rigBinding,
+            uvData = uvData
         )
     }
 
