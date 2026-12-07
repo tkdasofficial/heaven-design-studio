@@ -218,6 +218,7 @@ object Fbx3dsCodec {
     private fun parseAsciiFbx(bytes: ByteArray, fileName: String): UniversalScene3D {
         val text = String(bytes, Charsets.UTF_8)
         val meshes = ArrayList<UniversalMesh>()
+        val geomIds = ArrayList<Long>()
         var searchPos = 0
         while (true) {
             val geomStart = text.indexOf("Geometry:", searchPos)
@@ -237,8 +238,11 @@ object Fbx3dsCodec {
                     val vCount = verts.size / 3
                     val uvs = uvBlock?.let { parseDoubleFloats(it) }?.takeIf { it.size >= vCount * 2 }?.copyOf(vCount * 2)
                     val norms = nrmBlock?.let { parseDoubleFloats(it) }?.takeIf { it.size >= verts.size }?.copyOf(verts.size)
-                    val nameMatch = Regex("Geometry::([^\"\\r\\n]+)").find(text.substring(geomStart, minOf(geomStart + 120, text.length)))
+                    val header = text.substring(geomStart, minOf(geomStart + 160, text.length))
+                    val geomId = Regex("""Geometry:\s*(\d+)""").find(header)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: (100_000L + meshes.size * 10L)
+                    val nameMatch = Regex("Geometry::([^\"\\r\\n]+)").find(header)
                     val name = nameMatch?.groupValues?.getOrNull(1) ?: "FbxMesh_${meshes.size}"
+                    geomIds += geomId
                     meshes += UniversalMesh("fbx_${meshes.size}", name, verts, norms, uvs, null, tris)
                 }
             }
@@ -282,11 +286,22 @@ object Fbx3dsCodec {
             )
         }
 
-        // Parse Cluster vertex weights
+        // Parse Cluster vertex weights (per Skin -> Geometry when connected, else fallback to mesh 0)
         val clusterRegex = Regex("""Deformer:\s*(\d+),\s*"SubDeformer::([^"]+)",\s*"Cluster"\s*\{""")
         val clusterList = clusterRegex.findAll(text).toList()
+        val skinRegex = Regex("""Deformer:\s*(\d+),\s*"Deformer::[^"]*",\s*"Skin"\s*\{""")
+        val skinIdToMeshIdx = HashMap<Long, Int>()
+        val geomIdToMeshIdx = geomIds.withIndex().associate { (idx, gid) -> gid to idx }
+        for (sm in skinRegex.findAll(text)) {
+            val sId = sm.groupValues[1].toLongOrNull() ?: continue
+            val gId = childToParent[sId]
+            val mIdx = gId?.let { geomIdToMeshIdx[it] } ?: 0
+            skinIdToMeshIdx[sId] = mIdx
+        }
+
         val skins = ArrayList<UniversalSkin>()
         val finalMeshes = meshes.toMutableList()
+        val skinnedMeshes = HashSet<Int>()
         if (limbIds.isNotEmpty() || clusterList.isNotEmpty()) {
             val limbIdSet = limbIds.map { it.first }.toSet()
             val limbIndexById = limbIds.withIndex().associate { (i, p) -> p.first to i }
@@ -298,34 +313,49 @@ object Fbx3dsCodec {
             }
 
             if (finalMeshes.isNotEmpty() && clusterList.isNotEmpty()) {
-                val primary = finalMeshes[0]
-                val vCount = primary.vertexCount
-                val perVert = Array(vCount) { ArrayList<Pair<Int, Float>>(4) }
+                val perMeshPerVert = Array(finalMeshes.size) { mIdx ->
+                    Array(finalMeshes[mIdx].vertexCount) { ArrayList<Pair<Int, Float>>(4) }
+                }
+                val touchedMeshes = HashSet<Int>()
                 clusterList.forEachIndexed { cIdx, cm ->
+                    val cId = cm.groupValues[1].toLongOrNull() ?: -1L
+                    val parentSkinId = childToParent[cId]
+                    val targetMeshIdx = (parentSkinId?.let { skinIdToMeshIdx[it] } ?: 0).coerceIn(0, finalMeshes.size - 1)
+                    val targetMesh = finalMeshes[targetMeshIdx]
+                    val vCount = targetMesh.vertexCount
+
                     val cBlockEnd = findMatchingBrace(text, text.indexOf('{', cm.range.first)) ?: cm.range.last
                     val cBlock = text.substring(cm.range.first, minOf(cBlockEnd, text.length))
                     val cVerts = extractFbxArrayBlock(cBlock, "Indexes:")?.let { parseInts(it) } ?: IntArray(0)
                     val cWeights = extractFbxArrayBlock(cBlock, "Weights:")?.let { parseDoubleFloats(it) } ?: FloatArray(0)
                     val rawName = cm.groupValues[2].removePrefix("Cluster_")
                     val jIdx = limbNameToIndex[rawName] ?: cIdx.coerceAtMost((jointNames.size - 1).coerceAtLeast(0))
+                    val pv = perMeshPerVert[targetMeshIdx]
                     for (k in 0 until minOf(cVerts.size, cWeights.size)) {
                         val vi = cVerts[k]
                         if (vi in 0 until vCount && cWeights[k] > 1e-4f) {
-                            perVert[vi] += jIdx to cWeights[k]
+                            pv[vi] += jIdx to cWeights[k]
+                            touchedMeshes += targetMeshIdx
                         }
                     }
                 }
-                val jIndices = IntArray(vCount * 4)
-                val jWeights = FloatArray(vCount * 4)
-                for (v in 0 until vCount) {
-                    val top = perVert[v].sortedByDescending { it.second }.take(4)
-                    val sum = top.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(1e-6f)
-                    top.forEachIndexed { slot, (ji, w) ->
-                        jIndices[v * 4 + slot] = ji
-                        jWeights[v * 4 + slot] = w / sum
+                for (mIdx in touchedMeshes) {
+                    val mesh = finalMeshes[mIdx]
+                    val vCount = mesh.vertexCount
+                    val pv = perMeshPerVert[mIdx]
+                    val jIndices = IntArray(vCount * 4)
+                    val jWeights = FloatArray(vCount * 4)
+                    for (v in 0 until vCount) {
+                        val top = pv[v].sortedByDescending { it.second }.take(4)
+                        val sum = top.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+                        top.forEachIndexed { slot, (ji, w) ->
+                            jIndices[v * 4 + slot] = ji
+                            jWeights[v * 4 + slot] = w / sum
+                        }
                     }
+                    finalMeshes[mIdx] = mesh.copy(jointIndices = jIndices, jointWeights = jWeights)
+                    skinnedMeshes += mIdx
                 }
-                finalMeshes[0] = primary.copy(jointIndices = jIndices, jointWeights = jWeights)
             }
 
             skins += UniversalSkin(
@@ -342,7 +372,7 @@ object Fbx3dsCodec {
                 id = "fbx_node_$idx",
                 name = m.name,
                 meshIndices = listOf(idx),
-                skinIndex = if (idx == 0 && skins.isNotEmpty()) 0 else null
+                skinIndex = if (skins.isNotEmpty() && (idx in skinnedMeshes || idx == 0)) 0 else null
             )
         }
         val sceneName = finalMeshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName)
@@ -538,15 +568,17 @@ object Fbx3dsCodec {
                 connections.appendLine("""  C: "OO",$limbId,$parentFbx""")
             }
 
-            if (scene.meshes.isNotEmpty()) {
-                sb.appendLine("""  Deformer: $skinId, "Deformer::${primarySkin.name}", "Skin" { Version: 101 Link_DeformAcuracy: 50 }""")
-                connections.appendLine("""  C: "OO",$skinId,100000""")
-                val primaryMesh = scene.meshes[0]
-                val vCount = primaryMesh.vertexCount
-                val jIndices = primaryMesh.jointIndices
-                val jWeights = primaryMesh.jointWeights
+            scene.meshes.forEachIndexed { mIdx, targetMesh ->
+                val jIndices = targetMesh.jointIndices
+                val jWeights = targetMesh.jointWeights
+                if (mIdx > 0 && (jIndices == null || jWeights == null)) return@forEachIndexed
+                val skinId = 500_000L + mIdx * 1000L
+                val geomId = 100_000L + mIdx * 10L
+                sb.appendLine("""  Deformer: $skinId, "Deformer::${primarySkin.name}_$mIdx", "Skin" { Version: 101 Link_DeformAcuracy: 50 }""")
+                connections.appendLine("""  C: "OO",$skinId,$geomId""")
+                val vCount = targetMesh.vertexCount
                 primarySkin.jointNames.forEachIndexed { ji, jName ->
-                    val clusterId = 600_000L + ji * 10L
+                    val clusterId = 600_000L + mIdx * 10_000L + ji * 10L
                     val vertIdxList = ArrayList<Int>()
                     val vertWeightList = ArrayList<Float>()
                     if (jIndices != null && jWeights != null) {

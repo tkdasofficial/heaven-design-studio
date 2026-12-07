@@ -88,20 +88,32 @@ object SkeletonAnalysisEngine {
         val partNames = LinkedHashMap<String, String>()
         val wheelCenters = LinkedHashMap<String, Vec3>()
 
+        val worldMap = HierarchyTransformResolver.resolveAll(allObjects)
+        val originD = com.heaven.studio.android.engine3d.Vec3d(
+            armatureOrigin.x.toDouble(),
+            armatureOrigin.y.toDouble(),
+            armatureOrigin.z.toDouble()
+        )
+
         var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY; var minZ = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY; var maxZ = Float.NEGATIVE_INFINITY
 
         for (part in meshParts) {
             partNames[part.id] = part.name
             val bufs = PrimitiveMeshGenerator.generateForObject(part, maxSegmentsCap = 24)
-            val worldT = HierarchyTransformResolver.resolveWorldTransform(part, byId)
-            val worldMat = Math3D.trsMatrix(
-                (worldT.locX - armatureOrigin.x).toFloat(),
-                (worldT.locY - armatureOrigin.y).toFloat(),
-                (worldT.locZ - armatureOrigin.z).toFloat(),
-                worldT.rotX, worldT.rotY, worldT.rotZ,
-                worldT.scaleX.toFloat(), worldT.scaleY.toFloat(), worldT.scaleZ.toFloat()
-            )
+            val worldMat = FloatArray(16)
+            val wt = worldMap[part.id]
+            if (wt != null) {
+                wt.writeRelativeMatrix(worldMat, originD)
+            } else {
+                Math3D.trsMatrixRelativeInto(
+                    worldMat,
+                    part.transform.locX, part.transform.locY, part.transform.locZ,
+                    originD,
+                    part.transform.rotX, part.transform.rotY, part.transform.rotZ,
+                    part.transform.scaleX, part.transform.scaleY, part.transform.scaleZ
+                )
+            }
             var pMinX = Float.POSITIVE_INFINITY; var pMinY = Float.POSITIVE_INFINITY; var pMinZ = Float.POSITIVE_INFINITY
             var pMaxX = Float.NEGATIVE_INFINITY; var pMaxY = Float.NEGATIVE_INFINITY; var pMaxZ = Float.NEGATIVE_INFINITY
             val vCount = bufs.vertexCount
@@ -206,7 +218,7 @@ object SkeletonAnalysisEngine {
                 landmarks += "Creature Torso & Appendage Envelope"
                 SkeletonProfile.CREATURE
             }
-            "stylized" in joinedNames || (sliceStats[8].widthX > sliceStats[5].widthX * 0.55f && sizeY > 0.5f) -> {
+            "stylized" in joinedNames || ("finger" !in joinedNames && "pelvis" !in joinedNames && "jaw" !in joinedNames && sliceStats[8].widthX > sliceStats[5].widthX * 0.85f && sizeY > 0.5f) -> {
                 landmarks += "Stylized Character Proportions"
                 landmarks += "Pelvis / Shoulder / Head Slices"
                 SkeletonProfile.STYLIZED

@@ -242,11 +242,19 @@ object ColladaX3dAmf3mfCodec {
 
         val skinEls = doc.getElementsByTagName("skin")
         val finalMeshes = meshes.toMutableList()
+        val skinnedMeshIndices = HashSet<Int>()
         if (skinEls.length > 0 || jointNodes.isNotEmpty()) {
-            val skinEl = skinEls.item(0) as? Element
             var jointNames = jointNodes.map { it.name }
             var ibmFloats: FloatArray? = null
-            if (skinEl != null) {
+            for (sIdx in 0 until skinEls.length) {
+                val skinEl = skinEls.item(sIdx) as? Element ?: continue
+                val sourceAttr = skinEl.getAttribute("source").removePrefix("#")
+                val targetMeshIdx = if (sourceAttr.startsWith("geom_")) {
+                    sourceAttr.removePrefix("geom_").toIntOrNull()?.coerceIn(0, (finalMeshes.size - 1).coerceAtLeast(0)) ?: sIdx
+                } else {
+                    sIdx.coerceIn(0, (finalMeshes.size - 1).coerceAtLeast(0))
+                }
+
                 val srcNamesMap = HashMap<String, List<String>>()
                 val naEls = skinEl.getElementsByTagName("Name_array")
                 for (i in 0 until naEls.length) {
@@ -274,11 +282,13 @@ object ColladaX3dAmf3mfCodec {
                         }
                     }
                 }
-                srcNamesMap[jointKey]?.takeIf { it.isNotEmpty() }?.let { jointNames = it }
-                ibmFloats = faMap[ibmKey]
+                if (sIdx == 0) {
+                    srcNamesMap[jointKey]?.takeIf { it.isNotEmpty() }?.let { jointNames = it }
+                    ibmFloats = faMap[ibmKey]
+                }
 
                 val vwEl = skinEl.getElementsByTagName("vertex_weights").item(0) as? Element
-                if (vwEl != null && finalMeshes.isNotEmpty()) {
+                if (vwEl != null && targetMeshIdx in finalMeshes.indices) {
                     var wKey = ""; var jOff = 0; var wOff = 1
                     val vwIn = vwEl.getElementsByTagName("input")
                     for (i in 0 until vwIn.length) {
@@ -294,8 +304,8 @@ object ColladaX3dAmf3mfCodec {
                     val vcounts = vwEl.getElementsByTagName("vcount").item(0)?.textContent?.let { parseIntList(it) }
                     val vRaw = vwEl.getElementsByTagName("v").item(0)?.textContent?.let { parseIntList(it) }
                     if (wArr != null && vcounts != null && vRaw != null) {
-                        val primary = finalMeshes[0]
-                        val vc = primary.vertexCount
+                        val targetMesh = finalMeshes[targetMeshIdx]
+                        val vc = targetMesh.vertexCount
                         val jIdxOut = IntArray(vc * 4)
                         val jWOut = FloatArray(vc * 4)
                         var cur = 0
@@ -318,7 +328,8 @@ object ColladaX3dAmf3mfCodec {
                                 jWOut[v * 4 + slot] = w / sum
                             }
                         }
-                        finalMeshes[0] = primary.copy(jointIndices = jIdxOut, jointWeights = jWOut)
+                        finalMeshes[targetMeshIdx] = targetMesh.copy(jointIndices = jIdxOut, jointWeights = jWOut)
+                        skinnedMeshIndices += targetMeshIdx
                     }
                 }
             }
@@ -342,7 +353,7 @@ object ColladaX3dAmf3mfCodec {
 
         val name = finalMeshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName)
         val meshNodes = finalMeshes.mapIndexed { idx, m ->
-            UniversalNode3D("dae_node_$idx", m.name, meshIndices = listOf(idx), skinIndex = if (idx == 0 && skins.isNotEmpty()) 0 else null)
+            UniversalNode3D("dae_node_$idx", m.name, meshIndices = listOf(idx), skinIndex = if (skins.isNotEmpty() && (idx in skinnedMeshIndices || idx == 0)) 0 else null)
         }
         return UniversalScene3D(FileFormatId.DAE, name, finalMeshes, materials, textures, meshNodes + jointNodes, skins = skins, dependencies = deps, warnings = warnings.distinct())
     }
@@ -369,8 +380,8 @@ object ColladaX3dAmf3mfCodec {
 
         val primarySkin = scene.skins.firstOrNull()
         val hasSkin = primarySkin != null && primarySkin.jointNames.isNotEmpty() && scene.meshes.isNotEmpty()
+        val skinnedMeshSet = HashSet<Int>()
         if (hasSkin && primarySkin != null) {
-            val mesh = scene.meshes[0]
             val jc = primarySkin.jointNames.size
             val jNames = primarySkin.jointNames.joinToString(" ") { escapeXml(it.replace(' ', '_')) }
             val ibmFloats = primarySkin.inverseBindMatrices?.takeIf { it.size == jc * 16 } ?: FloatArray(jc * 16).apply {
@@ -379,41 +390,45 @@ object ColladaX3dAmf3mfCodec {
                     this[b] = 1f; this[b + 5] = 1f; this[b + 10] = 1f; this[b + 15] = 1f
                 }
             }
-            val weightsList = ArrayList<Float>()
-            val vcounts = IntArray(mesh.vertexCount)
-            val pairs = ArrayList<Int>()
-            val jiArr = mesh.jointIndices
-            val jwArr = mesh.jointWeights
-            for (v in 0 until mesh.vertexCount) {
-                var cnt = 0
-                if (jiArr != null && jwArr != null) {
-                    for (slot in 0 until 4) {
-                        val ji = jiArr[v * 4 + slot]
-                        val w = jwArr[v * 4 + slot]
-                        if (w > 1e-4f && ji in 0 until jc) {
-                            val wIdx = weightsList.size
-                            weightsList += w
-                            pairs += ji
-                            pairs += wIdx
-                            cnt++
+            sb.appendLine("""  <library_controllers>""")
+            scene.meshes.forEachIndexed { mIdx, mesh ->
+                val jiArr = mesh.jointIndices
+                val jwArr = mesh.jointWeights
+                if (mIdx > 0 && (jiArr == null || jwArr == null)) return@forEachIndexed
+                skinnedMeshSet += mIdx
+                val weightsList = ArrayList<Float>()
+                val vcounts = IntArray(mesh.vertexCount)
+                val pairs = ArrayList<Int>()
+                for (v in 0 until mesh.vertexCount) {
+                    var cnt = 0
+                    if (jiArr != null && jwArr != null) {
+                        for (slot in 0 until 4) {
+                            val ji = jiArr[v * 4 + slot]
+                            val w = jwArr[v * 4 + slot]
+                            if (w > 1e-4f && ji in 0 until jc) {
+                                val wIdx = weightsList.size
+                                weightsList += w
+                                pairs += ji
+                                pairs += wIdx
+                                cnt++
+                            }
                         }
                     }
+                    vcounts[v] = cnt
                 }
-                vcounts[v] = cnt
+                if (weightsList.isEmpty()) weightsList += 1.0f
+                val ctrlPrefix = "skin_${mIdx}"
+                sb.appendLine("""    <controller id="skin_ctrl_$mIdx" name="${escapeXml("${primarySkin.name}_$mIdx")}">""")
+                sb.appendLine("""      <skin source="#geom_$mIdx">""")
+                sb.appendLine("""        <bind_shape_matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</bind_shape_matrix>""")
+                sb.appendLine("""        <source id="${ctrlPrefix}_joints"><Name_array id="${ctrlPrefix}_joints_arr" count="$jc">$jNames</Name_array><technique_common><accessor source="#${ctrlPrefix}_joints_arr" count="$jc" stride="1"><param name="JOINT" type="name"/></accessor></technique_common></source>""")
+                sb.appendLine("""        <source id="${ctrlPrefix}_ibm"><float_array id="${ctrlPrefix}_ibm_arr" count="${ibmFloats.size}">${ibmFloats.joinToString(" ")}</float_array><technique_common><accessor source="#${ctrlPrefix}_ibm_arr" count="$jc" stride="16"><param name="TRANSFORM" type="float4x4"/></accessor></technique_common></source>""")
+                sb.appendLine("""        <source id="${ctrlPrefix}_weights"><float_array id="${ctrlPrefix}_weights_arr" count="${weightsList.size}">${weightsList.joinToString(" ")}</float_array><technique_common><accessor source="#${ctrlPrefix}_weights_arr" count="${weightsList.size}" stride="1"><param name="WEIGHT" type="float"/></accessor></technique_common></source>""")
+                sb.appendLine("""        <joints><input semantic="JOINT" source="#${ctrlPrefix}_joints"/><input semantic="INV_BIND_MATRIX" source="#${ctrlPrefix}_ibm"/></joints>""")
+                sb.appendLine("""        <vertex_weights count="${mesh.vertexCount}"><input semantic="JOINT" source="#${ctrlPrefix}_joints" offset="0"/><input semantic="WEIGHT" source="#${ctrlPrefix}_weights" offset="1"/><vcount>${vcounts.joinToString(" ")}</vcount><v>${pairs.joinToString(" ")}</v></vertex_weights>""")
+                sb.appendLine("""      </skin>""")
+                sb.appendLine("""    </controller>""")
             }
-            if (weightsList.isEmpty()) weightsList += 1.0f
-
-            sb.appendLine("""  <library_controllers>""")
-            sb.appendLine("""    <controller id="skin_ctrl_0" name="${escapeXml(primarySkin.name)}">""")
-            sb.appendLine("""      <skin source="#geom_0">""")
-            sb.appendLine("""        <bind_shape_matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</bind_shape_matrix>""")
-            sb.appendLine("""        <source id="skin_joints"><Name_array id="skin_joints_arr" count="$jc">$jNames</Name_array><technique_common><accessor source="#skin_joints_arr" count="$jc" stride="1"><param name="JOINT" type="name"/></accessor></technique_common></source>""")
-            sb.appendLine("""        <source id="skin_ibm"><float_array id="skin_ibm_arr" count="${ibmFloats.size}">${ibmFloats.joinToString(" ")}</float_array><technique_common><accessor source="#skin_ibm_arr" count="$jc" stride="16"><param name="TRANSFORM" type="float4x4"/></accessor></technique_common></source>""")
-            sb.appendLine("""        <source id="skin_weights"><float_array id="skin_weights_arr" count="${weightsList.size}">${weightsList.joinToString(" ")}</float_array><technique_common><accessor source="#skin_weights_arr" count="${weightsList.size}" stride="1"><param name="WEIGHT" type="float"/></accessor></technique_common></source>""")
-            sb.appendLine("""        <joints><input semantic="JOINT" source="#skin_joints"/><input semantic="INV_BIND_MATRIX" source="#skin_ibm"/></joints>""")
-            sb.appendLine("""        <vertex_weights count="${mesh.vertexCount}"><input semantic="JOINT" source="#skin_joints" offset="0"/><input semantic="WEIGHT" source="#skin_weights" offset="1"/><vcount>${vcounts.joinToString(" ")}</vcount><v>${pairs.joinToString(" ")}</v></vertex_weights>""")
-            sb.appendLine("""      </skin>""")
-            sb.appendLine("""    </controller>""")
             sb.appendLine("""  </library_controllers>""")
         }
 
@@ -440,8 +455,8 @@ object ColladaX3dAmf3mfCodec {
             roots.forEach { emitJointNode(it, "    ") }
             val firstRootId = roots.firstOrNull()?.let { "joint_$it" } ?: "joint_0"
             scene.meshes.forEachIndexed { i, m ->
-                if (i == 0) {
-                    sb.appendLine("""    <node id="node_$i" name="${escapeXml(m.name)}"><instance_controller url="#skin_ctrl_0"><skeleton>#$firstRootId</skeleton></instance_controller></node>""")
+                if (i in skinnedMeshSet) {
+                    sb.appendLine("""    <node id="node_$i" name="${escapeXml(m.name)}"><instance_controller url="#skin_ctrl_$i"><skeleton>#$firstRootId</skeleton></instance_controller></node>""")
                 } else {
                     sb.appendLine("""    <node id="node_$i" name="${escapeXml(m.name)}"><instance_geometry url="#geom_$i"/></node>""")
                 }

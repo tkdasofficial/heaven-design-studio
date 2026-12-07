@@ -93,6 +93,24 @@ object Universal3DEngine {
     }
 
     fun inspectRigExportCompatibility(
+        format: FileFormatId,
+        scene: Workspace3DDocument
+    ): RigExportCompatibilityReport {
+        val armatures = scene.objects.filter { it.kind == ObjectKind3D.ARMATURE && it.armatureData != null }
+        val hasSkeleton = armatures.any { it.armatureData?.bones?.isNotEmpty() == true }
+        val hasSkinWeights = scene.objects.any { it.rigBinding?.isBound == true }
+        val hasConstraintsOrIk = armatures.any { arm ->
+            arm.armatureData?.bones?.any { b -> b.useIk || b.constraints.isNotEmpty() } == true
+        }
+        return inspectRigExportCompatibility(
+            hasSkeleton = hasSkeleton,
+            hasSkinWeights = hasSkinWeights,
+            hasConstraintsOrIk = hasConstraintsOrIk,
+            format = format
+        )
+    }
+
+    fun inspectRigExportCompatibility(
         hasSkeleton: Boolean,
         hasSkinWeights: Boolean,
         hasConstraintsOrIk: Boolean,
@@ -403,17 +421,24 @@ object Universal3DEngine {
         objectsToBake.forEachIndexed { idx, obj ->
             val rb = obj.rigBinding
             val jointIndexMap = rb?.armatureObjectId?.let { armJointIndexByArmId[it] }
-            val baked = bakeObjectToUniversalMesh(obj, options.applyModifiers, matById[obj.materialId]?.first ?: 0, jointIndexMap)
+            val meshWorld = BoneHierarchySolver.objectWorldMatrix(obj, state.objects)
+            val baked = bakeObjectToUniversalMesh(
+                obj = obj,
+                applyModifiers = options.applyModifiers,
+                matIndex = matById[obj.materialId]?.first ?: 0,
+                jointIndexByBoneId = jointIndexMap,
+                meshWorldMatrix = meshWorld
+            )
             meshes += baked
             val skinIdx = rb?.armatureObjectId?.let { armSkinIndexByArmId[it] }
             nodes += UniversalNode3D(
                 id = obj.id,
                 name = obj.name,
-                parentId = obj.parentId,
+                parentId = null,
                 meshIndices = listOf(idx),
-                translation = doubleArrayOf(obj.transform.locX, obj.transform.locY, obj.transform.locZ),
-                rotationEulerDeg = floatArrayOf(obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ),
-                scale = doubleArrayOf(obj.transform.scaleX, obj.transform.scaleY, obj.transform.scaleZ),
+                translation = doubleArrayOf(0.0, 0.0, 0.0),
+                rotationEulerDeg = floatArrayOf(0f, 0f, 0f),
+                scale = doubleArrayOf(1.0, 1.0, 1.0),
                 skinIndex = skinIdx
             )
         }
@@ -424,30 +449,49 @@ object Universal3DEngine {
             val arm = armObj.armatureData ?: return@forEachIndexed
             val bones = arm.bones
             if (bones.isEmpty()) return@forEachIndexed
+            val armWorld = BoneHierarchySolver.objectWorldMatrix(armObj, state.objects)
             val solved = BoneHierarchySolver.solveArmature(arm, useRestPoseOnly = true)
             val boneIdxById = bones.withIndex().associate { (i, b) -> b.id to i }
             val jointNodeIds = ArrayList<String>(bones.size)
             val parentJointIndices = ArrayList<Int>(bones.size)
             val ibmFloats = FloatArray(bones.size * 16)
             val constraintsSummary = ArrayList<String>()
+            val boneWorldById = HashMap<String, FloatArray>(bones.size)
+
+            bones.forEach { b ->
+                val localRest = solved.restWorldMatrices[b.id] ?: Math3D.identity()
+                boneWorldById[b.id] = Math3D.multiply(armWorld, localRest)
+            }
 
             bones.forEachIndexed { bi, b ->
                 val jNodeId = "joint_${armIdx}_$bi"
                 jointNodeIds += jNodeId
                 val pIdx = b.parentId?.let { boneIdxById[it] } ?: -1
                 parentJointIndices += pIdx
-                val parentBone = b.parentId?.let { pid -> bones.firstOrNull { it.id == pid } }
-                val lx = if (parentBone != null) (b.headX - parentBone.headX).toDouble() else (b.headX + armObj.transform.locX.toFloat()).toDouble()
-                val ly = if (parentBone != null) (b.headY - parentBone.headY).toDouble() else (b.headY + armObj.transform.locY.toFloat()).toDouble()
-                val lz = if (parentBone != null) (b.headZ - parentBone.headZ).toDouble() else (b.headZ + armObj.transform.locZ.toFloat()).toDouble()
+                val bWorld = boneWorldById[b.id]!!
+                val pWorld = b.parentId?.let { boneWorldById[it] }
+                val lx: Double
+                val ly: Double
+                val lz: Double
+                if (pWorld != null) {
+                    lx = (bWorld[12] - pWorld[12]).toDouble()
+                    ly = (bWorld[13] - pWorld[13]).toDouble()
+                    lz = (bWorld[14] - pWorld[14]).toDouble()
+                } else {
+                    lx = bWorld[12].toDouble()
+                    ly = bWorld[13].toDouble()
+                    lz = bWorld[14].toDouble()
+                }
+                val wh = Vec3(bWorld[12], bWorld[13], bWorld[14])
+                val wt = BoneHierarchySolver.transformPoint(armWorld, b.tailX, b.tailY, b.tailZ)
                 nodes += UniversalNode3D(
                     id = jNodeId,
                     name = b.name,
                     parentId = if (pIdx >= 0) "joint_${armIdx}_$pIdx" else null,
                     translation = doubleArrayOf(lx, ly, lz),
-                    extraAttributes = mapOf("isJoint" to "true", "head" to "${b.headX},${b.headY},${b.headZ}", "tail" to "${b.tailX},${b.tailY},${b.tailZ}")
+                    extraAttributes = mapOf("isJoint" to "true", "head" to "${wh.x},${wh.y},${wh.z}", "tail" to "${wt.x},${wt.y},${wt.z}")
                 )
-                val inv = solved.restInverseMatrices[b.id] ?: Math3D.identity()
+                val inv = BoneHierarchySolver.invertMatrix4(bWorld)
                 System.arraycopy(inv, 0, ibmFloats, bi * 16, 16)
                 if (b.useIk) constraintsSummary += "${b.name}:IK"
                 b.constraints.forEach { if (it.enabled) constraintsSummary += "${b.name}:${it.type.name}" }
@@ -511,7 +555,8 @@ object Universal3DEngine {
         obj: SceneObject3D,
         applyModifiers: Boolean,
         matIndex: Int,
-        jointIndexByBoneId: Map<String, Int>?
+        jointIndexByBoneId: Map<String, Int>?,
+        meshWorldMatrix: FloatArray? = null
     ): UniversalMesh {
         val custom = obj.customMesh
         val rb = obj.rigBinding
@@ -564,23 +609,33 @@ object Universal3DEngine {
             jointWeights = jWOut
         }
 
-        // Apply object transform into world coordinates for universal compatibility across flat exporters (STL/OBJ/PLY/3DS)
-        val t = obj.transform
+        // Apply full resolved hierarchy world transform (translation + rotation + scale) into scene-space vertices & normals
+        val wm = meshWorldMatrix ?: Math3D.trsMatrix(
+            obj.transform.locX.toFloat(), obj.transform.locY.toFloat(), obj.transform.locZ.toFloat(),
+            obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ,
+            obj.transform.scaleX.toFloat(), obj.transform.scaleY.toFloat(), obj.transform.scaleZ.toFloat()
+        )
         val outVerts = FloatArray(localVerts.size)
-        val sx = t.scaleX.toFloat(); val sy = t.scaleY.toFloat(); val sz = t.scaleZ.toFloat()
-        val lx = t.locX.toFloat(); val ly = t.locY.toFloat(); val lz = t.locZ.toFloat()
+        val outNorms = FloatArray(localNorms.size)
         var i = 0
         while (i + 2 < localVerts.size) {
-            outVerts[i] = localVerts[i] * sx + lx
-            outVerts[i + 1] = localVerts[i + 1] * sy + ly
-            outVerts[i + 2] = localVerts[i + 2] * sz + lz
+            val p = BoneHierarchySolver.transformPoint(wm, localVerts[i], localVerts[i + 1], localVerts[i + 2])
+            outVerts[i] = p.x
+            outVerts[i + 1] = p.y
+            outVerts[i + 2] = p.z
+            if (i + 2 < localNorms.size) {
+                val n = BoneHierarchySolver.transformDir(wm, localNorms[i], localNorms[i + 1], localNorms[i + 2]).normalized()
+                outNorms[i] = n.x
+                outNorms[i + 1] = n.y
+                outNorms[i + 2] = n.z
+            }
             i += 3
         }
         return UniversalMesh(
             id = obj.id,
             name = obj.name,
             positions = outVerts,
-            normals = localNorms,
+            normals = outNorms,
             uvs = localUvs,
             colors = localCols,
             indices = idxInt,

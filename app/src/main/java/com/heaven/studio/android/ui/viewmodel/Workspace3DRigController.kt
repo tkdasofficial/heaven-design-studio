@@ -124,12 +124,14 @@ object Workspace3DRigController {
         val updatedArm = if (isEditSubMode) {
             when (ui.transformTool) {
                 TransformTool3D.MOVE -> {
+                    val curHead = Vec3(bone.headX, bone.headY, bone.headZ)
+                    val curTail = Vec3(bone.tailX, bone.tailY, bone.tailZ)
                     val edited = ManualSkeletonEditor.editBoneHeadTail(
                         armature = arm,
                         boneId = bone.id,
-                        headDelta = deltaArm,
-                        tailDelta = deltaArm,
-                        mirrorX = arm.mirrorEditX
+                        newHead = curHead + deltaArm,
+                        newTail = curTail + deltaArm,
+                        applyMirrorX = arm.mirrorEditX
                     )
                     edited
                 }
@@ -152,12 +154,13 @@ object Workspace3DRigController {
                         armature = arm,
                         boneId = bone.id,
                         newTail = head + rotDir,
-                        mirrorX = arm.mirrorEditX
+                        applyMirrorX = arm.mirrorEditX
                     )
                 }
                 TransformTool3D.SCALE -> {
                     val factor = (1f + (dxPx - dyPx) * 0.004f).coerceIn(0.5f, 2.0f)
-                    ManualSkeletonEditor.scaleBoneLength(arm, bone.id, factor)
+                    val curLen = BoneHierarchySolver.boneLength(bone).coerceAtLeast(0.02f)
+                    ManualSkeletonEditor.scaleBoneLength(arm, bone.id, curLen * factor)
                 }
                 else -> arm
             }
@@ -230,7 +233,9 @@ object Workspace3DRigController {
     ): SceneObject3D? {
         if (meshObj.kind != ObjectKind3D.MESH) return null
         val binding = meshObj.rigBinding ?: return null
-        val activeBoneId = ui.activeWeightBoneId ?: armatureObj?.armatureData?.activeBoneId ?: return null
+        val activeBoneId = armatureObj?.armatureData?.activeBoneId
+            ?: binding.vertexGroups.firstOrNull()?.boneId
+            ?: return null
         val bone = armatureObj?.armatureData?.bones?.firstOrNull { it.id == activeBoneId }
         val boneName = bone?.name ?: binding.vertexGroups.firstOrNull { it.boneId == activeBoneId }?.boneName ?: activeBoneId
 
@@ -255,24 +260,26 @@ object Workspace3DRigController {
         val rayDirLocal = Workspace3DPhase2Controller.transformDirection(invModel, rayDirRel).normalized()
 
         val editable = EditableMesh.fromSceneObject(meshObj)
-        val triHit = Workspace3DPhase2Controller.raycastHitLocal(editable, rayOrigLocal, rayDirLocal)
+        val triHit = SculptEngine.raycastLocal(editable, rayOrigLocal, rayDirLocal)
             ?: return null
 
         val meshWorld = BoneHierarchySolver.objectWorldMatrix(meshObj, allObjects)
-        val hitWorld = Workspace3DPhase2Controller.transformPoint(meshWorld, triHit.first)
+        val hitWorld = Workspace3DPhase2Controller.transformPoint(meshWorld, triHit.hitPosLocal)
+        val restBufs = SkinningAndWeightEngine.captureRestMeshBuffers(meshObj)
 
         val updatedBinding = SkinningAndWeightEngine.paintBrushStroke(
-            meshObj = meshObj,
-            armatureObj = armatureObj,
-            allObjects = allObjects,
             binding = binding,
+            vertices = restBufs.vertices,
+            triangleIndices = restBufs.triangleIndices,
+            meshWorldMatrix = meshWorld,
+            brushCenterWorld = hitWorld,
+            brushRadius = ui.weightPaintRadius,
             boneId = activeBoneId,
             boneName = boneName,
-            hitPosWorld = hitWorld,
-            brushRadius = ui.weightPaintRadius,
             tool = ui.weightPaintTool,
-            targetStrength = ui.weightPaintValue,
-            mirrorX = ui.mirrorX
+            strength = ui.weightPaintValue,
+            mirrorX = ui.mirrorX,
+            armature = armatureObj?.armatureData
         )
         return meshObj.copy(rigBinding = updatedBinding)
     }
@@ -286,5 +293,80 @@ object Workspace3DRigController {
         val cx = x1 + vx * t
         val cy = y1 + vy * t
         return hypot(px - cx, py - cy)
+    }
+
+    /**
+     * Unprojects a viewport tap onto the camera plane passing through the active bone tail (or mesh hit point)
+     * and creates a new connected child bone (or root bone if armature is empty) ending at that point.
+     */
+    fun placeOrExtendBoneAtTap(
+        armObj: SceneObject3D,
+        allObjects: List<SceneObject3D>,
+        cam: Camera3DState,
+        origin: Vec3d,
+        maxRenderDist: Double,
+        tapX: Float,
+        tapY: Float,
+        viewW: Float,
+        viewH: Float
+    ): SceneObject3D {
+        val arm = armObj.armatureData ?: ArmatureData(profile = SkeletonProfile.CUSTOM)
+        val activeBone = arm.bones.firstOrNull { it.id == arm.activeBoneId }
+        val armWorld = BoneHierarchySolver.objectWorldMatrix(armObj, allObjects)
+        val invArm = BoneHierarchySolver.invertMatrix4(armWorld)
+        val mats = Workspace3DPhase2Controller.buildViewportMatrices(cam, origin, maxRenderDist, viewW, viewH)
+        val (rayOrigRel, rayDirRel) = Workspace3DPhase2Controller.screenRayRel(mats, tapX, tapY, viewW, viewH)
+
+        // Raycast visible scene meshes first if snapBonesToSurface or mesh surface is struck; else intersect plane through active tail/target
+        var hitWorldRel: Vec3? = null
+        var bestT = Float.POSITIVE_INFINITY
+        for (mObj in allObjects) {
+            if (mObj.kind != ObjectKind3D.MESH || !mObj.isVisible) continue
+            val mWorld = BoneHierarchySolver.objectWorldMatrix(mObj, allObjects)
+            val invM = BoneHierarchySolver.invertMatrix4(mWorld)
+            val mRayOrig = Workspace3DPhase2Controller.transformPoint(invM, rayOrigRel)
+            val mRayDir = Workspace3DPhase2Controller.transformDirection(invM, rayDirRel).normalized()
+            val editable = EditableMesh.fromSceneObject(mObj)
+            val hit = SculptEngine.raycastLocal(editable, mRayOrig, mRayDir)
+            if (hit != null && hit.distance < bestT) {
+                bestT = hit.distance
+                hitWorldRel = Workspace3DPhase2Controller.transformPoint(mWorld, hit.hitPosLocal)
+            }
+        }
+
+        val targetArmPt: Vec3 = if (hitWorldRel != null) {
+            Workspace3DPhase2Controller.transformPoint(invArm, hitWorldRel)
+        } else {
+            val planePointArm = if (activeBone != null) {
+                Vec3(activeBone.tailX, activeBone.tailY, activeBone.tailZ)
+            } else {
+                Vec3(0f, 0f, 0f)
+            }
+            val planePointWorld = BoneHierarchySolver.transformPoint(armWorld, planePointArm.x, planePointArm.y, planePointArm.z)
+            val normal = mats.camForward.normalized()
+            val denom = normal.dot(rayDirRel)
+            val tHit = if (abs(denom) > 1e-4f) {
+                ((planePointWorld - rayOrigRel).dot(normal) / denom).coerceIn(0.1f, 500f)
+            } else {
+                cam.distance.toFloat().coerceIn(0.5f, 50f)
+            }
+            val worldPt = rayOrigRel + rayDirRel * tHit
+            Workspace3DPhase2Controller.transformPoint(invArm, worldPt)
+        }
+
+        val headPt = if (activeBone != null) {
+            Vec3(activeBone.tailX, activeBone.tailY, activeBone.tailZ)
+        } else {
+            targetArmPt - Vec3(0f, 0.35f, 0f)
+        }
+        val safeTail = if ((targetArmPt - headPt).length() < 0.04f) headPt + Vec3(0f, 0.35f, 0f) else targetArmPt
+        val updatedArm = ManualSkeletonEditor.addBone(
+            armature = arm,
+            parentId = activeBone?.id,
+            head = headPt,
+            tail = safeTail,
+            connectedToParent = activeBone != null
+        )
+        return armObj.copy(armatureData = updatedArm)
     }
 }

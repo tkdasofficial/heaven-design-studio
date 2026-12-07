@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,6 +28,7 @@ import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -46,7 +48,10 @@ internal fun LeftSkeletonStudioPage3D(
     var includeFacial by remember { mutableStateOf(true) }
     var includeTwist by remember { mutableStateOf(true) }
     var generateIk by remember { mutableStateOf(true) }
+    var previewBeforeConfirm by remember { mutableStateOf(false) }
     var templateNameInput by remember { mutableStateOf("Custom Hero Rig") }
+    var editingTemplateId by remember { mutableStateOf<String?>(null) }
+    var templateRenameDraft by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -54,6 +59,33 @@ internal fun LeftSkeletonStudioPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (ui3D.rigJobActive) {
+            Surface(
+                color = StudioPanelCharcoal,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, StudioInfo),
+                modifier = Modifier.fillMaxWidth().testTag("rig_job_progress_card")
+            ) {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        ui3D.rigJobMessage.ifEmpty { "Processing Rig Operation..." },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioPureWhite
+                    )
+                    LinearProgressIndicator(
+                        progress = { ui3D.rigJobProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.cancelRigBackgroundJob() },
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).testTag("cancel_rig_job_button")
+                    ) {
+                        Text("Cancel Operation")
+                    }
+                }
+            }
+        }
+
         // Workflow Switch (Automatic vs Manual vs Hybrid) — seamless non-destructive switching
         Text("Skeleton Workflow", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -97,6 +129,38 @@ internal fun LeftSkeletonStudioPage3D(
 
         HorizontalDivider(color = StudioBorderBalancedDark)
 
+        // Pending Skeleton Preview Confirm / Discard Banner
+        if (ui3D.pendingSkeletonPreviewArmId != null) {
+            Surface(
+                color = StudioSelectedTintFill,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                modifier = Modifier.fillMaxWidth().testTag("skeleton_preview_confirm_card")
+            ) {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Skeleton Preview Ready — Inspect joints in the 3D Viewport",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = StudioPureWhite
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { viewModel.confirmPendingSkeletonPreview() },
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp).testTag("confirm_skeleton_preview_button")
+                        ) {
+                            Text("Confirm")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.discardPendingSkeletonPreview() },
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp).testTag("discard_skeleton_preview_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+        }
+
         // AUTOMATIC SKELETON GENERATOR SECTION
         if (ui3D.activeRigWorkflow != RigWorkflowMode.MANUAL) {
             Text("Automatic Skeleton Generator", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
@@ -123,15 +187,25 @@ internal fun LeftSkeletonStudioPage3D(
                     StudioSegmentedTab("Twist", includeTwist, { includeTwist = !includeTwist }, Modifier.weight(1f))
                 }
             }
-            StudioSegmentedTab(
-                label = if (generateIk) "IK Control Rig: ON" else "IK Control Rig: OFF",
-                selected = generateIk,
-                onClick = { generateIk = !generateIk },
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                StudioSegmentedTab(
+                    label = if (generateIk) "IK Rig: ON" else "IK Rig: OFF",
+                    selected = generateIk,
+                    onClick = { generateIk = !generateIk },
+                    modifier = Modifier.weight(1f)
+                )
+                StudioSegmentedTab(
+                    label = if (previewBeforeConfirm) "Preview: ON" else "Preview: OFF",
+                    selected = previewBeforeConfirm,
+                    onClick = { previewBeforeConfirm = !previewBeforeConfirm },
+                    modifier = Modifier.weight(1f).testTag("skeleton_preview_toggle")
+                )
+            }
 
             PanelActionButton3D(
-                title = if (arm == null) "Analyze & Auto-Generate Skeleton" else "Regenerate ${selectedProfile.label} Skeleton",
+                label = if (previewBeforeConfirm) "Preview ${selectedProfile.label} Skeleton"
+                else if (arm == null) "Analyze & Auto-Generate Skeleton"
+                else "Regenerate ${selectedProfile.label} Skeleton",
                 icon = Icons.Outlined.AutoFixHigh,
                 onClick = {
                     viewModel.generateAutomaticSkeleton(
@@ -139,7 +213,8 @@ internal fun LeftSkeletonStudioPage3D(
                         includeFingers = includeFingers,
                         includeFacial = includeFacial,
                         includeTwistBones = includeTwist,
-                        generateIkControls = generateIk
+                        generateIkControls = generateIk,
+                        previewOnly = previewBeforeConfirm
                     )
                 },
                 modifier = Modifier.fillMaxWidth().testTag("auto_generate_skeleton_button")
@@ -194,9 +269,15 @@ internal fun LeftSkeletonStudioPage3D(
             PanelActionButton3D("+ Bone", Icons.Outlined.Add, { viewModel.addManualBone() }, Modifier.weight(1f).testTag("add_manual_bone_button"))
         }
         if (arm != null) {
+            StudioSegmentedTab(
+                label = if (ui3D.tapToPlaceBoneMode) "Tap Viewport to Place Bone: ON" else "Tap Viewport to Place Bone: OFF",
+                selected = ui3D.tapToPlaceBoneMode,
+                onClick = { viewModel.toggleTapToPlaceBoneMode() },
+                modifier = Modifier.fillMaxWidth().testTag("tap_place_bone_toggle")
+            )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 PanelActionButton3D("Extrude", Icons.Outlined.UnfoldMore, { viewModel.extrudeActiveBone() }, Modifier.weight(1f).testTag("extrude_bone_button"))
-                PanelActionButton3D("Subdivide", Icons.Outlined.CallSplit, { viewModel.subdivideActiveBone(2) }, Modifier.weight(1f).testTag("subdivide_bone_button"))
+                PanelActionButton3D("Subdivide", Icons.AutoMirrored.Outlined.CallSplit, { viewModel.subdivideActiveBone(2) }, Modifier.weight(1f).testTag("subdivide_bone_button"))
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 PanelActionButton3D("Mirror X", Icons.Outlined.Flip, { viewModel.mirrorSelectedBonesX() }, Modifier.weight(1f).testTag("mirror_bone_button"))
@@ -205,6 +286,10 @@ internal fun LeftSkeletonStudioPage3D(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 PanelActionButton3D("Duplicate", Icons.Outlined.ContentCopy, { viewModel.duplicateSelectedBones() }, Modifier.weight(1f).testTag("duplicate_bone_button"))
                 PanelActionButton3D("Delete", Icons.Outlined.DeleteOutline, { viewModel.deleteSelectedBones() }, Modifier.weight(1f).testTag("delete_bone_button"))
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                StudioSegmentedTab("Select Chain", false, { viewModel.selectBoneChain() }, Modifier.weight(1f).testTag("select_bone_chain_button"))
+                StudioSegmentedTab("Clear Parent", false, { viewModel.reparentActiveBone(null) }, Modifier.weight(1f).testTag("clear_bone_parent_button"))
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StudioSegmentedTab("Align X", false, { viewModel.alignActiveBoneToAxis(AxisConstraint3D.X) }, Modifier.weight(1f))
@@ -273,26 +358,27 @@ internal fun LeftSkeletonStudioPage3D(
                 }
             }
 
-            // Quick Bone Selector List
-            Text("Bones (Tap to Select)", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            // Quick Bone Selector List (supports multi-bone selection)
+            Text("Bones (Tap to Select · Multi ${arm.selectedBoneIds.size})", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
             arm.bones.take(40).forEach { b ->
                 val isAct = b.id == arm.activeBoneId
+                val isMulti = b.id in arm.selectedBoneIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 40.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (isAct) StudioSelectedTintFill else StudioPanelCharcoal)
-                        .border(1.dp, if (isAct) StudioPureWhite else StudioHairlineBorder, RoundedCornerShape(6.dp))
-                        .clickable { viewModel.selectBoneInArmature(armObj.id, b.id) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .background(if (isAct || isMulti) StudioSelectedTintFill else StudioPanelCharcoal)
+                        .border(1.dp, if (isAct) StudioPureWhite else if (isMulti) MaterialTheme.colorScheme.primary else StudioHairlineBorder, RoundedCornerShape(6.dp))
+                        .clickable { viewModel.selectBoneInArmature(armObj.id, b.id, multiSelect = false) }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = if (b.parentId != null) "↳ ${b.name}" else b.name,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isAct) FontWeight.Bold else FontWeight.Normal),
-                        color = if (isAct) StudioPureWhite else StudioTextPrimary,
+                        color = if (isAct || isMulti) StudioPureWhite else StudioTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -302,12 +388,22 @@ internal fun LeftSkeletonStudioPage3D(
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioTextSecondaryBalanced
                     )
+                    IconButton(
+                        onClick = { viewModel.selectBoneInArmature(armObj.id, b.id, multiSelect = true) },
+                        modifier = Modifier.size(36.dp).testTag("bone_multiselect_${b.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isMulti) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                            contentDescription = "Toggle multi-select bone",
+                            tint = if (isMulti) MaterialTheme.colorScheme.primary else StudioTextSecondaryBalanced
+                        )
+                    }
                 }
             }
         }
 
         HorizontalDivider(color = StudioBorderBalancedDark)
-        // Editable Skeleton Template Library
+        // Editable & Persistent Skeleton Template Library
         Text("Skeleton Templates", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         if (arm != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -327,23 +423,73 @@ internal fun LeftSkeletonStudioPage3D(
             }
         }
         ui3D.savedSkeletonTemplates.forEach { tpl ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 44.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(StudioPanelCharcoal)
-                    .border(1.dp, StudioHairlineBorder, RoundedCornerShape(6.dp))
-                    .clickable { viewModel.applySkeletonTemplate(tpl) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                color = StudioPanelCharcoal,
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, StudioHairlineBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(tpl.name, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-                    Text("${tpl.profile.label} · ${tpl.bones.size} bones", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clickable { viewModel.applySkeletonTemplate(tpl) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tpl.name, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                            Text("${tpl.profile.label} · ${tpl.bones.size} bones", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Apply", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            IconButton(
+                                onClick = { viewModel.duplicateSkeletonTemplate(tpl.id) },
+                                modifier = Modifier.size(36.dp).testTag("duplicate_tpl_${tpl.id}")
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate template", tint = StudioTextSecondaryBalanced)
+                            }
+                            if (!tpl.isBuiltIn) {
+                                IconButton(
+                                    onClick = {
+                                        editingTemplateId = if (editingTemplateId == tpl.id) null else tpl.id
+                                        templateRenameDraft = tpl.name
+                                    },
+                                    modifier = Modifier.size(36.dp).testTag("edit_tpl_${tpl.id}")
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Rename template", tint = StudioTextSecondaryBalanced)
+                                }
+                                IconButton(
+                                    onClick = { viewModel.deleteSkeletonTemplate(tpl.id) },
+                                    modifier = Modifier.size(36.dp).testTag("delete_tpl_${tpl.id}")
+                                ) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete template", tint = StudioDanger)
+                                }
+                            }
+                        }
+                    }
+                    if (editingTemplateId == tpl.id) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = templateRenameDraft,
+                                onValueChange = { templateRenameDraft = it },
+                                singleLine = true,
+                                label = { Text("New Name") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.renameSkeletonTemplate(tpl.id, templateRenameDraft)
+                                    editingTemplateId = null
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                            ) {
+                                Text("Rename")
+                            }
+                        }
+                    }
                 }
-                Text("Apply", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
         }
     }
@@ -401,19 +547,64 @@ internal fun LeftRiggingStudioPage3D(
             }
         }
 
-        // Auto vs Manual Binding Controls
+        if (ui3D.rigJobActive) {
+            Surface(
+                color = StudioPanelCharcoal,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, StudioInfo),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(ui3D.rigJobMessage.ifEmpty { "Skinning..." }, style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                    LinearProgressIndicator(progress = { ui3D.rigJobProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(
+                        onClick = { viewModel.cancelRigBackgroundJob() },
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp)
+                    ) { Text("Cancel") }
+                }
+            }
+        }
+
+        // Auto vs Manual Binding & Unbind Controls
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             PanelActionButton3D(
-                title = if (binding == null) "Auto Skin Bind" else "Recalc Weights",
+                label = if (binding == null) "Auto Skin Bind" else "Recalc Weights",
                 icon = Icons.Outlined.AutoAwesome,
                 onClick = { viewModel.runAutomaticSkinning(skinMethod) },
                 modifier = Modifier.weight(1f).testTag("auto_skin_bind_button")
             )
             PanelActionButton3D(
-                title = "Empty Bind",
+                label = "Empty Bind",
                 icon = Icons.Outlined.Edit,
                 onClick = { viewModel.bindManualEmptyRig(skinMethod) },
                 modifier = Modifier.weight(1f).testTag("manual_empty_bind_button")
+            )
+        }
+        if (binding != null) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    onClick = { viewModel.unbindMeshRig(clearWeights = false) },
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("unbind_rig_button")
+                ) {
+                    Text("Unbind (Keep Weights)", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.unbindMeshRig(clearWeights = true) },
+                    modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("detach_rig_button")
+                ) {
+                    Text("Detach Rig", style = MaterialTheme.typography.labelSmall, color = StudioDanger)
+                }
+            }
+            Text(
+                "Weight Threshold: ${String.format(Locale.US, "%.3f", binding.weightThreshold)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondaryBalanced
+            )
+            Slider(
+                value = binding.weightThreshold.coerceIn(0.0001f, 0.25f),
+                onValueChange = { viewModel.setWeightThreshold(it) },
+                onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                valueRange = 0.0001f..0.25f
             )
         }
 
@@ -460,7 +651,7 @@ internal fun LeftRiggingStudioPage3D(
                         }
                     }
                     Text(
-                        "Weight: ${String.format("%.2f", ui3D.weightPaintValue)} · Radius: ${String.format("%.2fm", ui3D.weightPaintRadius)}",
+                        "Weight: ${String.format(Locale.US, "%.2f", ui3D.weightPaintValue)} · Radius: ${String.format(Locale.US, "%.2fm", ui3D.weightPaintRadius)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = StudioTextSecondaryBalanced
                     )
@@ -485,7 +676,7 @@ internal fun LeftRiggingStudioPage3D(
                             onClick = { viewModel.applyBatchWeightOperation("ASSIGN_SELECTED", numericWeight) },
                             modifier = Modifier.defaultMinSize(minHeight = 44.dp).testTag("assign_numeric_weight_button")
                         ) {
-                            Text("Set ${String.format("%.2f", numericWeight)}")
+                            Text("Set ${String.format(Locale.US, "%.2f", numericWeight)}")
                         }
                     }
                 }
@@ -547,12 +738,22 @@ internal fun LeftRiggingStudioPage3D(
                     }
                     IconButton(
                         onClick = { viewModel.toggleVertexGroupLock(vg.boneId) },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = if (vg.locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                             contentDescription = "Toggle vertex group lock",
                             tint = if (vg.locked) StudioWarning else StudioTextSecondaryBalanced
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.removeVertexGroup(vg.boneId) },
+                        modifier = Modifier.size(36.dp).testTag("remove_vg_${vg.boneId}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Remove bone influence",
+                            tint = StudioDanger
                         )
                     }
                 }
@@ -674,10 +875,50 @@ internal fun LeftIkConstraintsStudioPage3D(
             StudioSegmentedTab("Limit Y", lim.enabledY, { viewModel.updateActiveBoneLimits(limits = lim.copy(enabledY = !lim.enabledY)) }, Modifier.weight(1f))
             StudioSegmentedTab("Limit Z", lim.enabledZ, { viewModel.updateActiveBoneLimits(limits = lim.copy(enabledZ = !lim.enabledZ)) }, Modifier.weight(1f))
         }
+        if (lim.enabledX) {
+            Text("X Limits: ${lim.minDegX.roundToInt()}° .. ${lim.maxDegX.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Slider(value = lim.minDegX, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(minDegX = it.coerceAtMost(lim.maxDegX))) }, valueRange = -180f..0f)
+            Slider(value = lim.maxDegX, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(maxDegX = it.coerceAtLeast(lim.minDegX))) }, valueRange = 0f..180f)
+        }
+        if (lim.enabledY) {
+            Text("Y Limits: ${lim.minDegY.roundToInt()}° .. ${lim.maxDegY.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Slider(value = lim.minDegY, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(minDegY = it.coerceAtMost(lim.maxDegY))) }, valueRange = -180f..0f)
+            Slider(value = lim.maxDegY, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(maxDegY = it.coerceAtLeast(lim.minDegY))) }, valueRange = 0f..180f)
+        }
+        if (lim.enabledZ) {
+            Text("Z Limits: ${lim.minDegZ.roundToInt()}° .. ${lim.maxDegZ.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Slider(value = lim.minDegZ, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(minDegZ = it.coerceAtMost(lim.maxDegZ))) }, valueRange = -180f..0f)
+            Slider(value = lim.maxDegZ, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(maxDegZ = it.coerceAtLeast(lim.minDegZ))) }, valueRange = 0f..180f)
+        }
 
         HorizontalDivider(color = StudioBorderBalancedDark)
 
-        // Bone Constraints Stack
+        // Twist & Bendy Bone (B-Bone) Controls
+        Text("Twist & Bendy Segments", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab(
+                label = if (bone.isTwistBone) "Twist Bone: ON" else "Twist Bone: OFF",
+                selected = bone.isTwistBone,
+                onClick = { viewModel.updateBoneTwistAndBendy(isTwistBone = !bone.isTwistBone) },
+                modifier = Modifier.weight(1f)
+            )
+            StudioSegmentedTab(
+                label = "B-Segs: ${bone.bendySegments}",
+                selected = bone.bendySegments > 1,
+                onClick = { viewModel.updateBoneTwistAndBendy(bendySegments = if (bone.bendySegments >= 6) 1 else bone.bendySegments + 1) },
+                modifier = Modifier.weight(1f).testTag("bbone_segments_button")
+            )
+        }
+        Text("Twist Roll Factor: ${(bone.twistFactor * 100f).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Slider(
+            value = bone.twistFactor.coerceIn(0f, 1f),
+            onValueChange = { viewModel.updateBoneTwistAndBendy(twistFactor = it) },
+            valueRange = 0f..1f
+        )
+
+        HorizontalDivider(color = StudioBorderBalancedDark)
+
+        // Bone Constraints Stack (Full Target, Influence, Axis & Range Controls)
         Text("Bone Constraints (${bone.constraints.size})", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             BoneConstraintType.entries.forEach { ct ->
@@ -696,25 +937,82 @@ internal fun LeftIkConstraintsStudioPage3D(
                 border = BorderStroke(1.dp, StudioHairlineBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(c.type.label, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-                        val tName = arm.bones.firstOrNull { it.id == c.targetBoneId }?.name ?: "None"
-                        Text("Target: $tName · Inf ${String.format("%.2f", c.influence)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(c.type.label, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                            val tName = arm.bones.firstOrNull { it.id == c.targetBoneId }?.name ?: "None"
+                            Text("Target: $tName · Inf ${String.format(Locale.US, "%.2f", c.influence)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        }
+                        IconButton(onClick = { viewModel.toggleConstraintOnActiveBone(c.id) }, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                if (c.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                contentDescription = "Toggle constraint",
+                                tint = if (c.enabled) StudioSuccess else StudioDisabledBalanced
+                            )
+                        }
+                        IconButton(onClick = { viewModel.removeConstraintFromActiveBone(c.id) }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove constraint", tint = StudioDanger)
+                        }
                     }
-                    IconButton(onClick = { viewModel.toggleConstraintOnActiveBone(c.id) }, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            if (c.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                            contentDescription = "Toggle constraint",
-                            tint = if (c.enabled) StudioSuccess else StudioDisabledBalanced
+                    Slider(
+                        value = c.influence.coerceIn(0f, 1f),
+                        onValueChange = { inf ->
+                            viewModel.updateConstraintOnActiveBone(c.id, isContinuous = true) { it.copy(influence = inf) }
+                        },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = 0f..1f
+                    )
+                    if (c.type != BoneConstraintType.LIMIT_ROTATION && c.type != BoneConstraintType.LIMIT_LOCATION) {
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            arm.bones.filter { it.id != bone.id }.take(16).forEach { cand ->
+                                StudioSegmentedTab(
+                                    label = cand.name,
+                                    selected = c.targetBoneId == cand.id,
+                                    onClick = { viewModel.updateConstraintOnActiveBone(c.id) { it.copy(targetBoneId = cand.id) } }
+                                )
+                            }
+                        }
+                    }
+                    if (c.type == BoneConstraintType.AIM) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf("X", "Y", "Z").forEach { ax ->
+                                StudioSegmentedTab(
+                                    label = "Track $ax",
+                                    selected = c.trackAxis.equals(ax, ignoreCase = true),
+                                    onClick = { viewModel.updateConstraintOnActiveBone(c.id) { it.copy(trackAxis = ax) } },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    if (c.type == BoneConstraintType.LIMIT_ROTATION) {
+                        Text("Clamp Z Range: ${c.minZ.roundToInt()}° .. ${c.maxZ.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Slider(
+                            value = c.minZ.coerceIn(-180f, 0f),
+                            onValueChange = { v -> viewModel.updateConstraintOnActiveBone(c.id, isContinuous = true) { it.copy(minZ = v) } },
+                            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                            valueRange = -180f..0f
+                        )
+                        Slider(
+                            value = c.maxZ.coerceIn(0f, 180f),
+                            onValueChange = { v -> viewModel.updateConstraintOnActiveBone(c.id, isContinuous = true) { it.copy(maxZ = v) } },
+                            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                            valueRange = 0f..180f
                         )
                     }
-                    IconButton(onClick = { viewModel.removeConstraintFromActiveBone(c.id) }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove constraint", tint = StudioDanger)
+                    if (c.type == BoneConstraintType.LIMIT_LOCATION) {
+                        Text("Max Radius/Range: ${String.format(Locale.US, "%.2fm", c.maxX)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Slider(
+                            value = c.maxX.coerceIn(0.05f, 5f),
+                            onValueChange = { v -> viewModel.updateConstraintOnActiveBone(c.id, isContinuous = true) { it.copy(minX = -v, minY = -v, minZ = -v, maxX = v, maxY = v, maxZ = v) } },
+                            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                            valueRange = 0.05f..5f
+                        )
                     }
                 }
             }
@@ -739,7 +1037,7 @@ internal fun LeftRigValidationPosePage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         PanelActionButton3D(
-            title = "Run Comprehensive Rig Validation",
+            label = "Run Comprehensive Rig Validation",
             icon = Icons.Outlined.VerifiedUser,
             onClick = { viewModel.runRigValidation() },
             modifier = Modifier.fillMaxWidth().testTag("run_rig_validation_button")
@@ -804,7 +1102,7 @@ internal fun LeftRigValidationPosePage3D(
             color = StudioTextSecondaryBalanced
         )
         PanelActionButton3D(
-            title = "Reset All Bones to Rest Pose",
+            label = "Reset All Bones to Rest Pose",
             icon = Icons.Outlined.RestartAlt,
             onClick = { viewModel.resetPoseToRest() },
             modifier = Modifier.fillMaxWidth().testTag("reset_rest_pose_button")
@@ -911,6 +1209,31 @@ internal fun RightBoneRigPropertiesPage3D(
         )
 
         HorizontalDivider(color = StudioBorderBalancedDark)
+        Text("Live Pose Offset Location (Testing)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        Text(
+            "X ${String.format(Locale.US, "%.2f", bone.poseLocX)} · Y ${String.format(Locale.US, "%.2f", bone.poseLocY)} · Z ${String.format(Locale.US, "%.2f", bone.poseLocZ)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = StudioTextSecondaryBalanced
+        )
+        Slider(
+            value = bone.poseLocX.coerceIn(-2f, 2f),
+            onValueChange = { viewModel.setActiveBonePoseTransform(locX = it, isContinuous = true) },
+            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+            valueRange = -2f..2f
+        )
+        Slider(
+            value = bone.poseLocY.coerceIn(-2f, 2f),
+            onValueChange = { viewModel.setActiveBonePoseTransform(locY = it, isContinuous = true) },
+            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+            valueRange = -2f..2f
+        )
+        Slider(
+            value = bone.poseLocZ.coerceIn(-2f, 2f),
+            onValueChange = { viewModel.setActiveBonePoseTransform(locZ = it, isContinuous = true) },
+            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+            valueRange = -2f..2f
+        )
+
         Text("Live Pose Offset Rotation (Testing)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         RotationAxisSliders(
             x = bone.poseRotX,
@@ -923,7 +1246,7 @@ internal fun RightBoneRigPropertiesPage3D(
         )
 
         PanelActionButton3D(
-            title = "Reset Pose",
+            label = "Reset Pose",
             icon = Icons.Outlined.RestartAlt,
             onClick = { viewModel.resetPoseToRest() },
             modifier = Modifier.fillMaxWidth()

@@ -10,6 +10,7 @@ import com.heaven.studio.android.data.local.HeavenStudioDatabase
 import com.heaven.studio.android.data.local.NameValidationResult
 import com.heaven.studio.android.data.local.ProjectJsonCodec
 import com.heaven.studio.android.data.local.ProjectRepository
+import com.heaven.studio.android.data.local.SettingsRepository
 import com.heaven.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.AdaptiveScalabilityConfig
@@ -139,7 +140,13 @@ data class Workspace3DUiState(
     val lastRigAnalysisReport: SkeletonGenerationReport? = null,
     val lastRigValidationReport: RigValidationReport? = null,
     val lastActivePreset: PoseTestPreset = PoseTestPreset.REST_POSE,
-    val rigPoseRevision: Long = 0L
+    val rigPoseRevision: Long = 0L,
+    val tapToPlaceBoneMode: Boolean = false,
+    val pendingSkeletonPreviewArmId: String? = null,
+    val pendingSkeletonPreviousArm: SceneObject3D? = null,
+    val rigJobActive: Boolean = false,
+    val rigJobMessage: String = "",
+    val rigJobProgress: Float = 0f
 ) {
     val currentLeftPage: LeftPanelPage3D get() = leftNavStack.lastOrNull() ?: LeftPanelPage3D.MAIN_MENU
     val currentRightPage: RightPanelPage3D get() = rightNavStack.lastOrNull() ?: RightPanelPage3D.MAIN_MENU
@@ -148,12 +155,22 @@ data class Workspace3DUiState(
 class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = ProjectRepository(HeavenStudioDatabase.getInstance(application).projectDao())
+    private val settingsRepo = SettingsRepository(application)
     val deviceCapabilities: DeviceCapabilities
         get() = DeviceCapabilities.getCachedOrFallback()
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { DeviceCapabilities.detect(getApplication()) }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                settingsRepo.userSkeletonTemplatesFlow.collect { custom ->
+                    _ui3D.update { st ->
+                        st.copy(savedSkeletonTemplates = SkeletonTemplateCatalog.builtInTemplates + custom)
+                    }
+                }
+            }
         }
     }
 
@@ -193,6 +210,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     private var interactionResetJob: Job? = null
     private var aiCreateJob: Job? = null
     private var openProjectJob: Job? = null
+    private var rigBackgroundJob: Job? = null
     private var continuousUndoArmed = false
 
     fun updateWorldTelemetry(telemetry: WorldRenderTelemetry) {
@@ -1366,6 +1384,29 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val scene = _shell.value.project?.state3D ?: return
         val ui = _ui3D.value
         if (ui.mode == Mode3D.SKELETON || ui.mode == Mode3D.RIGGING) {
+            if (ui.mode == Mode3D.SKELETON && ui.skeletonSubMode == "EDIT" && ui.tapToPlaceBoneMode) {
+                val targetArm = resolveTargetArmatureFromList(scene.objects) ?: run {
+                    createEmptyArmature("Armature")
+                    _shell.value.project?.state3D?.objects?.let { resolveTargetArmatureFromList(it) }
+                }
+                if (targetArm != null) {
+                    val curScene = _shell.value.project?.state3D ?: scene
+                    val placed = Workspace3DRigController.placeOrExtendBoneAtTap(
+                        armObj = targetArm,
+                        allObjects = curScene.objects,
+                        cam = _liveCamera3D.value,
+                        origin = _worldTelemetry.value.worldOrigin,
+                        maxRenderDist = _worldTelemetry.value.adaptiveRenderDistanceMeters,
+                        tapX = tapX,
+                        tapY = tapY,
+                        viewW = viewW,
+                        viewH = viewH
+                    )
+                    updateObjectById3D(placed.id, "Placed Bone in Viewport") { placed }
+                    _ui3D.update { it.copy(rigPoseRevision = it.rigPoseRevision + 1L) }
+                    return
+                }
+            }
             val boneHit = Workspace3DRigController.pickBoneTap(
                 scene = scene,
                 ui3D = ui,
@@ -3055,7 +3096,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun createEmptyArmature(name: String = "Armature") {
         val cam = _shell.value.project?.state3D?.camera ?: Camera3DState()
-        val arm = ManualSkeletonEditor.createEmptyArmature(SkeletonProfile.CUSTOM)
+        val arm = ArmatureData(profile = SkeletonProfile.CUSTOM)
         val rootBone = Bone3D(
             id = "bone_${UUID.randomUUID().toString().take(8)}",
             name = "Root",
@@ -3089,7 +3130,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         includeFingers: Boolean = true,
         includeFacial: Boolean = true,
         includeTwistBones: Boolean = true,
-        generateIkControls: Boolean = true
+        generateIkControls: Boolean = true,
+        previewOnly: Boolean = false
     ) {
         val scene = _shell.value.project?.state3D ?: return
         val selected = scene.objects.filter { it.id in _ui3D.value.selectedObjectIds && it.kind != ObjectKind3D.ARMATURE }
@@ -3101,25 +3143,79 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        val analysis = SkeletonAnalysisEngine.analyzeSceneSelection(anchor, scene.objects)
-        val chosenProfile = profile ?: analysis.suggestedProfile
-        val generated = SkeletonGenerationEngine.generateAutomaticSkeleton(
-            analysis = analysis,
-            profile = chosenProfile,
+        val (generated, analysis) = SkeletonGenerationEngine.generateAutomaticSkeleton(
+            selectedObject = anchor,
+            allObjects = scene.objects,
+            requestedProfile = profile,
+            includeFacialBones = includeFacial,
             includeFingers = includeFingers,
-            includeFacial = includeFacial,
             includeTwistBones = includeTwistBones,
-            generateIkControls = generateIkControls
+            includeIkControls = generateIkControls
         )
+        applyGeneratedArmature(anchor, scene, generated, analysis, previewOnly)
+    }
 
-        val armRootPos = analysis.assemblyBoundsMin.let { mn ->
-            val cx = (mn.x + analysis.assemblyBoundsMax.x) * 0.5
-            val cz = (mn.z + analysis.assemblyBoundsMax.z) * 0.5
-            Vec3(cx, mn.y, cz)
+    fun generateAutomaticSkeletonAsync(
+        profile: SkeletonProfile? = null,
+        includeFingers: Boolean = true,
+        includeFacial: Boolean = true,
+        includeTwistBones: Boolean = true,
+        generateIkControls: Boolean = true,
+        previewOnly: Boolean = true
+    ) {
+        val scene = _shell.value.project?.state3D ?: return
+        val selected = scene.objects.filter { it.id in _ui3D.value.selectedObjectIds && it.kind != ObjectKind3D.ARMATURE }
+        val anchor = selected.firstOrNull { it.kind == ObjectKind3D.MESH }
+            ?: selected.firstOrNull()
+            ?: scene.objects.firstOrNull { it.kind == ObjectKind3D.MESH }
+        if (anchor == null) {
+            _shell.update { it.copy(statusHint = "Select or create a 3D mesh/assembly first") }
+            return
         }
+        rigBackgroundJob?.cancel()
+        rigBackgroundJob = viewModelScope.launch {
+            _ui3D.update { it.copy(rigJobActive = true, rigJobMessage = "Analyzing mesh geometry & anatomy...", rigJobProgress = 0.25f) }
+            try {
+                val pair = withContext(Dispatchers.Default) {
+                    val parts = SkeletonAnalysisEngine.collectTargetParts(anchor, scene.objects)
+                    val rootWorld = BoneHierarchySolver.objectWorldMatrix(anchor, scene.objects)
+                    val rootOrigin = Vec3(rootWorld[12], rootWorld[13], rootWorld[14])
+                    val analysis = SkeletonAnalysisEngine.analyzeTarget(parts, scene.objects, armatureOrigin = rootOrigin)
+                    val chosenProf = profile ?: analysis.suspectedProfile
+                    val armature = SkeletonGenerationEngine.generateFromAnalysis(
+                        analysis = analysis,
+                        profile = chosenProf,
+                        includeFacialBones = includeFacial,
+                        includeFingers = includeFingers,
+                        includeTwistBones = includeTwistBones,
+                        includeIkControls = generateIkControls
+                    )
+                    armature to analysis
+                }
+                if (!isActive) return@launch
+                _ui3D.update { it.copy(rigJobProgress = 0.9f, rigJobMessage = "Synthesizing skeleton preview...") }
+                applyGeneratedArmature(anchor, scene, pair.first, pair.second, previewOnly)
+            } catch (_: CancellationException) {
+                _shell.update { it.copy(statusHint = "Skeleton generation cancelled") }
+            } finally {
+                _ui3D.update { it.copy(rigJobActive = false, rigJobMessage = "", rigJobProgress = 0f) }
+            }
+        }
+    }
+
+    private fun applyGeneratedArmature(
+        anchor: SceneObject3D,
+        scene: Workspace3DDocument,
+        generated: ArmatureData,
+        analysis: MeshAnalysisResult,
+        previewOnly: Boolean
+    ) {
+        val chosenProfile = generated.profile
+        val rootWorld = BoneHierarchySolver.objectWorldMatrix(anchor, scene.objects)
+        val armRootPos = Vec3(rootWorld[12], rootWorld[13], rootWorld[14])
 
         val existingArm = scene.objects.firstOrNull {
-            it.kind == ObjectKind3D.ARMATURE && it.armatureData?.targetMeshIds?.any { tid -> tid in analysis.memberObjectIds } == true
+            it.kind == ObjectKind3D.ARMATURE && it.armatureData?.targetMeshIds?.any { tid -> tid in analysis.targetObjectIds } == true
         }
         val armId = existingArm?.id ?: "arm_${UUID.randomUUID().toString().take(8)}"
         val armObj = SceneObject3D(
@@ -3127,12 +3223,14 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             name = "${anchor.name}_${chosenProfile.label}_Rig",
             kind = ObjectKind3D.ARMATURE,
             transform = Transform3D(locX = armRootPos.x.toDouble(), locY = armRootPos.y.toDouble(), locZ = armRootPos.z.toDouble()),
-            armatureData = generated.copy(
-                targetMeshIds = analysis.memberObjectIds
-            )
+            armatureData = generated.copy(targetMeshIds = analysis.targetObjectIds)
         )
 
-        mutateProject(statusMsg = "Generated ${chosenProfile.label} Skeleton (${generated.bones.size} bones)") { doc ->
+        mutateProject(
+            recordUndo = !previewOnly,
+            statusMsg = if (previewOnly) "Previewing ${chosenProfile.label} Skeleton (${generated.bones.size} bones) — Confirm or Cancel"
+            else "Generated ${chosenProfile.label} Skeleton (${generated.bones.size} bones)"
+        ) { doc ->
             val withoutOld = doc.state3D.objects.filterNot { it.id == armId }
             doc.copy(state3D = doc.state3D.copy(objects = withoutOld + armObj))
         }
@@ -3140,10 +3238,63 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 mode = Mode3D.SKELETON,
                 skeletonSubMode = "EDIT",
-                selectedObjectIds = setOf(armObj.id) + analysis.memberObjectIds.take(1),
+                selectedObjectIds = setOf(armObj.id) + analysis.targetObjectIds.take(1),
                 lastRigAnalysisReport = generated.generationReport,
+                rigPoseRevision = it.rigPoseRevision + 1L,
+                pendingSkeletonPreviewArmId = if (previewOnly) armId else null,
+                pendingSkeletonPreviousArm = if (previewOnly) existingArm else null
+            )
+        }
+    }
+
+    fun confirmPendingSkeletonPreview() {
+        val previewId = _ui3D.value.pendingSkeletonPreviewArmId ?: return
+        val scene = _shell.value.project?.state3D ?: return
+        val armObj = scene.objects.firstOrNull { it.id == previewId }
+        _ui3D.update { it.copy(pendingSkeletonPreviewArmId = null, pendingSkeletonPreviousArm = null) }
+        if (armObj != null) {
+            mutateProject(recordUndo = true, statusMsg = "Confirmed Skeleton (${armObj.armatureData?.bones?.size ?: 0} bones)") { it }
+        }
+    }
+
+    fun discardPendingSkeletonPreview() {
+        val previewId = _ui3D.value.pendingSkeletonPreviewArmId ?: return
+        val prev = _ui3D.value.pendingSkeletonPreviousArm
+        mutateProject(recordUndo = false, statusMsg = "Cancelled Skeleton Preview") { doc ->
+            val filtered = doc.state3D.objects.filterNot { it.id == previewId }
+            val restored = if (prev != null) filtered + prev else filtered
+            doc.copy(state3D = doc.state3D.copy(objects = restored))
+        }
+        _ui3D.update {
+            it.copy(
+                pendingSkeletonPreviewArmId = null,
+                pendingSkeletonPreviousArm = null,
                 rigPoseRevision = it.rigPoseRevision + 1L
             )
+        }
+    }
+
+    fun cancelRigBackgroundJob() {
+        rigBackgroundJob?.cancel()
+        rigBackgroundJob = null
+        _ui3D.update { it.copy(rigJobActive = false, rigJobMessage = "", rigJobProgress = 0f) }
+        _shell.update { it.copy(statusHint = "Cancelled background rig operation") }
+    }
+
+    fun toggleTapToPlaceBoneMode() {
+        _ui3D.update {
+            val next = !it.tapToPlaceBoneMode
+            it.copy(tapToPlaceBoneMode = next, mode = Mode3D.SKELETON, skeletonSubMode = "EDIT")
+        }
+        _shell.update {
+            it.copy(statusHint = if (_ui3D.value.tapToPlaceBoneMode) "Tap 3D Viewport to place/extend bones" else "Viewport Bone Tap-Place OFF")
+        }
+    }
+
+    fun selectBoneChain() {
+        mutateTargetArmature("Selected Bone Chain") { _, arm ->
+            val id = arm.activeBoneId ?: return@mutateTargetArmature arm
+            ManualSkeletonEditor.selectChainFromBone(arm, id)
         }
     }
 
@@ -3155,19 +3306,24 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         mutateTargetArmature("Added Bone") { _, arm ->
-            ManualSkeletonEditor.addBone(arm, parentId = arm.activeBoneId, length = length, connectToParent = true)
+            val added = ManualSkeletonEditor.addBone(arm, parentId = arm.activeBoneId, connectedToParent = true)
+            val newId = added.activeBoneId
+            if (newId != null && kotlin.math.abs(length - 0.45f) > 1e-3f) {
+                ManualSkeletonEditor.scaleBoneLength(added, newId, length)
+            } else added
         }
     }
 
     fun extrudeActiveBone(offsetX: Float = 0f, offsetY: Float = 0.35f, offsetZ: Float = 0f) {
         mutateTargetArmature("Extruded Bone") { _, arm ->
-            ManualSkeletonEditor.extrudeBoneChain(arm, arm.activeBoneId, listOf(Vec3(offsetX, offsetY, offsetZ)))
+            ManualSkeletonEditor.extrudeBoneChain(arm, arm.activeBoneId, dx = offsetX, dy = offsetY, dz = offsetZ)
         }
     }
 
     fun subdivideActiveBone(cuts: Int = 2) {
         mutateTargetArmature("Subdivided Bone") { _, arm ->
-            ManualSkeletonEditor.subdivideBone(arm, arm.activeBoneId, cuts)
+            val id = arm.activeBoneId ?: return@mutateTargetArmature arm
+            ManualSkeletonEditor.subdivideBone(arm, id, cuts)
         }
     }
 
@@ -3200,7 +3356,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteSelectedBones() {
         mutateTargetArmature("Deleted Bone(s)") { _, arm ->
-            ManualSkeletonEditor.deleteBones(arm)
+            val targets = arm.selectedBoneIds.ifEmpty { setOfNotNull(arm.activeBoneId) }
+            ManualSkeletonEditor.deleteBones(arm, targets)
         }
     }
 
@@ -3226,11 +3383,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     boneId = id,
                     newHead = newHead,
                     newTail = newTail,
-                    mirrorX = res.mirrorEditX
+                    applyMirrorX = res.mirrorEditX
                 )
             }
             if (rollDeg != null) {
-                res = ManualSkeletonEditor.alignBoneAxesAndRoll(res, id, rollDeg)
+                res = ManualSkeletonEditor.alignBoneAxesAndRoll(res, setOf(id), rollDeg)
             }
             if (lengthScale != null) {
                 res = ManualSkeletonEditor.scaleBoneLength(res, id, lengthScale)
@@ -3242,13 +3399,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun alignActiveBoneToAxis(axis: AxisConstraint3D) {
         mutateTargetArmature("Aligned Bone to ${axis.label}") { _, arm ->
             val id = arm.activeBoneId ?: return@mutateTargetArmature arm
-            val dir = when (axis) {
-                AxisConstraint3D.X -> Vec3(1f, 0f, 0f)
-                AxisConstraint3D.Y -> Vec3(0f, 1f, 0f)
-                AxisConstraint3D.Z -> Vec3(0f, 0f, 1f)
-                AxisConstraint3D.ALL -> Vec3(0f, 1f, 0f)
-            }
-            ManualSkeletonEditor.alignBonesToCardinalAxis(arm, setOf(id), dir)
+            ManualSkeletonEditor.alignBonesToCardinalAxis(arm, id, axis)
         }
     }
 
@@ -3266,14 +3417,19 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleActiveBoneLock() {
         mutateTargetArmature("Toggled Bone Lock") { _, arm ->
             val id = arm.activeBoneId ?: return@mutateTargetArmature arm
-            val b = arm.bones.firstOrNull { it.id == id } ?: return@mutateTargetArmature arm
-            ManualSkeletonEditor.setBoneLocked(arm, setOf(id), !b.isLocked)
+            arm.copy(bones = arm.bones.map { if (it.id == id) it.copy(isLocked = !it.isLocked) else it })
         }
     }
 
     fun toggleIsolateSelectedBones() {
         mutateTargetArmature("Toggled Bone Isolation") { _, arm ->
             ManualSkeletonEditor.toggleIsolateSelectedBones(arm)
+        }
+    }
+
+    private fun persistTemplatesAsync(list: List<SkeletonTemplate>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { settingsRepo.saveUserSkeletonTemplates(list) }
         }
     }
 
@@ -3288,16 +3444,59 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             isBuiltIn = false,
             bones = arm.bones
         )
-        _ui3D.update { it.copy(savedSkeletonTemplates = it.savedSkeletonTemplates + tpl) }
+        val updatedList = _ui3D.value.savedSkeletonTemplates + tpl
+        _ui3D.update { it.copy(savedSkeletonTemplates = updatedList) }
+        persistTemplatesAsync(updatedList)
         _shell.update { it.copy(statusHint = "Saved template: ${tpl.name}") }
+    }
+
+    fun renameSkeletonTemplate(templateId: String, newName: String) {
+        val clean = newName.trim().takeIf { it.isNotEmpty() } ?: return
+        val updatedList = _ui3D.value.savedSkeletonTemplates.map { tpl ->
+            if (tpl.id == templateId && !tpl.isBuiltIn) tpl.copy(name = clean) else tpl
+        }
+        _ui3D.update { it.copy(savedSkeletonTemplates = updatedList) }
+        persistTemplatesAsync(updatedList)
+        _shell.update { it.copy(statusHint = "Renamed template: $clean") }
+    }
+
+    fun duplicateSkeletonTemplate(templateId: String) {
+        val orig = _ui3D.value.savedSkeletonTemplates.firstOrNull { it.id == templateId } ?: return
+        val dup = orig.copy(
+            id = "tpl_${UUID.randomUUID().toString().take(8)}",
+            name = "${orig.name} Copy",
+            isBuiltIn = false
+        )
+        val updatedList = _ui3D.value.savedSkeletonTemplates + dup
+        _ui3D.update { it.copy(savedSkeletonTemplates = updatedList) }
+        persistTemplatesAsync(updatedList)
+        _shell.update { it.copy(statusHint = "Duplicated template: ${dup.name}") }
+    }
+
+    fun deleteSkeletonTemplate(templateId: String) {
+        val target = _ui3D.value.savedSkeletonTemplates.firstOrNull { it.id == templateId } ?: return
+        if (target.isBuiltIn) return
+        val updatedList = _ui3D.value.savedSkeletonTemplates.filterNot { it.id == templateId }
+        _ui3D.update { it.copy(savedSkeletonTemplates = updatedList) }
+        persistTemplatesAsync(updatedList)
+        _shell.update { it.copy(statusHint = "Deleted template: ${target.name}") }
     }
 
     fun applySkeletonTemplate(template: SkeletonTemplate) {
         val scene = _shell.value.project?.state3D ?: return
         val targetMesh = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH }
             ?: scene.objects.firstOrNull { it.kind == ObjectKind3D.MESH }
-        val analysis = if (targetMesh != null) SkeletonAnalysisEngine.analyzeSceneSelection(targetMesh, scene.objects) else null
-        val armData = SkeletonGenerationEngine.fitTemplateToAnalysis(template, analysis)
+        val parts = if (targetMesh != null) SkeletonAnalysisEngine.collectTargetParts(targetMesh, scene.objects) else emptyList()
+        val armData = if (parts.isNotEmpty()) {
+            val analysis = SkeletonAnalysisEngine.analyzeTarget(parts, scene.objects)
+            SkeletonTemplateCatalog.fitTemplateToAnalysis(template, analysis)
+        } else {
+            ArmatureData(
+                profile = template.profile,
+                bones = template.bones,
+                activeBoneId = template.bones.firstOrNull()?.id
+            )
+        }
         val existingArm = resolveTargetArmatureFromList(scene.objects)
         if (existingArm != null) {
             mutateTargetArmature("Applied Template: ${template.name}") { _, _ -> armData }
@@ -3340,14 +3539,15 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 state3D = doc.state3D.copy(
                     objects = doc.state3D.objects.map { obj ->
                         if (obj.kind == ObjectKind3D.MESH && targetMeshes.any { it.id == obj.id }) {
-                            val binding = SkinningAndWeightEngine.bindAutomatic(
+                            val boundObj = SkinningAndWeightEngine.bindAutomatic(
                                 meshObj = obj,
                                 armatureObj = armObj,
+                                armature = armData,
                                 allObjects = doc.state3D.objects,
-                                method = method,
-                                workflowMode = _ui3D.value.activeRigWorkflow
+                                skinningMethod = method
                             )
-                            obj.copy(rigBinding = binding)
+                            val wf = _ui3D.value.activeRigWorkflow
+                            boundObj.copy(rigBinding = boundObj.rigBinding?.copy(workflowMode = wf))
                         } else obj
                     }
                 )
@@ -3357,21 +3557,78 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         runRigValidation()
     }
 
+    fun runAutomaticSkinningAsync(method: SkinningMethod = SkinningMethod.LINEAR_BLEND) {
+        val scene = _shell.value.project?.state3D ?: return
+        val armObj = resolveTargetArmatureFromList(scene.objects)
+        if (armObj == null) {
+            _shell.update { it.copy(statusHint = "Create or generate a Skeleton first") }
+            return
+        }
+        val armData = armObj.armatureData ?: return
+        val linkedIds = armData.targetMeshIds.toSet()
+        val targetMeshes = scene.objects.filter {
+            it.kind == ObjectKind3D.MESH && (it.id in _ui3D.value.selectedObjectIds || it.id in linkedIds || linkedIds.isEmpty())
+        }
+        if (targetMeshes.isEmpty()) {
+            _shell.update { it.copy(statusHint = "No target mesh found for skin binding") }
+            return
+        }
+
+        rigBackgroundJob?.cancel()
+        rigBackgroundJob = viewModelScope.launch {
+            _ui3D.update { it.copy(rigJobActive = true, rigJobMessage = "Computing automatic weights...", rigJobProgress = 0.2f) }
+            try {
+                val wf = _ui3D.value.activeRigWorkflow
+                val boundById = withContext(Dispatchers.Default) {
+                    val out = HashMap<String, SceneObject3D>(targetMeshes.size)
+                    targetMeshes.forEachIndexed { idx, mesh ->
+                        if (!isActive) throw CancellationException()
+                        val b = SkinningAndWeightEngine.bindAutomatic(
+                            meshObj = mesh,
+                            armatureObj = armObj,
+                            armature = armData,
+                            allObjects = scene.objects,
+                            skinningMethod = method
+                        )
+                        out[mesh.id] = b.copy(rigBinding = b.rigBinding?.copy(workflowMode = wf))
+                        val prog = 0.2f + 0.75f * ((idx + 1).toFloat() / targetMeshes.size.coerceAtLeast(1))
+                        _ui3D.update { it.copy(rigJobProgress = prog) }
+                    }
+                    out
+                }
+                if (!isActive) return@launch
+                mutateProject(statusMsg = "Auto-Skinned ${boundById.size} mesh(es) (${method.label})") { doc ->
+                    doc.copy(
+                        state3D = doc.state3D.copy(
+                            objects = doc.state3D.objects.map { obj -> boundById[obj.id] ?: obj }
+                        )
+                    )
+                }
+                _ui3D.update { it.copy(mode = Mode3D.RIGGING, rigPoseRevision = it.rigPoseRevision + 1L) }
+                runRigValidation()
+            } catch (_: CancellationException) {
+                _shell.update { it.copy(statusHint = "Auto-skinning cancelled") }
+            } finally {
+                _ui3D.update { it.copy(rigJobActive = false, rigJobMessage = "", rigJobProgress = 0f) }
+            }
+        }
+    }
+
     fun bindManualEmptyRig(method: SkinningMethod = SkinningMethod.LINEAR_BLEND) {
         val scene = _shell.value.project?.state3D ?: return
         val armObj = resolveTargetArmatureFromList(scene.objects) ?: return
+        val armData = armObj.armatureData ?: return
         val targetMesh = resolvePrimaryRiggedMesh(scene.objects) ?: return
         mutateProject(statusMsg = "Bound Empty Manual Rig (ready for painting)") { doc ->
             doc.copy(
                 state3D = doc.state3D.copy(
                     objects = doc.state3D.objects.map { obj ->
                         if (obj.id == targetMesh.id) {
-                            obj.copy(
-                                rigBinding = SkinningAndWeightEngine.bindManualEmpty(
-                                    meshObj = obj,
-                                    armatureObj = armObj,
-                                    method = method
-                                )
+                            SkinningAndWeightEngine.bindManualEmpty(
+                                meshObj = obj,
+                                armatureObj = armObj,
+                                armature = armData,
+                                skinningMethod = method
                             )
                         } else obj
                     }
@@ -3388,6 +3645,41 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         syncRigRegistryNow()
+    }
+
+    fun unbindMeshRig(clearWeights: Boolean = false) {
+        val scene = _shell.value.project?.state3D ?: return
+        val targetMesh = resolvePrimaryRiggedMesh(scene.objects) ?: return
+        val rb = targetMesh.rigBinding ?: return
+        updateObjectById3D(targetMesh.id, if (clearWeights) "Detached Rig" else "Unbound Rig (weights kept)") { obj ->
+            if (clearWeights) obj.copy(rigBinding = null)
+            else obj.copy(rigBinding = rb.copy(isBound = false))
+        }
+        _ui3D.update { it.copy(weightPaintMode = false, rigPoseRevision = it.rigPoseRevision + 1L) }
+        syncRigRegistryNow()
+    }
+
+    fun removeVertexGroup(boneId: String) {
+        val scene = _shell.value.project?.state3D ?: return
+        val meshObj = resolvePrimaryRiggedMesh(scene.objects) ?: return
+        val rb = meshObj.rigBinding ?: return
+        val nextGroups = rb.vertexGroups.filterNot { it.boneId == boneId }
+        val nextRigid = if (rb.rigidAttachedBoneId == boneId) null else rb.rigidAttachedBoneId
+        updateObjectById3D(meshObj.id, "Removed Bone Influence") {
+            it.copy(rigBinding = rb.copy(vertexGroups = nextGroups, rigidAttachedBoneId = nextRigid))
+        }
+        _ui3D.update { it.copy(rigPoseRevision = it.rigPoseRevision + 1L) }
+        syncRigRegistryNow()
+    }
+
+    fun setWeightThreshold(threshold: Float) {
+        val scene = _shell.value.project?.state3D ?: return
+        val meshObj = resolvePrimaryRiggedMesh(scene.objects) ?: return
+        val rb = meshObj.rigBinding ?: return
+        val t = threshold.coerceIn(0.0001f, 0.25f)
+        updateObjectById3D(meshObj.id, "Weight Threshold: ${"%.3f".format(t)}", isContinuous = true) {
+            it.copy(rigBinding = rb.copy(weightThreshold = t))
+        }
     }
 
     fun recalculateWeightsOnly() {
@@ -3446,17 +3738,20 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             ?: resolveTargetArmatureFromList(scene.objects)
         val activeBone = armObj?.armatureData?.bones?.firstOrNull { it.id == armObj.armatureData.activeBoneId }
 
+        val restBufs = SkinningAndWeightEngine.captureRestMeshBuffers(meshObj)
+        val vCount = restBufs.vertexCount
         val updatedBinding = when (op) {
-            "SMOOTH" -> SkinningAndWeightEngine.smoothWeights(EditableMesh.fromSceneObject(meshObj), binding, iterations = 2, factor = 0.45f)
-            "NORMALIZE" -> SkinningAndWeightEngine.normalizeAllWeights(binding)
-            "LIMIT4" -> SkinningAndWeightEngine.limitAndNormalize(binding, 4, binding.weightThreshold)
-            "CLEAN" -> SkinningAndWeightEngine.cleanWeights(binding, 0.01f)
-            "MIRROR_X" -> SkinningAndWeightEngine.mirrorWeightsX(
-                EditableMesh.fromSceneObject(meshObj), binding, armObj?.armatureData
-            )
+            "SMOOTH" -> SkinningAndWeightEngine.smoothWeights(binding, restBufs.triangleIndices, vCount, iterations = 2, factor = 0.45f)
+            "NORMALIZE" -> SkinningAndWeightEngine.normalizeAllWeights(binding, vCount)
+            "LIMIT4" -> SkinningAndWeightEngine.limitAndNormalize(binding, vCount, 4, binding.weightThreshold)
+            "CLEAN" -> SkinningAndWeightEngine.cleanWeights(binding, binding.weightThreshold.coerceAtLeast(0.01f))
+            "MIRROR_X" -> {
+                val armData = armObj?.armatureData
+                if (armData != null) SkinningAndWeightEngine.mirrorWeightsX(binding, restBufs.vertices, armData)
+                else binding
+            }
             "ASSIGN_SELECTED" -> {
                 if (activeBone == null) binding else {
-                    val vCount = EditableMesh.fromSceneObject(meshObj).vertices.size
                     val verts = _ui3D.value.selectedVertices.ifEmpty { (0 until vCount).toSet() }
                     SkinningAndWeightEngine.assignVertexWeight(
                         binding = binding,
@@ -3464,7 +3759,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                         boneName = activeBone.name,
                         vertexIndices = verts,
                         weight = numericWeight,
-                        replace = true
+                        vertexCount = vCount,
+                        normalizeAfter = true
                     )
                 }
             }
@@ -3473,7 +3769,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     it.id != meshObj.id && it.kind == ObjectKind3D.MESH && it.rigBinding != null && it.rigBinding.vertexGroups.isNotEmpty()
                 }
                 if (otherMesh != null) {
-                    SkinningAndWeightEngine.transferWeightsFromMesh(otherMesh, meshObj, scene.objects)
+                    SkinningAndWeightEngine.transferWeightsFromMesh(otherMesh, meshObj, scene.objects).rigBinding ?: binding
                 } else binding
             }
             else -> binding
@@ -3494,7 +3790,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun setRigidBoneAttachment(boneId: String?) {
         val scene = _shell.value.project?.state3D ?: return
         val meshObj = resolvePrimaryRiggedMesh(scene.objects) ?: return
-        val rb = meshObj.rigBinding ?: return
+        val rb = targetOrFirstBinding(meshObj) ?: return
         updateObjectById3D(meshObj.id, "Updated Rigid Attachment") {
             it.copy(
                 rigBinding = rb.copy(
@@ -3504,6 +3800,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
     }
+
+    private fun targetOrFirstBinding(meshObj: SceneObject3D): MeshRigBinding? = meshObj.rigBinding
 
     // Pose, IK / FK, Rotation Limits, Constraints & Control Shapes
     fun setActiveBonePoseTransform(
@@ -3528,6 +3826,25 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                         poseLocX = locX ?: b.poseLocX,
                         poseLocY = locY ?: b.poseLocY,
                         poseLocZ = locZ ?: b.poseLocZ
+                    )
+                }
+            )
+        }
+    }
+
+    fun updateBoneTwistAndBendy(
+        twistFactor: Float? = null,
+        bendySegments: Int? = null,
+        isTwistBone: Boolean? = null
+    ) {
+        mutateTargetArmature("Updated Twist / B-Bone") { _, arm ->
+            val id = arm.activeBoneId ?: return@mutateTargetArmature arm
+            arm.copy(
+                bones = arm.bones.map { b ->
+                    if (b.id != id) b else b.copy(
+                        twistFactor = twistFactor?.coerceIn(0f, 1f) ?: b.twistFactor,
+                        bendySegments = bendySegments?.coerceIn(1, 8) ?: b.bendySegments,
+                        isTwistBone = isTwistBone ?: b.isTwistBone
                     )
                 }
             )
@@ -3578,6 +3895,24 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             arm.copy(
                 bones = arm.bones.map { b ->
                     if (b.id == id) b.copy(constraints = b.constraints + c) else b
+                }
+            )
+        }
+    }
+
+    fun updateConstraintOnActiveBone(
+        constraintId: String,
+        isContinuous: Boolean = false,
+        transform: (BoneConstraint3D) -> BoneConstraint3D
+    ) {
+        if (isContinuous) notifyInteraction3D()
+        mutateTargetArmature("Updated Constraint", isContinuous = isContinuous) { _, arm ->
+            val id = arm.activeBoneId ?: return@mutateTargetArmature arm
+            arm.copy(
+                bones = arm.bones.map { b ->
+                    if (b.id == id) b.copy(
+                        constraints = b.constraints.map { if (it.id == constraintId) transform(it) else it }
+                    ) else b
                 }
             )
         }
@@ -3636,12 +3971,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun runRigValidation() {
         val scene = _shell.value.project?.state3D ?: return
         val armObj = resolveTargetArmatureFromList(scene.objects) ?: return
-        val boundMeshes = scene.objects.filter {
-            it.kind == ObjectKind3D.MESH && it.rigBinding?.armatureObjectId == armObj.id
-        }.ifEmpty {
-            listOfNotNull(resolvePrimaryRiggedMesh(scene.objects))
-        }
-        val report = RigValidationEngine.validateRig(armObj, boundMeshes)
+        val report = RigValidationEngine.validateRig(armObj, scene.objects)
         _ui3D.update { it.copy(lastRigValidationReport = report) }
         _shell.update {
             it.copy(
@@ -3654,21 +3984,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun applyRigValidationFix(actionId: String) {
         val scene = _shell.value.project?.state3D ?: return
         val armObj = resolveTargetArmatureFromList(scene.objects) ?: return
-        val boundMeshes = scene.objects.filter {
-            it.kind == ObjectKind3D.MESH && it.rigBinding?.armatureObjectId == armObj.id
-        }
-        val (fixedArm, fixedMeshes) = RigValidationEngine.applyAutoFix(actionId, armObj, boundMeshes)
-        val meshMap = fixedMeshes.associateBy { it.id }
+        val fixedObjects = RigValidationEngine.applyAutoFix(actionId, armObj, scene.objects)
         mutateProject(statusMsg = "Applied Auto-Fix: $actionId") { doc ->
             doc.copy(
                 state3D = doc.state3D.copy(
-                    objects = doc.state3D.objects.map { obj ->
-                        when {
-                            obj.id == fixedArm.id -> fixedArm
-                            obj.id in meshMap -> meshMap[obj.id]!!
-                            else -> obj
-                        }
-                    }
+                    objects = fixedObjects
                 )
             )
         }
@@ -3702,5 +4022,6 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         recoveryJob?.cancel()
         interactionResetJob?.cancel()
         aiCreateJob?.cancel()
+        rigBackgroundJob?.cancel()
     }
 }

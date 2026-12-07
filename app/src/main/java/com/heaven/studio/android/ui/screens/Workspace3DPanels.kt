@@ -548,6 +548,7 @@ private fun LeftSceneHierarchyPage3D(
                             ObjectKind3D.EMPTY -> Icons.Outlined.FolderOpen
                             ObjectKind3D.CURVE -> Icons.Outlined.Timeline
                             ObjectKind3D.MESH -> Icons.Outlined.ViewInAr
+                            ObjectKind3D.ARMATURE -> Icons.Outlined.AccessibilityNew
                         },
                         contentDescription = obj.kind.label,
                         tint = if (isSel) StudioPureWhite else StudioTextSecondaryBalanced,

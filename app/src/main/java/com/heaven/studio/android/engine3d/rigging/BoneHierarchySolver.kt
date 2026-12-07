@@ -250,64 +250,21 @@ object BoneHierarchySolver {
             }
 
             // Pass 2: Evaluate non-IK constraints (PARENT, COPY_LOCATION, COPY_ROTATION, COPY_TRANSFORM, AIM, LIMIT_ROTATION, LIMIT_LOCATION)
+            evaluateNonIkConstraints(ordered, sceneArmatures, restWorld, poseWorld)
+
+            // Snapshot parent-relative local transforms after FK + Pass 2 constraints so Pass 3 IK propagates to descendants
+            val preIkLocal = HashMap<String, FloatArray>(ordered.size)
             for (b in ordered) {
-                for (c in b.constraints) {
-                    if (!c.enabled || c.influence <= 1e-4f) continue
-                    val targetMat = resolveTargetMatrix(c, poseWorld, sceneArmatures)
-                    val cur = poseWorld[b.id] ?: continue
-                    val next = when (c.type) {
-                        BoneConstraintType.COPY_LOCATION -> {
-                            val t = targetMat ?: continue
-                            val m = cur.copyOf()
-                            val inf = c.influence.coerceIn(0f, 1f)
-                            m[12] = lerp(cur[12], t[12] + c.offsetX, inf)
-                            m[13] = lerp(cur[13], t[13] + c.offsetY, inf)
-                            m[14] = lerp(cur[14], t[14] + c.offsetZ, inf)
-                            m
-                        }
-                        BoneConstraintType.COPY_ROTATION -> {
-                            val t = targetMat ?: continue
-                            blendRotationPart(cur, t, c.influence.coerceIn(0f, 1f))
-                        }
-                        BoneConstraintType.COPY_TRANSFORM, BoneConstraintType.PARENT -> {
-                            val t = targetMat ?: continue
-                            val off = Math3D.trsMatrix(c.offsetX, c.offsetY, c.offsetZ, 0f, 0f, 0f, 1f, 1f, 1f)
-                            val targetWithOffset = Math3D.multiply(t, off)
-                            blendMatrix4(cur, targetWithOffset, c.influence.coerceIn(0f, 1f))
-                        }
-                        BoneConstraintType.AIM -> {
-                            val t = targetMat ?: continue
-                            aimMatrixAt(cur, Vec3(t[12], t[13], t[14]), c.trackAxis, c.influence.coerceIn(0f, 1f))
-                        }
-                        BoneConstraintType.LIMIT_LOCATION -> {
-                            val m = cur.copyOf()
-                            m[12] = m[12].coerceIn(minOf(c.minX, c.maxX), maxOf(c.minX, c.maxX))
-                            m[13] = m[13].coerceIn(minOf(c.minY, c.maxY), maxOf(c.minY, c.maxY))
-                            m[14] = m[14].coerceIn(minOf(c.minZ, c.maxZ), maxOf(c.minZ, c.maxZ))
-                            m
-                        }
-                        BoneConstraintType.LIMIT_ROTATION -> {
-                            // Limit euler deviation from rest
-                            val rest = restWorld[b.id] ?: cur
-                            val (rx, ry, rz) = extractRelativeEulerDeg(rest, cur)
-                            val clamped = Math3D.trsMatrix(
-                                0f, 0f, 0f,
-                                rx.coerceIn(minOf(c.minX, c.maxX), maxOf(c.minX, c.maxX)),
-                                ry.coerceIn(minOf(c.minY, c.maxY), maxOf(c.minY, c.maxY)),
-                                rz.coerceIn(minOf(c.minZ, c.maxZ), maxOf(c.minZ, c.maxZ)),
-                                1f, 1f, 1f
-                            )
-                            val rebased = Math3D.multiply(rest, clamped)
-                            rebased[12] = cur[12]; rebased[13] = cur[13]; rebased[14] = cur[14]
-                            rebased
-                        }
-                        BoneConstraintType.IK, BoneConstraintType.POLE_TARGET -> cur
-                    }
-                    poseWorld[b.id] = next
+                val pid = b.parentId
+                val pw = poseWorld[b.id] ?: continue
+                if (pid != null && pid in poseWorld) {
+                    preIkLocal[b.id] = Math3D.multiply(invertMatrix4(poseWorld[pid]!!), pw)
                 }
             }
 
             // Pass 3: Solve IK chains (both bone.useIk and BoneConstraintType.IK)
+            val ikSolvedBones = HashSet<String>(ordered.size)
+            val ikModifiedBones = HashSet<String>(ordered.size)
             for (b in ordered) {
                 val ikConstraint = b.constraints.firstOrNull { it.enabled && it.type == BoneConstraintType.IK }
                 val activeIk = b.useIk || ikConstraint != null
@@ -323,7 +280,7 @@ object BoneHierarchySolver {
                 val blend = (ikConstraint?.influence ?: b.ikFkBlend).coerceIn(0f, 1f)
                 if (blend <= 1e-4f) continue
 
-                solveIkChain(
+                val solvedIds = solveIkChain(
                     endBone = b,
                     chainLength = chainLen,
                     targetPos = targetPos,
@@ -334,6 +291,31 @@ object BoneHierarchySolver {
                     restWorld = restWorld,
                     poseWorld = poseWorld
                 )
+                ikSolvedBones.addAll(solvedIds)
+                ikModifiedBones.addAll(solvedIds)
+            }
+
+            // Propagate IK transforms cleanly to descendants (e.g., hand/fingers under forearm, foot/toes under shin, twist bones)
+            if (ikModifiedBones.isNotEmpty()) {
+                for (b in ordered) {
+                    val pid = b.parentId
+                    if (b.id !in ikSolvedBones && pid != null && pid in ikModifiedBones) {
+                        val localMat = preIkLocal[b.id]
+                        val parentMat = poseWorld[pid]
+                        if (localMat != null && parentMat != null) {
+                            poseWorld[b.id] = Math3D.multiply(parentMat, localMat)
+                            ikModifiedBones += b.id
+                        }
+                    }
+                    if (b.id !in ikSolvedBones && b.constraints.any {
+                            it.enabled && it.type != BoneConstraintType.IK && it.type != BoneConstraintType.POLE_TARGET &&
+                                (it.targetBoneId in ikModifiedBones || b.id in ikModifiedBones)
+                        }
+                    ) {
+                        evaluateBoneConstraints(b, sceneArmatures, restWorld, poseWorld)
+                        ikModifiedBones += b.id
+                    }
+                }
             }
         }
 
@@ -371,6 +353,78 @@ object BoneHierarchySolver {
         )
     }
 
+    private fun evaluateNonIkConstraints(
+        ordered: List<Bone3D>,
+        sceneArmatures: Map<String, ArmatureData>,
+        restWorld: Map<String, FloatArray>,
+        poseWorld: MutableMap<String, FloatArray>
+    ) {
+        for (b in ordered) {
+            evaluateBoneConstraints(b, sceneArmatures, restWorld, poseWorld)
+        }
+    }
+
+    private fun evaluateBoneConstraints(
+        b: Bone3D,
+        sceneArmatures: Map<String, ArmatureData>,
+        restWorld: Map<String, FloatArray>,
+        poseWorld: MutableMap<String, FloatArray>
+    ) {
+        for (c in b.constraints) {
+            if (!c.enabled || c.influence <= 1e-4f) continue
+            val targetMat = resolveTargetMatrix(c, poseWorld, sceneArmatures)
+            val cur = poseWorld[b.id] ?: continue
+            val next = when (c.type) {
+                BoneConstraintType.COPY_LOCATION -> {
+                    val t = targetMat ?: continue
+                    val m = cur.copyOf()
+                    val inf = c.influence.coerceIn(0f, 1f)
+                    m[12] = lerp(cur[12], t[12] + c.offsetX, inf)
+                    m[13] = lerp(cur[13], t[13] + c.offsetY, inf)
+                    m[14] = lerp(cur[14], t[14] + c.offsetZ, inf)
+                    m
+                }
+                BoneConstraintType.COPY_ROTATION -> {
+                    val t = targetMat ?: continue
+                    blendRotationPart(cur, t, c.influence.coerceIn(0f, 1f))
+                }
+                BoneConstraintType.COPY_TRANSFORM, BoneConstraintType.PARENT -> {
+                    val t = targetMat ?: continue
+                    val off = Math3D.trsMatrix(c.offsetX, c.offsetY, c.offsetZ, 0f, 0f, 0f, 1f, 1f, 1f)
+                    val targetWithOffset = Math3D.multiply(t, off)
+                    blendMatrix4(cur, targetWithOffset, c.influence.coerceIn(0f, 1f))
+                }
+                BoneConstraintType.AIM -> {
+                    val t = targetMat ?: continue
+                    aimMatrixAt(cur, Vec3(t[12], t[13], t[14]), c.trackAxis, c.influence.coerceIn(0f, 1f))
+                }
+                BoneConstraintType.LIMIT_LOCATION -> {
+                    val m = cur.copyOf()
+                    m[12] = m[12].coerceIn(minOf(c.minX, c.maxX), maxOf(c.minX, c.maxX))
+                    m[13] = m[13].coerceIn(minOf(c.minY, c.maxY), maxOf(c.minY, c.maxY))
+                    m[14] = m[14].coerceIn(minOf(c.minZ, c.maxZ), maxOf(c.minZ, c.maxZ))
+                    m
+                }
+                BoneConstraintType.LIMIT_ROTATION -> {
+                    val rest = restWorld[b.id] ?: cur
+                    val (rx, ry, rz) = extractRelativeEulerDeg(rest, cur)
+                    val clamped = Math3D.trsMatrix(
+                        0f, 0f, 0f,
+                        rx.coerceIn(minOf(c.minX, c.maxX), maxOf(c.minX, c.maxX)),
+                        ry.coerceIn(minOf(c.minY, c.maxY), maxOf(c.minY, c.maxY)),
+                        rz.coerceIn(minOf(c.minZ, c.maxZ), maxOf(c.minZ, c.maxZ)),
+                        1f, 1f, 1f
+                    )
+                    val rebased = Math3D.multiply(rest, clamped)
+                    rebased[12] = cur[12]; rebased[13] = cur[13]; rebased[14] = cur[14]
+                    rebased
+                }
+                BoneConstraintType.IK, BoneConstraintType.POLE_TARGET -> cur
+            }
+            poseWorld[b.id] = next
+        }
+    }
+
     private fun resolveTargetMatrix(
         c: BoneConstraint3D,
         poseWorld: Map<String, FloatArray>,
@@ -395,7 +449,7 @@ object BoneHierarchySolver {
         byId: Map<String, Bone3D>,
         restWorld: Map<String, FloatArray>,
         poseWorld: MutableMap<String, FloatArray>
-    ) {
+    ): Set<String> {
         // Collect chain from root-most ancestor down to endBone (inclusive)
         val chainReversed = mutableListOf<Bone3D>()
         var cur: Bone3D? = endBone
@@ -403,7 +457,7 @@ object BoneHierarchySolver {
             chainReversed += cur
             cur = cur.parentId?.let { byId[it] }
         }
-        if (chainReversed.isEmpty()) return
+        if (chainReversed.isEmpty()) return emptySet()
         val chain = chainReversed.reversed()
         val fkBackup = chain.associate { it.id to poseWorld[it.id]!!.copyOf() }
 
@@ -478,6 +532,7 @@ object BoneHierarchySolver {
         }
 
         // Convert solved joint positions back into bone world matrices
+        val solvedIds = HashSet<String>(chain.size)
         for (i in chain.indices) {
             val b = chain[i]
             val segDir = (joints[i + 1] - joints[i]).normalized()
@@ -485,7 +540,9 @@ object BoneHierarchySolver {
             val aligned = alignMatrixY(curMat, joints[i], segDir)
             val blended = if (blend < 0.999f) blendMatrix4(curMat, aligned, blend) else aligned
             poseWorld[b.id] = blended
+            solvedIds += b.id
         }
+        return solvedIds
     }
 
     private fun alignMatrixY(baseMat: FloatArray, origin: Vec3, newY: Vec3): FloatArray {
@@ -604,12 +661,16 @@ object BoneHierarchySolver {
     }
 
     fun objectWorldMatrix(obj: SceneObject3D, allObjects: List<SceneObject3D>): FloatArray {
-        val byId = allObjects.associateBy { it.id }
-        val worldT = HierarchyTransformResolver.resolveWorldTransform(obj, byId)
+        val wt = HierarchyTransformResolver.resolveAll(allObjects)[obj.id]
+        if (wt != null) {
+            val out = FloatArray(16)
+            wt.writeRelativeMatrix(out, com.heaven.studio.android.engine3d.Vec3d(0.0, 0.0, 0.0))
+            return out
+        }
         return Math3D.trsMatrix(
-            worldT.locX.toFloat(), worldT.locY.toFloat(), worldT.locZ.toFloat(),
-            worldT.rotX, worldT.rotY, worldT.rotZ,
-            worldT.scaleX.toFloat(), worldT.scaleY.toFloat(), worldT.scaleZ.toFloat()
+            obj.transform.locX.toFloat(), obj.transform.locY.toFloat(), obj.transform.locZ.toFloat(),
+            obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ,
+            obj.transform.scaleX.toFloat(), obj.transform.scaleY.toFloat(), obj.transform.scaleZ.toFloat()
         )
     }
 

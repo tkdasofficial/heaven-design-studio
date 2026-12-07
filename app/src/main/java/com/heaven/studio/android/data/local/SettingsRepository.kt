@@ -48,6 +48,7 @@ class SettingsRepository(private val context: Context) {
         val LARGER_TARGETS = booleanPreferencesKey("larger_targets")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
+        val USER_SKELETON_TEMPLATES = stringPreferencesKey("user_skeleton_templates")
     }
 
     private val cachedCapabilities: DeviceCapabilities by lazy {
@@ -160,6 +161,27 @@ class SettingsRepository(private val context: Context) {
             } ?: emptyList()
             val updated = (listOf(trimmed) + current.filterNot { it.equals(trimmed, ignoreCase = true) }).take(6)
             p[Keys.RECENT_SEARCHES] = JSONArray(updated).toString()
+        }
+    }
+
+    val userSkeletonTemplatesFlow: Flow<List<SkeletonTemplate>> = context.studioDataStore.data.map { p ->
+        val raw = p[Keys.USER_SKELETON_TEMPLATES] ?: return@map emptyList()
+        runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                ProjectJsonCodec.decodeSkeletonTemplateJson(arr.getString(i))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveUserSkeletonTemplates(templates: List<SkeletonTemplate>) {
+        val customOnly = templates.filter { !it.isBuiltIn }
+        context.studioDataStore.edit { p ->
+            val arr = JSONArray()
+            customOnly.forEach { tpl ->
+                arr.put(ProjectJsonCodec.encodeSkeletonTemplateJson(tpl))
+            }
+            p[Keys.USER_SKELETON_TEMPLATES] = arr.toString()
         }
     }
 

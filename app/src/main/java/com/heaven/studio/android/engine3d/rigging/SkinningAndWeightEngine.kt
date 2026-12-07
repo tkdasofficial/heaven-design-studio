@@ -472,10 +472,15 @@ object SkinningAndWeightEngine {
             mirrorVert[bestIdx] = v
         }
 
+        val byBoneNameLower = armature.bones.associateBy { it.name.lowercase() }
         val updatedMap = binding.vertexGroups.associate { it.boneId to it.weights.toMutableMap() }.toMutableMap()
         for (vg in binding.vertexGroups) {
             val bone = byBoneId[vg.boneId] ?: continue
-            val mId = bone.mirrorBoneId ?: continue
+            val mId = bone.mirrorBoneId?.takeIf { it in byBoneId }
+                ?: ManualSkeletonEditor.swapSideName(bone.name)
+                    .takeIf { it != bone.name }
+                    ?.let { swapped -> byBoneNameLower[swapped.lowercase()]?.id }
+                ?: continue
             if (vg.weights.isEmpty()) continue
             val targetMap = updatedMap.getOrPut(mId) { LinkedHashMap() }
             for ((v, w) in vg.weights) {
