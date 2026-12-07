@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.heaven.design.studio.android"
+  namespace = "com.heaven.studio.android"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.heaven.design.studio.android"
+    applicationId = "com.heaven.studio.android"
     minSdk = 24
     targetSdk = 36
     versionCode = 1

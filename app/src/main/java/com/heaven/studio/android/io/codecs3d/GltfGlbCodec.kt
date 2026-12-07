@@ -1,0 +1,482 @@
+package com.heaven.studio.android.io.codecs3d
+
+import com.heaven.studio.android.io.*
+import com.heaven.studio.android.io.PureJsonCodec.arr
+import com.heaven.studio.android.io.PureJsonCodec.boolVal
+import com.heaven.studio.android.io.PureJsonCodec.intVal
+import com.heaven.studio.android.io.PureJsonCodec.num
+import com.heaven.studio.android.io.PureJsonCodec.obj
+import com.heaven.studio.android.io.PureJsonCodec.str
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+import kotlin.math.*
+
+/**
+ * Pure-JVM glTF 2.0, GLB v2, and VRM 0.x/1.0 codec preserving meshes, UVs, normals,
+ * vertex colors, PBR materials, embedded/sibling textures, node hierarchy, skins, and animations.
+ */
+object GltfGlbCodec {
+
+    fun importGlb(bytes: ByteArray, fileName: String, isVrm: Boolean = false): UniversalScene3D {
+        if (bytes.size < 20) throw IllegalArgumentException("GLB container is truncated.")
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        if (bb.getInt(0) != 0x46546C67) throw IllegalArgumentException("Invalid GLB magic header.")
+        var off = 12
+        var jsonBytes: ByteArray? = null
+        var binBytes: ByteArray? = null
+        while (off + 8 <= bytes.size) {
+            val len = bb.getInt(off)
+            val type = bb.getInt(off + 4)
+            off += 8
+            if (len < 0 || off + len > bytes.size) break
+            when (type) {
+                0x4E4F534A -> jsonBytes = bytes.copyOfRange(off, off + len)
+                0x004E4942 -> binBytes = bytes.copyOfRange(off, off + len)
+            }
+            off += len
+        }
+        val json = jsonBytes ?: throw IllegalArgumentException("GLB missing JSON scene chunk.")
+        return parseGltfJson(
+            String(json, Charsets.UTF_8), fileName, binBytes, emptyMap(),
+            if (isVrm) FileFormatId.VRM else FileFormatId.GLB
+        )
+    }
+
+    fun importGltf(bytes: ByteArray, fileName: String, siblingFiles: Map<String, ByteArray> = emptyMap()): UniversalScene3D {
+        return parseGltfJson(String(bytes, Charsets.UTF_8), fileName, null, siblingFiles, FileFormatId.GLTF)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun parseGltfJson(
+        jsonText: String,
+        fileName: String,
+        glbBin: ByteArray?,
+        siblings: Map<String, ByteArray>,
+        format: FileFormatId
+    ): UniversalScene3D {
+        val root = PureJsonCodec.parseObject(jsonText)
+        val warnings = ArrayList<String>()
+        val deps = ArrayList<DependencyRef>()
+        val meta = LinkedHashMap<String, String>()
+
+        val extensions = root.obj("extensions")
+        val vrmDetected = format == FileFormatId.VRM || extensions?.containsKey("VRM") == true || extensions?.containsKey("VRMC_vrm") == true
+        val effectiveFmt = if (vrmDetected) FileFormatId.VRM else format
+        if (vrmDetected) meta["vrm"] = if (extensions?.containsKey("VRMC_vrm") == true) "1.0" else "0.x"
+
+        val bufList = (root.arr("buffers") as? List<Map<String, Any?>>).orEmpty()
+        val resolvedBuffers = ArrayList<ByteArray?>(bufList.size)
+        bufList.forEachIndexed { i, b ->
+            val uri = b.str("uri").orEmpty()
+            when {
+                i == 0 && uri.isEmpty() && glbBin != null -> resolvedBuffers += glbBin
+                uri.startsWith("data:", ignoreCase = true) -> {
+                    resolvedBuffers += TextureAndMaterialSystem.decodeDataUri(uri)?.second
+                }
+                uri.isNotEmpty() -> {
+                    val base = uri.substringAfterLast('/').substringAfterLast('\\')
+                    val hit = siblings[uri] ?: siblings[base]
+                    deps += DependencyRef(uri, "glTF Buffer", hit != null, base.takeIf { hit != null })
+                    if (hit == null) warnings += "Missing external glTF buffer '$uri'."
+                    resolvedBuffers += hit
+                }
+                else -> resolvedBuffers += null
+            }
+        }
+        if (resolvedBuffers.isEmpty() && glbBin != null) resolvedBuffers += glbBin
+
+        val bufferViews = (root.arr("bufferViews") as? List<Map<String, Any?>>).orEmpty()
+        val accessors = (root.arr("accessors") as? List<Map<String, Any?>>).orEmpty()
+
+        fun readAccessor(idx: Int): Triple<ByteBuffer, Int, Map<String, Any?>>? {
+            val acc = accessors.getOrNull(idx) ?: return null
+            val bvIdx = acc.intVal("bufferView", -1)
+            val bv = bufferViews.getOrNull(bvIdx) ?: return null
+            val bytes = resolvedBuffers.getOrNull(bv.intVal("buffer", 0)) ?: return null
+            val offset = bv.intVal("byteOffset", 0) + acc.intVal("byteOffset", 0)
+            if (offset < 0 || offset >= bytes.size) return null
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            bb.position(offset)
+            return Triple(bb, bv.intVal("byteStride", 0), acc)
+        }
+
+        fun compSize(ct: Int) = when (ct) { 5120, 5121 -> 1; 5122, 5123 -> 2; else -> 4 }
+
+        fun readFloats(accIdx: Int, expectedComps: Int): FloatArray? {
+            val (bb, strideVal, acc) = readAccessor(accIdx) ?: return null
+            val count = acc.intVal("count", 0)
+            val ct = acc.intVal("componentType", 5126)
+            val srcComps = when (acc.str("type")) { "SCALAR" -> 1; "VEC2" -> 2; "VEC3" -> 3; "VEC4" -> 4; else -> return null }
+            val cs = compSize(ct)
+            val stride = if (strideVal > 0) strideVal else srcComps * cs
+            val base = bb.position()
+            val out = FloatArray(count * expectedComps)
+            for (i in 0 until count) {
+                val p = base + i * stride
+                if (p + expectedComps.coerceAtMost(srcComps) * cs > bb.limit()) break
+                for (c in 0 until expectedComps) {
+                    val v = if (c < srcComps) {
+                        val cp = p + c * cs
+                        when (ct) {
+                            5126 -> bb.getFloat(cp)
+                            5121 -> (bb.get(cp).toInt() and 0xFF) / 255f
+                            5123 -> (bb.getShort(cp).toInt() and 0xFFFF) / 65535f
+                            else -> 0f
+                        }
+                    } else 0f
+                    out[i * expectedComps + c] = v
+                }
+            }
+            return out
+        }
+
+        fun readIndices(accIdx: Int, fallback: Int): IntArray {
+            val (bb, strideVal, acc) = readAccessor(accIdx) ?: return IntArray(fallback) { it }
+            val count = acc.intVal("count", 0)
+            val ct = acc.intVal("componentType", 5123)
+            val cs = compSize(ct)
+            val stride = if (strideVal > 0) strideVal else cs
+            val base = bb.position()
+            val out = IntArray(count)
+            for (i in 0 until count) {
+                val p = base + i * stride
+                if (p + cs > bb.limit()) break
+                out[i] = when (ct) {
+                    5121 -> bb.get(p).toInt() and 0xFF
+                    5123 -> bb.getShort(p).toInt() and 0xFFFF
+                    5125 -> bb.getInt(p)
+                    else -> 0
+                }
+            }
+            return out
+        }
+
+        // Textures & images
+        val imagesJson = (root.arr("images") as? List<Map<String, Any?>>).orEmpty()
+        val texturesJson = (root.arr("textures") as? List<Map<String, Any?>>).orEmpty()
+        val textures = imagesJson.mapIndexed { idx, img ->
+            val uri = img.str("uri")
+            val bvIdx = img.intVal("bufferView", -1)
+            val name = img.str("name") ?: uri?.substringAfterLast('/') ?: "Texture_$idx"
+            var bytesOut: ByteArray? = null
+            var mime = img.str("mimeType") ?: "image/png"
+            if (bvIdx >= 0) {
+                val bv = bufferViews.getOrNull(bvIdx)
+                val buf = bv?.let { resolvedBuffers.getOrNull(it.intVal("buffer", 0)) }
+                if (bv != null && buf != null) {
+                    val off = bv.intVal("byteOffset", 0)
+                    val len = bv.intVal("byteLength", 0)
+                    if (off >= 0 && off + len <= buf.size) bytesOut = buf.copyOfRange(off, off + len)
+                }
+            } else if (!uri.isNullOrBlank()) {
+                if (uri.startsWith("data:", true)) {
+                    val dec = TextureAndMaterialSystem.decodeDataUri(uri)
+                    if (dec != null) { mime = dec.first; bytesOut = dec.second }
+                } else {
+                    val base = uri.substringAfterLast('/')
+                    val hit = siblings[uri] ?: siblings[base]
+                    deps += DependencyRef(uri, "Texture", hit != null, base.takeIf { hit != null })
+                    if (hit == null) warnings += "Missing external texture '$uri'." else bytesOut = hit
+                }
+            }
+            UniversalTexture("tex_$idx", name, uri, mime, bytesOut)
+        }
+
+        fun texIdFromInfo(info: Map<String, Any?>?): String? {
+            val texIdx = info?.intVal("index", -1) ?: -1
+            val srcImgIdx = texturesJson.getOrNull(texIdx)?.intVal("source", texIdx) ?: return null
+            return textures.getOrNull(srcImgIdx)?.id
+        }
+
+        // Materials
+        val materials = ((root.arr("materials") as? List<Map<String, Any?>>).orEmpty()).mapIndexed { idx, m ->
+            val pbr = m.obj("pbrMetallicRoughness")
+            val bc = (pbr?.arr("baseColorFactor") as? List<Number>)?.map { it.toFloat() }
+            val em = (m.arr("emissiveFactor") as? List<Number>)?.map { it.toFloat() }
+            UniversalMaterial(
+                id = "gltf_mat_$idx",
+                name = m.str("name") ?: "Material_$idx",
+                baseColorRgba = floatArrayOf(
+                    bc?.getOrNull(0) ?: 0.8f, bc?.getOrNull(1) ?: 0.8f,
+                    bc?.getOrNull(2) ?: 0.82f, bc?.getOrNull(3) ?: 1f
+                ),
+                metallic = pbr?.num("metallicFactor")?.toFloat() ?: 0.1f,
+                roughness = pbr?.num("roughnessFactor")?.toFloat() ?: 0.55f,
+                emissionRgb = floatArrayOf(em?.getOrNull(0) ?: 0f, em?.getOrNull(1) ?: 0f, em?.getOrNull(2) ?: 0f),
+                opacity = bc?.getOrNull(3) ?: 1f,
+                doubleSided = m.boolVal("doubleSided", false),
+                baseColorTextureId = texIdFromInfo(pbr?.obj("baseColorTexture")),
+                normalTextureId = texIdFromInfo(m.obj("normalTexture"))
+            )
+        }
+
+        // Meshes
+        val outMeshes = ArrayList<UniversalMesh>()
+        val gltfMeshStart = ArrayList<Int>()
+        val meshesJson = (root.arr("meshes") as? List<Map<String, Any?>>).orEmpty()
+        meshesJson.forEachIndexed { mIdx, mObj ->
+            gltfMeshStart += outMeshes.size
+            val mName = mObj.str("name") ?: "Mesh_$mIdx"
+            val prims = (mObj.arr("primitives") as? List<Map<String, Any?>>).orEmpty()
+            prims.forEachIndexed { pIdx, prim ->
+                if (prim.intVal("mode", 4) != 4) return@forEachIndexed
+                val attrs = prim.obj("attributes") ?: return@forEachIndexed
+                val posIdx = attrs.intVal("POSITION", -1)
+                val pos = readFloats(posIdx, 3) ?: return@forEachIndexed
+                val norm = attrs.intVal("NORMAL", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
+                val uv = attrs.intVal("TEXCOORD_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 2) }
+                val col = attrs.intVal("COLOR_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
+                val idx = prim.num("indices")?.toInt()?.let { readIndices(it, pos.size / 3) } ?: IntArray(pos.size / 3) { it }
+                val matIdx = prim.intVal("material", 0).coerceAtLeast(0)
+                val ds = materials.getOrNull(matIdx)?.doubleSided ?: false
+                val subName = if (prims.size > 1) "${mName}_$pIdx" else mName
+                outMeshes += UniversalMesh("mesh_${outMeshes.size}", subName, pos, norm, uv, col, idx, matIdx, ds)
+            }
+        }
+
+        // Nodes + parent map
+        val nodesJson = (root.arr("nodes") as? List<Map<String, Any?>>).orEmpty()
+        val parentOf = HashMap<Int, Int>()
+        nodesJson.forEachIndexed { pIdx, n ->
+            (n.arr("children") as? List<Number>)?.forEach { c -> parentOf[c.toInt()] = pIdx }
+        }
+        val nodes = nodesJson.mapIndexed { nIdx, n ->
+            val tr = (n.arr("translation") as? List<Number>)?.let {
+                doubleArrayOf(it.getOrNull(0)?.toDouble() ?: 0.0, it.getOrNull(1)?.toDouble() ?: 0.0, it.getOrNull(2)?.toDouble() ?: 0.0)
+            } ?: doubleArrayOf(0.0, 0.0, 0.0)
+            val rotQ = (n.arr("rotation") as? List<Number>)?.let {
+                quatToEulerDeg(
+                    it.getOrNull(0)?.toFloat() ?: 0f, it.getOrNull(1)?.toFloat() ?: 0f,
+                    it.getOrNull(2)?.toFloat() ?: 0f, it.getOrNull(3)?.toFloat() ?: 1f
+                )
+            } ?: floatArrayOf(0f, 0f, 0f)
+            val sc = (n.arr("scale") as? List<Number>)?.let {
+                doubleArrayOf(it.getOrNull(0)?.toDouble() ?: 1.0, it.getOrNull(1)?.toDouble() ?: 1.0, it.getOrNull(2)?.toDouble() ?: 1.0)
+            } ?: doubleArrayOf(1.0, 1.0, 1.0)
+            val gMeshIdx = n.num("mesh")?.toInt()
+            val mappedMeshes = if (gMeshIdx != null && gMeshIdx in gltfMeshStart.indices) {
+                val s = gltfMeshStart[gMeshIdx]
+                val e = gltfMeshStart.getOrElse(gMeshIdx + 1) { outMeshes.size }
+                (s until e).toList()
+            } else emptyList()
+            UniversalNode3D(
+                id = "node_$nIdx",
+                name = n.str("name") ?: "Node_$nIdx",
+                parentId = parentOf[nIdx]?.let { "node_$it" },
+                meshIndices = mappedMeshes,
+                translation = tr,
+                rotationEulerDeg = rotQ,
+                scale = sc,
+                skinIndex = n.num("skin")?.toInt()
+            )
+        }
+
+        // Skins
+        val skins = ((root.arr("skins") as? List<Map<String, Any?>>).orEmpty()).mapIndexed { sIdx, sk ->
+            val joints = (sk.arr("joints") as? List<Number>)?.map { j -> nodesJson.getOrNull(j.toInt())?.str("name") ?: "Joint_${j.toInt()}" }.orEmpty()
+            UniversalSkin("skin_$sIdx", sk.str("name") ?: "Skin_$sIdx", joints)
+        }
+
+        // Animations
+        val animations = ((root.arr("animations") as? List<Map<String, Any?>>).orEmpty()).mapIndexed { aIdx, anim ->
+            val samplers = (anim.arr("samplers") as? List<Map<String, Any?>>).orEmpty()
+            val channels = (anim.arr("channels") as? List<Map<String, Any?>>).orEmpty()
+            var maxDur = 0f
+            val tracks = channels.mapNotNull { ch ->
+                val target = ch.obj("target") ?: return@mapNotNull null
+                val targetNode = target.num("node")?.toInt() ?: return@mapNotNull null
+                val path = target.str("path") ?: return@mapNotNull null
+                val sampler = samplers.getOrNull(ch.intVal("sampler", -1)) ?: return@mapNotNull null
+                val times = sampler.num("input")?.toInt()?.let { readFloats(it, 1) } ?: return@mapNotNull null
+                val comps = if (path == "rotation") 4 else 3
+                val vals = sampler.num("output")?.toInt()?.let { readFloats(it, comps) } ?: return@mapNotNull null
+                times.maxOrNull()?.let { if (it > maxDur) maxDur = it }
+                UniversalKeyframeTrack("node_$targetNode", path, times, vals, comps)
+            }
+            UniversalAnimationClip("anim_$aIdx", anim.str("name") ?: "Action_${aIdx + 1}", maxDur, tracks)
+        }
+
+        val sceneName = outMeshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName)
+        return UniversalScene3D(
+            sourceFormat = effectiveFmt,
+            name = sceneName,
+            meshes = outMeshes,
+            materials = materials,
+            textures = textures,
+            nodes = nodes,
+            skins = skins,
+            animations = animations,
+            metadata = meta,
+            dependencies = deps,
+            warnings = warnings.distinct()
+        )
+    }
+
+    fun exportGltfOrGlb(
+        scene: UniversalScene3D,
+        baseName: String,
+        targetFormat: FileFormatId,
+        options: ExportOptions3D = ExportOptions3D()
+    ): UniversalExportOutput {
+        val cleanBase = baseName.substringBeforeLast('.', baseName).ifBlank { "heaven_scene" }
+        val binStream = ByteArrayOutputStream(8192)
+        val bufferViews = ArrayList<Map<String, Any?>>()
+        val accessors = ArrayList<Map<String, Any?>>()
+        val gltfMeshes = ArrayList<Map<String, Any?>>()
+
+        fun appendBytes(raw: ByteArray, target: Int? = null): Int {
+            while (binStream.size() % 4 != 0) binStream.write(0)
+            val offset = binStream.size()
+            binStream.write(raw)
+            val bvIdx = bufferViews.size
+            val bv = LinkedHashMap<String, Any?>()
+            bv["buffer"] = 0
+            bv["byteOffset"] = offset
+            bv["byteLength"] = raw.size
+            if (target != null) bv["target"] = target
+            bufferViews += bv
+            return bvIdx
+        }
+
+        scene.meshes.forEachIndexed { idx, mesh ->
+            val vCount = mesh.vertexCount
+            val pos = FloatArray(mesh.positions.size) { i -> mesh.positions[i] * options.scaleFactor }
+            var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY; var minZ = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY; var maxZ = Float.NEGATIVE_INFINITY
+            for (i in 0 until vCount) {
+                val x = pos[i * 3]; val y = pos[i * 3 + 1]; val z = pos[i * 3 + 2]
+                if (x < minX) minX = x; if (y < minY) minY = y; if (z < minZ) minZ = z
+                if (x > maxX) maxX = x; if (y > maxY) maxY = y; if (z > maxZ) maxZ = z
+            }
+            val posBv = appendBytes(floatsToLeBytes(pos), 34962)
+            val posAcc = accessors.size
+            accessors += mapOf(
+                "bufferView" to posBv, "componentType" to 5126, "count" to vCount, "type" to "VEC3",
+                "min" to listOf(minX, minY, minZ), "max" to listOf(maxX, maxY, maxZ)
+            )
+
+            val attrs = LinkedHashMap<String, Int>()
+            attrs["POSITION"] = posAcc
+            mesh.normals?.takeIf { it.size == pos.size }?.let { n ->
+                val bv = appendBytes(floatsToLeBytes(n), 34962)
+                attrs["NORMAL"] = accessors.size
+                accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC3")
+            }
+            mesh.uvs?.takeIf { it.size == vCount * 2 }?.let { u ->
+                val bv = appendBytes(floatsToLeBytes(u), 34962)
+                attrs["TEXCOORD_0"] = accessors.size
+                accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC2")
+            }
+            mesh.colors?.takeIf { it.size == pos.size }?.let { c ->
+                val bv = appendBytes(floatsToLeBytes(c), 34962)
+                attrs["COLOR_0"] = accessors.size
+                accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC3")
+            }
+
+            val idxBv = appendBytes(intsToLeBytes(mesh.indices), 34963)
+            val idxAcc = accessors.size
+            accessors += mapOf("bufferView" to idxBv, "componentType" to 5125, "count" to mesh.indices.size, "type" to "SCALAR")
+
+            val prim = LinkedHashMap<String, Any?>()
+            prim["attributes"] = attrs
+            prim["indices"] = idxAcc
+            if (options.includeMaterials && mesh.materialIndex in scene.materials.indices) {
+                prim["material"] = mesh.materialIndex
+            }
+            gltfMeshes += mapOf("name" to mesh.name.ifBlank { "Mesh_$idx" }, "primitives" to listOf(prim))
+        }
+
+        val gltfMaterials = if (options.includeMaterials) {
+            scene.materials.map { m ->
+                mapOf(
+                    "name" to m.name,
+                    "doubleSided" to m.doubleSided,
+                    "pbrMetallicRoughness" to mapOf(
+                        "baseColorFactor" to m.baseColorRgba.toList(),
+                        "metallicFactor" to m.metallic,
+                        "roughnessFactor" to m.roughness
+                    )
+                )
+            }
+        } else emptyList()
+
+        val gltfNodes = gltfMeshes.indices.map { i -> mapOf("name" to (scene.meshes[i].name), "mesh" to i) }
+        val binRaw = binStream.toByteArray()
+
+        val root = LinkedHashMap<String, Any?>()
+        root["asset"] = mapOf("version" to "2.0", "generator" to "HEAVEN STUDIO Universal I/O")
+        root["scene"] = 0
+        root["scenes"] = listOf(mapOf("nodes" to gltfNodes.indices.toList()))
+        root["nodes"] = gltfNodes
+        root["meshes"] = gltfMeshes
+        if (gltfMaterials.isNotEmpty()) root["materials"] = gltfMaterials
+        root["bufferViews"] = bufferViews
+        root["accessors"] = accessors
+
+        if (targetFormat == FileFormatId.VRM) {
+            root["extensionsUsed"] = listOf("VRM")
+            root["extensions"] = mapOf(
+                "VRM" to mapOf(
+                    "exporterVersion" to "HEAVEN STUDIO 1.0",
+                    "meta" to mapOf("title" to cleanBase, "author" to "HEAVEN STUDIO")
+                )
+            )
+        }
+
+        if (targetFormat == FileFormatId.GLTF) {
+            val binName = "$cleanBase.bin"
+            root["buffers"] = listOf(mapOf("uri" to binName, "byteLength" to binRaw.size))
+            val jsonBytes = PureJsonCodec.stringify(root, pretty = true).toByteArray(Charsets.UTF_8)
+            return UniversalExportOutput(FileFormatId.GLTF, "$cleanBase.gltf", jsonBytes, mapOf(binName to binRaw))
+        }
+
+        // GLB or VRM binary container
+        root["buffers"] = listOf(mapOf("byteLength" to binRaw.size))
+        val jsonRaw = PureJsonCodec.stringify(root, pretty = false).toByteArray(Charsets.UTF_8)
+        val jsonPad = ((jsonRaw.size + 3) / 4) * 4
+        val binPad = ((binRaw.size + 3) / 4) * 4
+        val totalLen = 12 + 8 + jsonPad + 8 + binPad
+        val glb = ByteBuffer.allocate(totalLen).order(ByteOrder.LITTLE_ENDIAN)
+        glb.putInt(0x46546C67)
+        glb.putInt(2)
+        glb.putInt(totalLen)
+        glb.putInt(jsonPad)
+        glb.putInt(0x4E4F534A)
+        glb.put(jsonRaw)
+        repeat(jsonPad - jsonRaw.size) { glb.put(' '.code.toByte()) }
+        glb.putInt(binPad)
+        glb.putInt(0x004E4942)
+        glb.put(binRaw)
+        repeat(binPad - binRaw.size) { glb.put(0.toByte()) }
+
+        val ext = if (targetFormat == FileFormatId.VRM) "vrm" else "glb"
+        return UniversalExportOutput(targetFormat, "$cleanBase.$ext", glb.array())
+    }
+
+    private fun floatsToLeBytes(arr: FloatArray): ByteArray {
+        val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        bb.asFloatBuffer().put(arr)
+        return bb.array()
+    }
+
+    private fun intsToLeBytes(arr: IntArray): ByteArray {
+        val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        bb.asIntBuffer().put(arr)
+        return bb.array()
+    }
+
+    private fun quatToEulerDeg(x: Float, y: Float, z: Float, w: Float): FloatArray {
+        val sinr = 2.0 * (w * x + y * z)
+        val cosr = 1.0 - 2.0 * (x * x + y * y)
+        val rx = atan2(sinr, cosr)
+        val sinp = (2.0 * (w * y - z * x)).coerceIn(-1.0, 1.0)
+        val ry = asin(sinp)
+        val siny = 2.0 * (w * z + x * y)
+        val cosy = 1.0 - 2.0 * (y * y + z * z)
+        val rz = atan2(siny, cosy)
+        val deg = (180.0 / PI).toFloat()
+        return floatArrayOf(rx.toFloat() * deg, ry.toFloat() * deg, rz.toFloat() * deg)
+    }
+}

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "HEAVEN DESIGN STUDIO"
+rootProject.name = "HEAVEN STUDIO"
 
 include(":app")

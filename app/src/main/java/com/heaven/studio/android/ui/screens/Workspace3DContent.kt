@@ -1,0 +1,1291 @@
+package com.heaven.studio.android.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.Viewport3DRenderState
+import com.heaven.studio.android.engine3d.Viewport3DView
+import com.heaven.studio.android.engine3d.computeDynamicGridStep
+import com.heaven.studio.android.ui.components.BadgeTone
+import com.heaven.studio.android.ui.components.CapabilityBadge
+import com.heaven.studio.android.ui.components.ConfirmationDialog
+import com.heaven.studio.android.ui.components.NameInputDialog
+import com.heaven.studio.android.ui.components.ProjectDetailsDialog
+import com.heaven.studio.android.ui.components.StudioIconButton
+import com.heaven.studio.android.ui.components.StudioSegmentedTab
+import com.heaven.studio.android.ui.components.UnsavedChangesDialog
+import com.heaven.studio.android.ui.theme.AxisXColor
+import com.heaven.studio.android.ui.theme.AxisYColor
+import com.heaven.studio.android.ui.theme.AxisZColor
+import com.heaven.studio.android.ui.theme.LocalStudioMetrics
+import com.heaven.studio.android.ui.theme.StudioBorderBalancedDark
+import com.heaven.studio.android.ui.theme.StudioButtonHoverBorder
+import com.heaven.studio.android.ui.theme.StudioButtonHoverFill
+import com.heaven.studio.android.ui.theme.StudioButtonIdleBorder
+import com.heaven.studio.android.ui.theme.StudioButtonIdleFill
+import com.heaven.studio.android.ui.theme.StudioButtonIdleLabel
+import com.heaven.studio.android.ui.theme.StudioDanger
+import com.heaven.studio.android.ui.theme.StudioHairlineBorder
+import com.heaven.studio.android.ui.theme.StudioInfo
+import com.heaven.studio.android.ui.theme.StudioPanelCharcoal
+import com.heaven.studio.android.ui.theme.StudioPureWhite
+import com.heaven.studio.android.ui.theme.StudioSelectedOnWhite
+import com.heaven.studio.android.ui.theme.StudioSuccess
+import com.heaven.studio.android.ui.theme.StudioSurfaceElevatedDark
+import com.heaven.studio.android.ui.theme.StudioTextPrimary
+import com.heaven.studio.android.ui.theme.StudioTextSecondaryBalanced
+import com.heaven.studio.android.ui.theme.StudioWarning
+import com.heaven.studio.android.ui.theme.StudioWorkspaceBackdrop
+import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
+import com.heaven.studio.android.ui.viewmodel.WorkspaceShellState
+import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+@Composable
+fun Workspace3DScreen(
+    shellState: WorkspaceShellState,
+    ui3D: Workspace3DUiState,
+    settings: AppSettings,
+    renderTick: Long,
+    viewModel: WorkspaceViewModel,
+    onUpdateSetting: ((AppSettings) -> AppSettings) -> Unit = {},
+    onRequestHome: () -> Unit,
+    onOpenToolSearch: () -> Unit,
+    onOpenExport: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onLeaveConfirmed: () -> Unit
+) {
+    val doc = shellState.project ?: return
+    val scene = doc.state3D
+    val selectedObjects = remember(scene.objects, ui3D.selectedObjectIds) {
+        scene.objects.filter { it.id in ui3D.selectedObjectIds }
+    }
+    val primarySelected = selectedObjects.firstOrNull()
+
+    val manualRebaseNonce by viewModel.manualRebaseNonce.collectAsStateWithLifecycle()
+    val adaptiveConfig = remember(
+        viewModel.deviceCapabilities,
+        settings.viewportQuality,
+        scene.largeWorld.customRenderDistanceMeters
+    ) {
+        viewModel.adaptiveConfigFor(settings, scene, isInteracting = false)
+    }
+
+    var showProjectMenu by remember { mutableStateOf(false) }
+    var showUnsavedDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var showSaveAsDialog by remember { mutableStateOf(false) }
+    var showProjectInfoDialog by remember { mutableStateOf(false) }
+    var showDeleteObjectConfirm by remember { mutableStateOf(false) }
+    var nameDialogError by remember { mutableStateOf<String?>(null) }
+
+    val handleLeaveRequest = {
+        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED) {
+            showUnsavedDialog = true
+        } else {
+            onLeaveConfirmed()
+        }
+    }
+
+    BackHandler {
+        when {
+            ui3D.activeSidePanel == SidePanel3D.LEFT && ui3D.leftNavStack.size > 1 -> viewModel.navigateLeftBack3D()
+            ui3D.activeSidePanel == SidePanel3D.RIGHT && ui3D.rightNavStack.size > 1 -> viewModel.navigateRightBack3D()
+            ui3D.activeSidePanel != SidePanel3D.NONE -> viewModel.close3DPanels()
+            else -> handleLeaveRequest()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(StudioWorkspaceBackdrop)
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.ime))
+    ) {
+        // Clean, Non-Overlapping Centered Top Toolbar
+        MinimalTopBar3D(
+            projectName = doc.metadata.name,
+            saveState = shellState.saveState,
+            canUndo = shellState.canUndo,
+            canRedo = shellState.canRedo,
+            ui3D = ui3D,
+            primarySelected = primarySelected,
+            showProjectMenu = showProjectMenu,
+            onToggleProjectMenu = { showProjectMenu = it },
+            onHomeBack = handleLeaveRequest,
+            onSaveNow = { viewModel.saveNow() },
+            onUndo = { viewModel.undo() },
+            onRedo = { viewModel.redo() },
+            onToggleLeftPanel = { viewModel.toggle3DLeftPanel() },
+            onToggleRightPanel = { viewModel.toggle3DRightPanel() },
+            aiCreateOpen = ui3D.activeSidePanel == SidePanel3D.RIGHT && ui3D.currentRightPage == RightPanelPage3D.AI_CREATE,
+            onToggleAiCreate = { viewModel.toggleAiCreate3D() },
+            onOpenRename = { nameDialogError = null; showRenameDialog = true },
+            onOpenSaveAs = { nameDialogError = null; showSaveAsDialog = true },
+            onOpenDetails = { showProjectInfoDialog = true },
+            onOpenExport = onOpenExport,
+            onOpenToolSearch = onOpenToolSearch,
+            onOpenSettings = onOpenSettings,
+            onOpenHelp = onOpenHelp
+        )
+
+        // Main Body: Mutually Exclusive Reveal Panels + Responsive Central Viewport
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(StudioWorkspaceBackdrop)
+        ) {
+            val panelWidth = (maxWidth * 0.27f).coerceIn(196.dp, 240.dp)
+            val showLeft = ui3D.activeSidePanel == SidePanel3D.LEFT
+            val showRight = ui3D.activeSidePanel == SidePanel3D.RIGHT
+
+            // Snap layout width cleanly in 1 frame so TextureView never reallocates EGL buffers mid-animation
+            val widthSpec = snap<Dp>()
+            val alphaSpec = if (settings.reducedMotion) {
+                snap<Float>()
+            } else {
+                tween<Float>(durationMillis = 150, easing = FastOutSlowInEasing)
+            }
+
+            val animatedLeftWidth by animateDpAsState(
+                targetValue = if (showLeft) panelWidth else 0.dp,
+                animationSpec = widthSpec,
+                label = "leftPanelW"
+            )
+            val animatedRightWidth by animateDpAsState(
+                targetValue = if (showRight) panelWidth else 0.dp,
+                animationSpec = widthSpec,
+                label = "rightPanelW"
+            )
+            val leftAlpha by animateFloatAsState(
+                targetValue = if (showLeft) 1f else 0f,
+                animationSpec = alphaSpec,
+                label = "leftPanelAlpha"
+            )
+            val rightAlpha by animateFloatAsState(
+                targetValue = if (showRight) 1f else 0f,
+                animationSpec = alphaSpec,
+                label = "rightPanelAlpha"
+            )
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (animatedLeftWidth > 0.5.dp) {
+                    Box(
+                        modifier = Modifier
+                            .width(animatedLeftWidth)
+                            .fillMaxHeight()
+                            .clipToBounds()
+                            .graphicsLayer { alpha = leftAlpha },
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        LeftPanelContainer3D(
+                            width = panelWidth,
+                            ui3D = ui3D,
+                            scene = scene,
+                            selectedObjects = selectedObjects,
+                            primarySelected = primarySelected,
+                            reducedMotion = settings.reducedMotion,
+                            viewModel = viewModel,
+                            onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
+                        )
+                    }
+                }
+
+                // Centered 3D Preview Viewport (Auto Fit 16:9 / Compact 16:9 / Expanded)
+                val viewportPaddingH = if (settings.viewportLayoutMode == ViewportLayoutMode.EXPANDED) 4.dp else 10.dp
+                val viewportPaddingV = if (settings.viewportLayoutMode == ViewportLayoutMode.EXPANDED) 4.dp else 6.dp
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(horizontal = viewportPaddingH, vertical = viewportPaddingV),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val (vpWidth, vpHeight) = when (settings.viewportLayoutMode) {
+                        ViewportLayoutMode.EXPANDED -> maxWidth to maxHeight
+                        ViewportLayoutMode.COMPACT -> {
+                            val targetAspect = 16f / 9f
+                            val widthFromHeight = maxHeight * targetAspect
+                            val (fitW, fitH) = if (widthFromHeight <= maxWidth) {
+                                widthFromHeight to maxHeight
+                            } else {
+                                maxWidth to (maxWidth / targetAspect)
+                            }
+                            (fitW * 0.84f) to (fitH * 0.84f)
+                        }
+                        ViewportLayoutMode.AUTO_FIT -> {
+                            val targetAspect = 16f / 9f
+                            val widthFromHeight = maxHeight * targetAspect
+                            if (widthFromHeight <= maxWidth) {
+                                widthFromHeight to maxHeight
+                            } else {
+                                maxWidth to (maxWidth / targetAspect)
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = vpWidth.coerceAtLeast(1.dp), height = vpHeight.coerceAtLeast(1.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(scene.environment.backgroundArgb))
+                            .border(1.dp, StudioBorderBalancedDark, RoundedCornerShape(8.dp))
+                            .testTag("viewport_3d_frame")
+                    ) {
+                        val effectiveResScale = if (settings.adaptiveResolution) {
+                            settings.viewportQuality.resolutionScale
+                        } else {
+                            1.0f
+                        }
+                        val effectiveMaxSegs = settings.viewportQuality.maxSegments
+
+                        Viewport3DView(
+                            renderState = Viewport3DRenderState(
+                                scene = scene,
+                                selectedObjectIds = ui3D.selectedObjectIds,
+                                activeMode = ui3D.mode,
+                                editSelectionMode = ui3D.editSelectionMode,
+                                selectedEditIndex = ui3D.selectedEditIndex,
+                                maxSegmentsCap = effectiveMaxSegs,
+                                resolutionScale = effectiveResScale,
+                                fpsCap = settings.fpsCap,
+                                isInteracting = false,
+                                adaptiveConfig = adaptiveConfig,
+                                manualOriginRebaseNonce = manualRebaseNonce,
+                                renderTick = renderTick
+                            ),
+                            liveCameraFlow = viewModel.liveCamera3D,
+                            onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
+                            onPanDelta = { dx, dy -> viewModel.panCamera3D(dx, dy) },
+                            onZoomFactor = { z -> viewModel.zoomCamera3D(z) },
+                            onTapViewport = { x, y, w, h -> viewModel.selectObjectAtTap3D(x, y, w, h) },
+                            onDoubleTapViewport = { viewModel.focusSelected3D() },
+                            onInteractionStateChanged = { active ->
+                                if (!active) viewModel.commitLiveCameraToProject()
+                            },
+                            onTelemetryUpdate = { viewModel.updateWorldTelemetry(it) },
+                            modifier = Modifier.fillMaxSize().testTag("viewport_3d_surface")
+                        )
+
+                        Viewport3DOverlayHUD(
+                            scene = scene,
+                            liveCameraFlow = viewModel.liveCamera3D,
+                            onCycleDisplayMode = {
+                                val entries = ViewportDisplayMode.entries
+                                val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
+                                viewModel.update3DScene("Display: ${next.label}") { it.copy(displayMode = next) }
+                            },
+                            onToggleProjection = {
+                                val curCam = viewModel.liveCamera3D.value
+                                val next = if (curCam.projection == ProjectionMode.PERSPECTIVE) {
+                                    ProjectionMode.ORTHOGRAPHIC
+                                } else {
+                                    ProjectionMode.PERSPECTIVE
+                                }
+                                viewModel.update3DScene("Projection: ${next.label}") { it.copy(camera = curCam.copy(projection = next)) }
+                            },
+                            onFrameAll = { viewModel.frameAll3D() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        // Minimal Empty Scene Guidance
+                        if (scene.objects.isEmpty()) {
+                            Surface(
+                                modifier = Modifier.align(Alignment.Center).testTag("empty_3d_scene_hint"),
+                                color = StudioPanelCharcoal.copy(alpha = 0.94f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, StudioHairlineBorder)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Empty Scene", style = MaterialTheme.typography.titleSmall, color = StudioTextPrimary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { viewModel.addPrimitive3D(PrimitiveType.CUBE) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 38.dp).testTag("empty_add_cube")
+                                        ) {
+                                            Text("+ Cube")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PRIMITIVE_SHAPES) },
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = StudioButtonIdleFill,
+                                                contentColor = StudioButtonIdleLabel
+                                            ),
+                                            border = BorderStroke(1.dp, StudioButtonIdleBorder),
+                                            modifier = Modifier.defaultMinSize(minHeight = 38.dp)
+                                        ) {
+                                            Text("Primitives")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (animatedRightWidth > 0.5.dp) {
+                    Box(
+                        modifier = Modifier
+                            .width(animatedRightWidth)
+                            .fillMaxHeight()
+                            .clipToBounds()
+                            .graphicsLayer { alpha = rightAlpha },
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        RightPanelContainer3D(
+                            width = panelWidth,
+                            ui3D = ui3D,
+                            scene = scene,
+                            settings = settings,
+                            primarySelected = primarySelected,
+                            adaptiveConfig = adaptiveConfig,
+                            reducedMotion = settings.reducedMotion,
+                            viewModel = viewModel,
+                            onUpdateSetting = onUpdateSetting,
+                            onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Compact Docked Bottom Controls (Operation Strip + Icon-First Toolbar)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(StudioWorkspaceBackdrop)
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ActiveOperationControlStrip3D(
+                ui3D = ui3D,
+                scene = scene,
+                primarySelected = primarySelected,
+                viewModel = viewModel
+            )
+
+            BottomContextualToolbar3D(
+                ui3D = ui3D,
+                scene = scene,
+                primarySelected = primarySelected,
+                viewModel = viewModel
+            )
+        }
+    }
+
+    if (showUnsavedDialog) {
+        UnsavedChangesDialog(
+            projectName = doc.metadata.name,
+            onSaveAndLeave = {
+                showUnsavedDialog = false
+                viewModel.saveNow()
+                onLeaveConfirmed()
+            },
+            onLeaveWithoutSaving = {
+                showUnsavedDialog = false
+                onLeaveConfirmed()
+            },
+            onCancel = { showUnsavedDialog = false }
+        )
+    }
+
+    if (showRenameDialog) {
+        NameInputDialog(
+            title = "Rename Project",
+            initialValue = doc.metadata.name,
+            confirmLabel = "Rename",
+            errorText = nameDialogError,
+            onConfirm = { next ->
+                viewModel.renameCurrentProject(next) { err ->
+                    if (err != null) nameDialogError = err else showRenameDialog = false
+                }
+            },
+            onDismiss = { showRenameDialog = false }
+        )
+    }
+
+    if (showSaveAsDialog) {
+        NameInputDialog(
+            title = "Save As / Local Copy",
+            initialValue = "${doc.metadata.name} Copy",
+            confirmLabel = "Save Copy",
+            errorText = nameDialogError,
+            onConfirm = { next ->
+                viewModel.saveAsCopy(next) { err ->
+                    if (err != null) nameDialogError = err else showSaveAsDialog = false
+                }
+            },
+            onDismiss = { showSaveAsDialog = false }
+        )
+    }
+
+    if (showProjectInfoDialog) {
+        ProjectDetailsDialog(project = doc, onDismiss = { showProjectInfoDialog = false })
+    }
+
+    if (showDeleteObjectConfirm) {
+        ConfirmationDialog(
+            title = "Delete Selected Object(s)?",
+            message = "Remove ${selectedObjects.size} selected object(s) and their keyframes from the scene?",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteSelected3D()
+                showDeleteObjectConfirm = false
+            },
+            onDismiss = { showDeleteObjectConfirm = false }
+        )
+    }
+}
+
+@Composable
+private fun MinimalTopBar3D(
+    projectName: String,
+    saveState: SaveState,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    ui3D: Workspace3DUiState,
+    primarySelected: SceneObject3D?,
+    showProjectMenu: Boolean,
+    onToggleProjectMenu: (Boolean) -> Unit,
+    onHomeBack: () -> Unit,
+    onSaveNow: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToggleLeftPanel: () -> Unit,
+    onToggleRightPanel: () -> Unit,
+    aiCreateOpen: Boolean,
+    onToggleAiCreate: () -> Unit,
+    onOpenRename: () -> Unit,
+    onOpenSaveAs: () -> Unit,
+    onOpenDetails: () -> Unit,
+    onOpenExport: () -> Unit,
+    onOpenToolSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenHelp: () -> Unit
+) {
+    Surface(color = StudioPanelCharcoal) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Left cluster (weighted to avoid colliding with centered pill on narrower screens)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StudioIconButton(
+                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    label = "Home",
+                    testTag = "workspace_home_button",
+                    shape = RoundedCornerShape(8.dp),
+                    compact = true,
+                    onClick = onHomeBack
+                )
+                StudioIconButton(
+                    icon = Icons.AutoMirrored.Outlined.ViewSidebar,
+                    label = "Tools Panel",
+                    testTag = "left_panel_toggle",
+                    selected = ui3D.activeSidePanel == SidePanel3D.LEFT,
+                    shape = RoundedCornerShape(8.dp),
+                    compact = true,
+                    onClick = onToggleLeftPanel
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(StudioHairlineBorder)
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onSaveNow)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("save_status_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = projectName,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                        color = StudioTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    SaveStatusDot3D(state = saveState)
+                }
+            }
+
+            // Center: Geometrically Centered Mode & Selection Pill
+            Surface(
+                color = StudioButtonIdleFill,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, StudioButtonIdleBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${ui3D.mode.label} Mode",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = StudioTextPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("workspace_mode_label")
+                    )
+                    Text("·", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                    Text(
+                        text = primarySelected?.name ?: "No Selection",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioTextSecondaryBalanced,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 100.dp).testTag("workspace_selection_label")
+                    )
+                }
+            }
+
+            // Right cluster (symmetric weight guarantees no overlap at narrow widths)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
+            ) {
+                StudioIconButton(
+                    icon = Icons.AutoMirrored.Outlined.Undo,
+                    label = "Undo",
+                    testTag = "workspace_undo_button",
+                    enabled = canUndo,
+                    shape = RoundedCornerShape(8.dp),
+                    compact = true,
+                    onClick = onUndo
+                )
+                StudioIconButton(
+                    icon = Icons.AutoMirrored.Outlined.Redo,
+                    label = "Redo",
+                    testTag = "workspace_redo_button",
+                    enabled = canRedo,
+                    shape = RoundedCornerShape(8.dp),
+                    compact = true,
+                    onClick = onRedo
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(StudioBorderBalancedDark)
+                )
+                StudioIconButton(
+                    icon = Icons.Outlined.AutoAwesome,
+                    label = "AI Create",
+                    testTag = "ai_create_toggle",
+                    selected = aiCreateOpen,
+                    shape = RoundedCornerShape(8.dp),
+                    compact = true,
+                    onClick = onToggleAiCreate
+                )
+                StudioIconButton(
+                    icon = Icons.Outlined.Tune,
+                    label = "Properties Panel",
+                    testTag = "right_panel_toggle",
+                    selected = ui3D.activeSidePanel == SidePanel3D.RIGHT && !aiCreateOpen,
+                    shape = RoundedCornerShape(8.dp),
+                    compact = true,
+                    onClick = onToggleRightPanel
+                )
+                Box {
+                    StudioIconButton(
+                        icon = Icons.Outlined.MoreVert,
+                        label = "Project Menu",
+                        testTag = "workspace_project_menu_button",
+                        shape = RoundedCornerShape(8.dp),
+                        compact = true,
+                        onClick = { onToggleProjectMenu(true) }
+                    )
+                    DropdownMenu(
+                        expanded = showProjectMenu,
+                        onDismissRequest = { onToggleProjectMenu(false) },
+                        containerColor = StudioSurfaceElevatedDark
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Save Locally", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.Save, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onSaveNow() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Save As / Copy…", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.SaveAs, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenSaveAs() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Rename Project…", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenRename() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Project Details", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.Info, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenDetails() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Tool Search", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenToolSearch() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Export…", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.IosShare, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenExport() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.Settings, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenSettings() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Help & Shortcuts", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onOpenHelp() }
+                        )
+                        HorizontalDivider(color = StudioBorderBalancedDark)
+                        DropdownMenuItem(
+                            text = { Text("Close Project", color = StudioPureWhite) },
+                            leadingIcon = { Icon(Icons.Outlined.Close, null, tint = StudioPureWhite) },
+                            onClick = { onToggleProjectMenu(false); onHomeBack() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = StudioBorderBalancedDark)
+}
+
+@Composable
+private fun SaveStatusDot3D(state: SaveState) {
+    val dotColor = when (state) {
+        SaveState.NEW -> StudioTextSecondaryBalanced
+        SaveState.MODIFIED -> StudioWarning
+        SaveState.SAVING -> StudioInfo
+        SaveState.SAVED -> StudioSuccess
+        SaveState.SAVE_FAILED -> StudioDanger
+        SaveState.RECOVERED -> StudioInfo
+    }
+    Box(
+        modifier = Modifier
+            .size(7.dp)
+            .clip(CircleShape)
+            .background(dotColor)
+    )
+}
+
+// =========================================================================
+// BOTTOM CONTEXTUAL OPERATION STRIP + SCROLLABLE HORIZONTAL TOOLBAR
+// =========================================================================
+
+@Composable
+private fun ActiveOperationControlStrip3D(
+    ui3D: Workspace3DUiState,
+    scene: Workspace3DDocument,
+    primarySelected: SceneObject3D?,
+    viewModel: WorkspaceViewModel
+) {
+    val op = ui3D.activeBottomOp
+    val showStrip = when (op) {
+        BottomOp3D.MOVE,
+        BottomOp3D.ROTATE,
+        BottomOp3D.SCALE,
+        BottomOp3D.STRETCH,
+        BottomOp3D.TAPER,
+        BottomOp3D.UNIFORM_THICKNESS,
+        BottomOp3D.EXTRUDE,
+        BottomOp3D.INSET,
+        BottomOp3D.BEVEL,
+        BottomOp3D.PROPORTIONAL,
+        BottomOp3D.AXIS_CONSTRAINT -> true
+        else -> false
+    }
+    if (!showStrip) return
+
+    Surface(
+        color = StudioPanelCharcoal,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, StudioHairlineBorder),
+        modifier = Modifier.widthIn(max = 560.dp).testTag("active_op_control_strip")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = op.label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = StudioTextPrimary
+            )
+
+            if (primarySelected == null && op != BottomOp3D.AXIS_CONSTRAINT && op != BottomOp3D.PROPORTIONAL) {
+                Text(
+                    "Select an object in the viewport to adjust ${op.label.lowercase()}.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StudioTextSecondaryBalanced
+                )
+                return@Row
+            }
+
+            when (op) {
+                BottomOp3D.MOVE -> {
+                    AxisConstraintPills3D(ui3D.axisConstraint, includeAll = false) { viewModel.setAxisConstraint3D(it) }
+                    val step = maxOf(0.25, scene.camera.distance * 0.04)
+                    val (dx, dy, dz) = axisUnitVector(ui3D.axisConstraint)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "Step ${formatCompactMeters(step)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = StudioTextSecondaryBalanced
+                    )
+                    OpStepButton("-${formatCompactMeters(step)}", "op_move_dec") {
+                        nudgeAxisTransform(viewModel, TransformTool3D.MOVE, -dx, -dy, -dz, step)
+                    }
+                    OpStepButton("+${formatCompactMeters(step)}", "op_move_inc") {
+                        nudgeAxisTransform(viewModel, TransformTool3D.MOVE, dx, dy, dz, step)
+                    }
+                }
+                BottomOp3D.ROTATE -> {
+                    AxisConstraintPills3D(ui3D.axisConstraint, includeAll = false) { viewModel.setAxisConstraint3D(it) }
+                    val t = primarySelected!!.transform
+                    val curDeg = when (ui3D.axisConstraint) {
+                        AxisConstraint3D.X -> t.rotX
+                        AxisConstraint3D.Z -> t.rotZ
+                        else -> t.rotY
+                    }
+                    Slider(
+                        value = curDeg.coerceIn(-180f, 180f),
+                        onValueChange = { deg ->
+                            viewModel.updateSelectedObjects3D("Rotate ${ui3D.axisConstraint.label}", isContinuous = true) { obj ->
+                                val next = when (ui3D.axisConstraint) {
+                                    AxisConstraint3D.X -> obj.transform.copy(rotX = deg)
+                                    AxisConstraint3D.Z -> obj.transform.copy(rotZ = deg)
+                                    else -> obj.transform.copy(rotY = deg)
+                                }
+                                obj.copy(transform = next)
+                            }
+                        },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = -180f..180f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    Text("${curDeg.roundToInt()}°", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                }
+                BottomOp3D.SCALE -> {
+                    val t = primarySelected!!.transform
+                    val curScale = when (ui3D.axisConstraint) {
+                        AxisConstraint3D.X -> t.scaleX
+                        AxisConstraint3D.Y -> t.scaleY
+                        AxisConstraint3D.Z -> t.scaleZ
+                        AxisConstraint3D.ALL -> (t.scaleX + t.scaleY + t.scaleZ) / 3.0
+                    }
+                    AxisConstraintPills3D(ui3D.axisConstraint, includeAll = true) { viewModel.setAxisConstraint3D(it) }
+                    Slider(
+                        value = curScale.toFloat().coerceIn(0.1f, 5.0f),
+                        onValueChange = { s ->
+                            val targetAxis = if (ui3D.symmetricalScale) AxisConstraint3D.ALL else ui3D.axisConstraint
+                            viewModel.stretchSelected3D(targetAxis, s.toDouble(), isContinuous = true)
+                        },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = 0.1f..5.0f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                    Text(String.format("%.2fx", curScale), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                }
+                BottomOp3D.STRETCH -> {
+                    val axis = if (ui3D.axisConstraint == AxisConstraint3D.ALL) AxisConstraint3D.Y else ui3D.axisConstraint
+                    AxisConstraintPills3D(axis, includeAll = false) { viewModel.setAxisConstraint3D(it) }
+                    val t = primarySelected!!.transform
+                    val curVal = when (axis) {
+                        AxisConstraint3D.X -> t.scaleX
+                        AxisConstraint3D.Z -> t.scaleZ
+                        else -> t.scaleY
+                    }
+                    Slider(
+                        value = curVal.toFloat().coerceIn(0.1f, 6.0f),
+                        onValueChange = { v -> viewModel.stretchSelected3D(axis, v.toDouble(), isContinuous = true) },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = 0.1f..6.0f,
+                        modifier = Modifier.weight(1f).height(26.dp).testTag("op_stretch_slider")
+                    )
+                    Text(
+                        "${axis.label} ${String.format("%.2fx", curVal)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = StudioPureWhite
+                    )
+                    OpStepButton("-0.25", "op_stretch_dec") { viewModel.stretchSelected3D(axis, curVal - 0.25) }
+                    OpStepButton("+0.25", "op_stretch_inc") { viewModel.stretchSelected3D(axis, curVal + 0.25) }
+                }
+                BottomOp3D.UNIFORM_THICKNESS -> {
+                    val t = primarySelected!!.transform
+                    val curThick = if (ui3D.axisConstraint == AxisConstraint3D.Y) (t.scaleX + t.scaleZ) * 0.5 else (t.scaleX + t.scaleY + t.scaleZ) / 3.0
+                    StudioSegmentedTab(
+                        label = if (ui3D.axisConstraint == AxisConstraint3D.Y) "Radial XZ" else "Uniform XYZ",
+                        selected = true,
+                        onClick = {
+                            viewModel.setAxisConstraint3D(
+                                if (ui3D.axisConstraint == AxisConstraint3D.Y) AxisConstraint3D.ALL else AxisConstraint3D.Y
+                            )
+                        }
+                    )
+                    Slider(
+                        value = curThick.toFloat().coerceIn(0.1f, 5.0f),
+                        onValueChange = { v -> viewModel.setUniformThickness3D(v.toDouble(), isContinuous = true) },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = 0.1f..5.0f,
+                        modifier = Modifier.weight(1f).height(26.dp).testTag("op_thickness_slider")
+                    )
+                    Text(String.format("%.2fx", curThick), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                    OpStepButton("-0.15", "op_thickness_dec") { viewModel.setUniformThickness3D(curThick - 0.15) }
+                    OpStepButton("+0.15", "op_thickness_inc") { viewModel.setUniformThickness3D(curThick + 0.15) }
+                }
+                BottomOp3D.TAPER -> {
+                    val curTaper = primarySelected!!.taperFactor
+                    Slider(
+                        value = curTaper.coerceIn(-0.85f, 1.5f),
+                        onValueChange = { v -> viewModel.setTaperSelected3D(v, isContinuous = true) },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = -0.85f..1.5f,
+                        modifier = Modifier.weight(1f).height(26.dp).testTag("op_taper_slider")
+                    )
+                    Text(String.format("%.2f", curTaper), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                    OpStepButton("Reset", "op_taper_reset") { viewModel.setTaperSelected3D(0f) }
+                }
+                BottomOp3D.EXTRUDE -> {
+                    val curExt = primarySelected!!.vertexOffsetScale
+                    Slider(
+                        value = curExt.coerceIn(-0.5f, 1.25f),
+                        onValueChange = { v -> viewModel.setExtrudeOffsetSelected3D(v, isContinuous = true) },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = -0.5f..1.25f,
+                        modifier = Modifier.weight(1f).height(26.dp).testTag("op_extrude_slider")
+                    )
+                    Text(String.format("%.2f", curExt), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioPureWhite)
+                    OpStepButton("+0.12", "op_extrude_step") { viewModel.setExtrudeOffsetSelected3D(curExt + 0.12f) }
+                    OpStepButton("Reset", "op_extrude_reset") { viewModel.setExtrudeOffsetSelected3D(0f) }
+                }
+                BottomOp3D.INSET, BottomOp3D.BEVEL -> {
+                    CapabilityBadge("Preview", tone = BadgeTone.WARNING)
+                    Text(
+                        "${op.label} topology preview UI only — full edge-loop engine planned.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = StudioTextSecondaryBalanced,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                BottomOp3D.PROPORTIONAL -> {
+                    Text("Radius ${String.format("%.1fm", ui3D.proportionalRadius)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                    Slider(
+                        value = ui3D.proportionalRadius.coerceIn(0.2f, 5.0f),
+                        onValueChange = { r ->
+                            viewModel.notifyInteraction3D()
+                            viewModel.setProportionalEditing(true, r)
+                        },
+                        onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
+                        valueRange = 0.2f..5.0f,
+                        modifier = Modifier.weight(1f).height(26.dp)
+                    )
+                }
+                BottomOp3D.AXIS_CONSTRAINT -> {
+                    AxisConstraintPills3D(ui3D.axisConstraint, includeAll = true) { viewModel.setAxisConstraint3D(it) }
+                    Spacer(Modifier.weight(1f))
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomContextualToolbar3D(
+    ui3D: Workspace3DUiState,
+    scene: Workspace3DDocument,
+    primarySelected: SceneObject3D?,
+    viewModel: WorkspaceViewModel
+) {
+    val visibleOps = remember(primarySelected?.id, primarySelected?.kind, ui3D.mode) {
+        when {
+            primarySelected == null -> listOf(
+                BottomOp3D.SELECT,
+                BottomOp3D.SNAP,
+                BottomOp3D.FRAME_ALL
+            )
+            primarySelected.kind == ObjectKind3D.MESH && ui3D.mode == Mode3D.EDIT -> listOf(
+                BottomOp3D.MOVE,
+                BottomOp3D.ROTATE,
+                BottomOp3D.SCALE,
+                BottomOp3D.EXTRUDE,
+                BottomOp3D.SUBDIVIDE,
+                BottomOp3D.INSET,
+                BottomOp3D.BEVEL,
+                BottomOp3D.STRETCH,
+                BottomOp3D.TAPER,
+                BottomOp3D.PROPORTIONAL,
+                BottomOp3D.AXIS_CONSTRAINT,
+                BottomOp3D.FOCUS
+            )
+            primarySelected.kind == ObjectKind3D.MESH -> listOf(
+                BottomOp3D.SELECT,
+                BottomOp3D.MOVE,
+                BottomOp3D.ROTATE,
+                BottomOp3D.SCALE,
+                BottomOp3D.STRETCH,
+                BottomOp3D.TAPER,
+                BottomOp3D.UNIFORM_THICKNESS,
+                BottomOp3D.SYMMETRY_SCALE,
+                BottomOp3D.AXIS_CONSTRAINT,
+                BottomOp3D.SNAP,
+                BottomOp3D.FOCUS,
+                BottomOp3D.FRAME_ALL
+            )
+            else -> listOf(
+                BottomOp3D.SELECT,
+                BottomOp3D.MOVE,
+                BottomOp3D.ROTATE,
+                BottomOp3D.AXIS_CONSTRAINT,
+                BottomOp3D.SNAP,
+                BottomOp3D.FOCUS,
+                BottomOp3D.FRAME_ALL
+            )
+        }
+    }
+
+    val metrics = LocalStudioMetrics.current
+    Surface(
+        color = StudioPanelCharcoal,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, StudioHairlineBorder),
+        modifier = Modifier.testTag("bottom_context_toolbar")
+    ) {
+        LazyRow(
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(visibleOps, key = { it.name }) { op ->
+                val isSelected = when (op) {
+                    BottomOp3D.SNAP -> scene.snapMode != SnapMode.NONE
+                    BottomOp3D.PROPORTIONAL -> ui3D.proportionalEditing
+                    BottomOp3D.SYMMETRY_SCALE -> ui3D.symmetricalScale
+                    else -> ui3D.activeBottomOp == op
+                }
+                val interactionSource = remember { MutableInteractionSource() }
+                val isHovered by interactionSource.collectIsHoveredAsState()
+                val isFocused by interactionSource.collectIsFocusedAsState()
+                val isHoverOrFocus = isHovered || isFocused
+
+                val btnBg = when {
+                    isSelected -> StudioPureWhite
+                    isHoverOrFocus -> StudioButtonHoverFill
+                    else -> StudioButtonIdleFill
+                }
+                val btnBorder = when {
+                    isSelected -> StudioPureWhite
+                    isHoverOrFocus -> StudioButtonHoverBorder
+                    else -> StudioButtonIdleBorder
+                }
+                val btnContent = when {
+                    isSelected -> StudioSelectedOnWhite
+                    isHoverOrFocus -> StudioPureWhite
+                    else -> StudioButtonIdleLabel
+                }
+                val icon = bottomOpIcon(op)
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 38.dp, minHeight = 38.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .hoverable(interactionSource = interactionSource)
+                        .focusable(interactionSource = interactionSource)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = LocalIndication.current
+                        ) { viewModel.selectBottomOp3D(op) }
+                        .testTag("bottom_op_${op.name.lowercase()}"),
+                    color = btnBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, btnBorder)
+                ) {
+                    if (metrics.alwaysShowIconLabels) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = op.label,
+                                tint = btnContent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = op.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                color = btnContent,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.size(38.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = op.label,
+                                tint = btnContent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun bottomOpIcon(op: BottomOp3D): ImageVector = when (op) {
+    BottomOp3D.SELECT -> Icons.Outlined.NearMe
+    BottomOp3D.MOVE -> Icons.Outlined.OpenWith
+    BottomOp3D.ROTATE -> Icons.AutoMirrored.Outlined.RotateRight
+    BottomOp3D.SCALE -> Icons.Outlined.AspectRatio
+    BottomOp3D.STRETCH -> Icons.Outlined.Height
+    BottomOp3D.TAPER -> Icons.Outlined.FilterList
+    BottomOp3D.UNIFORM_THICKNESS -> Icons.Outlined.RadioButtonUnchecked
+    BottomOp3D.EXTRUDE -> Icons.Outlined.UnfoldMore
+    BottomOp3D.INSET -> Icons.Outlined.CenterFocusStrong
+    BottomOp3D.BEVEL -> Icons.Outlined.RoundedCorner
+    BottomOp3D.SUBDIVIDE -> Icons.Outlined.GridOn
+    BottomOp3D.PROPORTIONAL -> Icons.Outlined.BlurOn
+    BottomOp3D.SYMMETRY_SCALE -> Icons.Outlined.Flip
+    BottomOp3D.AXIS_CONSTRAINT -> Icons.Outlined.Straighten
+    BottomOp3D.SNAP -> Icons.Outlined.Grid4x4
+    BottomOp3D.FOCUS -> Icons.Outlined.FilterCenterFocus
+    BottomOp3D.FRAME_ALL -> Icons.Outlined.CropFree
+}
+
+@Composable
+private fun Viewport3DOverlayHUD(
+    scene: Workspace3DDocument,
+    liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    onCycleDisplayMode: () -> Unit,
+    onToggleProjection: () -> Unit,
+    onFrameAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.padding(8.dp)) {
+        // Top-Left: Shading & Projection Quick Pills
+        Surface(
+            modifier = Modifier.align(Alignment.TopStart),
+            color = StudioPanelCharcoal.copy(alpha = 0.78f),
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, StudioHairlineBorder)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = scene.displayMode.label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp
+                    ),
+                    color = StudioTextPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onCycleDisplayMode)
+                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(12.dp)
+                        .background(StudioHairlineBorder)
+                )
+                val cam by liveCameraFlow.collectAsStateWithLifecycle()
+                Text(
+                    text = if (cam.projection == ProjectionMode.PERSPECTIVE) "PERSP" else "ORTHO",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = FontFamily.Monospace
+                    ),
+                    color = StudioTextSecondaryBalanced,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onToggleProjection)
+                        .padding(horizontal = 5.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        // Top-Right: Live 3D Axis Orientation Gizmo (Isolated leaf observer)
+        ViewportAxisGizmoPill(
+            liveCameraFlow = liveCameraFlow,
+            onFrameAll = onFrameAll,
+            modifier = Modifier.align(Alignment.TopEnd)
+        )
+
+        // Bottom-Left: Camera Distance & Grid Scale Readout (Isolated leaf observer)
+        ViewportCameraReadoutPill(
+            objectCount = scene.objects.size,
+            liveCameraFlow = liveCameraFlow,
+            modifier = Modifier.align(Alignment.BottomStart)
+        )
+    }
+}
+
+@Composable
+private fun ViewportAxisGizmoPill(
+    liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    onFrameAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cam by liveCameraFlow.collectAsStateWithLifecycle()
+    Surface(
+        modifier = modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onFrameAll),
+        color = StudioPanelCharcoal.copy(alpha = 0.76f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, StudioHairlineBorder)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = size.minDimension * 0.42f
+            val yaw = Math.toRadians(cam.yawDeg.toDouble())
+            val pitch = Math.toRadians(cam.pitchDeg.coerceIn(-85f, 85f).toDouble())
+            val cosY = cos(yaw).toFloat(); val sinY = sin(yaw).toFloat()
+            val cosP = cos(pitch).toFloat(); val sinP = sin(pitch).toFloat()
+
+            fun projectAxis(ax: Float, ay: Float, az: Float): Triple<Float, Float, Float> {
+                val rx = ax * cosY - az * sinY
+                val rzTmp = ax * sinY + az * cosY
+                val ry = ay * cosP - rzTmp * sinP
+                val rz = ay * sinP + rzTmp * cosP
+                return Triple(cx + rx * r, cy - ry * r, rz)
+            }
+
+            val axes = listOf(
+                Triple(projectAxis(1f, 0f, 0f), AxisXColor, 2.2f),
+                Triple(projectAxis(0f, 1f, 0f), AxisYColor, 2.2f),
+                Triple(projectAxis(0f, 0f, 1f), AxisZColor, 2.2f)
+            ).sortedBy { it.first.third }
+
+            for ((pt, col, stroke) in axes) {
+                val end = Offset(pt.first, pt.second)
+                drawLine(col.copy(alpha = 0.88f), Offset(cx, cy), end, strokeWidth = stroke)
+                drawCircle(col, radius = 3.2f, center = end)
+            }
+            drawCircle(StudioPureWhite.copy(alpha = 0.7f), radius = 2.0f, center = Offset(cx, cy))
+        }
+    }
+}
+
+@Composable
+private fun ViewportCameraReadoutPill(
+    objectCount: Int,
+    liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    modifier: Modifier = Modifier
+) {
+    val cam by liveCameraFlow.collectAsStateWithLifecycle()
+    Surface(
+        modifier = modifier,
+        color = StudioPanelCharcoal.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, StudioHairlineBorder)
+    ) {
+        val gridStep = computeDynamicGridStep(cam.distance)
+        Text(
+            text = "Dist ${formatCompactMeters(cam.distance)} · Grid ${formatCompactMeters(gridStep)} · $objectCount obj",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace
+            ),
+            color = StudioTextSecondaryBalanced,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+}
