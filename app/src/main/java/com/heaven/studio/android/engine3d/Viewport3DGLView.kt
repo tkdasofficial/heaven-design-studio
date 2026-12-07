@@ -16,22 +16,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.rigging.BoneHierarchySolver
+import com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class Viewport3DRenderState(
     val scene: Workspace3DDocument,
@@ -55,7 +72,13 @@ data class Viewport3DRenderState(
     val activeSculptBrush: SculptBrushType = SculptBrushType.DRAW,
     val sculptBrushRadius: Float = 0.65f,
     val isolatedObjectIds: Set<String> = emptySet(),
-    val selectedCurvePointIndex: Int = -1
+    val selectedCurvePointIndex: Int = -1,
+    val showSkeletons: Boolean = true,
+    val showWeightHeatmap: Boolean = false,
+    val activeWeightBoneId: String? = null,
+    val weightPaintMode: Boolean = false,
+    val weightBrushRadius: Float = 0.22f,
+    val rigPoseRevision: Long = 0L
 )
 
 @Composable
@@ -114,12 +137,18 @@ fun Viewport3DView(
                     val curSt = latestState
                     val hasSelection = curSt.selectedObjectIds.isNotEmpty()
                     val hasEditSelection = curSt.selectedVertices.isNotEmpty() || curSt.selectedEdges.isNotEmpty() || curSt.selectedFaces.isNotEmpty()
+                    val hasActiveBone = curSt.scene.objects.any {
+                        it.kind == ObjectKind3D.ARMATURE && it.armatureData?.activeBoneId != null
+                    }
                     if (curSt.activeMode == Mode3D.EDIT && curSt.boxSelectMode) {
                         dragMode = 1
                         boxDragStart = firstDown.position
                         boxDragEnd = firstDown.position
                     } else if (
                         (curSt.activeMode == Mode3D.SCULPT && hasSelection) ||
+                        (curSt.activeMode == Mode3D.RIGGING && curSt.weightPaintMode && hasSelection) ||
+                        (curSt.activeMode == Mode3D.SKELETON && curSt.transformTool != TransformTool3D.SELECT && hasActiveBone) ||
+                        (curSt.activeMode == Mode3D.RIGGING && !curSt.weightPaintMode && curSt.transformTool != TransformTool3D.SELECT && hasActiveBone) ||
                         (curSt.activeMode == Mode3D.OBJECT && (curSt.objectMoveMode || curSt.transformTool != TransformTool3D.SELECT) && hasSelection) ||
                         (curSt.activeMode == Mode3D.EDIT && curSt.transformTool != TransformTool3D.SELECT && hasEditSelection)
                     ) {
@@ -167,7 +196,9 @@ fun Viewport3DView(
                                         2 -> {
                                             val w = viewportSize.width.toFloat().coerceAtLeast(1f)
                                             val h = viewportSize.height.toFloat().coerceAtLeast(1f)
-                                            if (latestState.activeMode == Mode3D.SCULPT) {
+                                            if (latestState.activeMode == Mode3D.SCULPT ||
+                                                (latestState.activeMode == Mode3D.RIGGING && latestState.weightPaintMode)
+                                            ) {
                                                 sculptCursorPos = pointerPos
                                             }
                                             if (!startedAction) {
@@ -289,12 +320,22 @@ private fun ViewportEditAndOverlayCanvas(
     modifier: Modifier = Modifier
 ) {
     val liveCam = liveCameraFlow?.collectAsState()?.value ?: renderState.scene.camera
+    val armatures = remember(renderState.scene.objects) {
+        renderState.scene.objects.filter { it.kind == ObjectKind3D.ARMATURE && it.isVisible && it.armatureData != null }
+    }
+    val showArmatureOverlay = renderState.showSkeletons && armatures.isNotEmpty() && (
+        renderState.activeMode == Mode3D.SKELETON ||
+            renderState.activeMode == Mode3D.RIGGING ||
+            armatures.any { it.id in renderState.selectedObjectIds || it.armatureData?.xRayBones == true }
+        )
     val showEditOverlay = renderState.activeMode == Mode3D.EDIT &&
         (renderState.selectedVertices.isNotEmpty() || renderState.selectedEdges.isNotEmpty() || renderState.selectedFaces.isNotEmpty() ||
             renderState.scene.objects.any { it.id in renderState.selectedObjectIds && it.kind == ObjectKind3D.CURVE })
-    val needsOverlay = showEditOverlay || boxDragStart != null || sculptCursorPos != null || renderState.objectMoveMode
+    val needsOverlay = showEditOverlay || showArmatureOverlay || boxDragStart != null || sculptCursorPos != null || renderState.objectMoveMode
 
     if (!needsOverlay) return
+
+    val textMeasurer = rememberTextMeasurer()
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -327,31 +368,35 @@ private fun ViewportEditAndOverlayCanvas(
         }
 
         if (sculptCursorPos != null) {
-            val pxR = (renderState.sculptBrushRadius * 64f).coerceIn(24f, 180f)
+            val isWeightBrush = renderState.activeMode == Mode3D.RIGGING && renderState.weightPaintMode
+            val radiusWorld = if (isWeightBrush) renderState.weightBrushRadius else renderState.sculptBrushRadius
+            val pxR = (radiusWorld * 64f).coerceIn(20f, 180f)
             drawCircle(
-                color = Color(0xFFF97316).copy(alpha = 0.85f),
+                color = if (isWeightBrush) Color(0xFF22D3EE).copy(alpha = 0.9f) else Color(0xFFF97316).copy(alpha = 0.85f),
                 radius = pxR,
                 center = sculptCursorPos,
-                style = Stroke(width = 2.4f)
+                style = Stroke(width = 2.6f)
             )
         }
+
+        val (nearP, farP) = Math3D.computeDynamicNearFar(liveCam.distance, 50_000.0)
+        val eye = Math3D.cameraEyeD(liveCam.targetX, liveCam.targetY, liveCam.targetZ, liveCam.yawDeg, liveCam.pitchDeg, liveCam.distance)
+        val viewM = Math3D.lookAt(
+            Vec3(eye.x.toFloat(), eye.y.toFloat(), eye.z.toFloat()),
+            Vec3(liveCam.targetX.toFloat(), liveCam.targetY.toFloat(), liveCam.targetZ.toFloat()),
+            Vec3(0f, 1f, 0f)
+        )
+        val projM = if (liveCam.projection == ProjectionMode.PERSPECTIVE) {
+            Math3D.perspective(liveCam.fovDeg, aspect, nearP, farP)
+        } else {
+            val hs = liveCam.orthoScale.toFloat()
+            Math3D.ortho(hs * aspect, hs, nearP, farP)
+        }
+        val vpM = Math3D.multiply(projM, viewM)
 
         if (showEditOverlay) {
             val activeObj = renderState.scene.objects.firstOrNull { it.id in renderState.selectedObjectIds }
             if (activeObj != null) {
-                val (nearP, farP) = Math3D.computeDynamicNearFar(liveCam.distance, 50_000.0)
-                val eye = Math3D.cameraEyeD(liveCam.targetX, liveCam.targetY, liveCam.targetZ, liveCam.yawDeg, liveCam.pitchDeg, liveCam.distance)
-                val viewM = Math3D.lookAt(
-                    Vec3(eye.x.toFloat(), eye.y.toFloat(), eye.z.toFloat()),
-                    Vec3(liveCam.targetX.toFloat(), liveCam.targetY.toFloat(), liveCam.targetZ.toFloat()),
-                    Vec3(0f, 1f, 0f)
-                )
-                val projM = if (liveCam.projection == ProjectionMode.PERSPECTIVE) {
-                    Math3D.perspective(liveCam.fovDeg, aspect, nearP, farP)
-                } else {
-                    val hs = liveCam.orthoScale.toFloat()
-                    Math3D.ortho(hs * aspect, hs, nearP, farP)
-                }
                 val worldMap = HierarchyTransformResolver.resolveAll(renderState.scene.objects)
                 val wt = worldMap[activeObj.id]
                 val modelM = FloatArray(16)
@@ -365,7 +410,7 @@ private fun ViewportEditAndOverlayCanvas(
                         activeObj.transform.scaleX.toFloat(), activeObj.transform.scaleY.toFloat(), activeObj.transform.scaleZ.toFloat()
                     )
                 }
-                val mvp = Math3D.multiply(Math3D.multiply(projM, viewM), modelM)
+                val mvp = Math3D.multiply(vpM, modelM)
 
                 val editable = EditableMesh.fromSceneObject(activeObj)
                 for (ek in renderState.selectedEdges) {
@@ -410,6 +455,301 @@ private fun ViewportEditAndOverlayCanvas(
                     }
                 }
             }
+        }
+
+        if (showArmatureOverlay) {
+            RigRenderPoseRegistry.syncScene(
+                objects = renderState.scene.objects,
+                showWeightHeatmap = renderState.showWeightHeatmap,
+                activeWeightBoneId = renderState.activeWeightBoneId
+            )
+            val solvedMap = RigRenderPoseRegistry.solvedPosesByArmatureId
+            val armDataMap = armatures.associate { it.id to it.armatureData!! }
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+
+            for (armObj in armatures) {
+                val armData = armObj.armatureData ?: continue
+                val solved = solvedMap[armObj.id] ?: BoneHierarchySolver.solveArmature(armData, armDataMap, useRestPoseOnly = false)
+                val armWorld = BoneHierarchySolver.objectWorldMatrix(armObj, renderState.scene.objects)
+                val mvpArm = Math3D.multiply(vpM, armWorld)
+                val flaggedIds = armData.generationReport?.flaggedBoneIds?.toSet() ?: emptySet()
+                val anyIsolated = armData.bones.any { it.isIsolated }
+
+                for (bone in armData.bones) {
+                    if (!bone.isVisible) continue
+                    if (anyIsolated && !bone.isIsolated && bone.id != armData.activeBoneId) continue
+
+                    val headArm = solved.poseHeads[bone.id] ?: Vec3(bone.headX, bone.headY, bone.headZ)
+                    val tailArm = solved.poseTails[bone.id] ?: Vec3(bone.tailX, bone.tailY, bone.tailZ)
+                    val paPair = Math3D.projectPoint(headArm, mvpArm, w, h) ?: continue
+                    val pbPair = Math3D.projectPoint(tailArm, mvpArm, w, h) ?: continue
+                    val pa = Offset(paPair.first, paPair.second)
+                    val pb = Offset(pbPair.first, pbPair.second)
+
+                    val isActive = bone.id == armData.activeBoneId
+                    val isSelected = bone.id in armData.selectedBoneIds
+                    val isWeightActive = bone.id == renderState.activeWeightBoneId
+                    val isFlagged = bone.id in flaggedIds
+
+                    val baseColor = when {
+                        isFlagged -> Color(0xFFEF4444)
+                        isActive || isWeightActive -> Color(0xFFF59E0B)
+                        isSelected -> Color(0xFF38BDF8)
+                        bone.isControlBone -> Color(0xFFC084FC)
+                        else -> Color(bone.colorArgb)
+                    }
+                    val strokeW = when {
+                        isActive || isWeightActive -> 3.2f
+                        isSelected -> 2.6f
+                        else -> 1.8f
+                    }
+
+                    // Dashed relationship line to parent tail if disconnected
+                    if (armData.showRelationshipLines && !bone.connectedToParent && bone.parentId != null) {
+                        val parentTail = solved.poseTails[bone.parentId]
+                        if (parentTail != null) {
+                            val ptScr = Math3D.projectPoint(parentTail, mvpArm, w, h)
+                            if (ptScr != null) {
+                                drawLine(
+                                    color = Color(0xFF94A3B8).copy(alpha = 0.65f),
+                                    start = Offset(ptScr.first, ptScr.second),
+                                    end = pa,
+                                    strokeWidth = 1.4f,
+                                    pathEffect = dashEffect
+                                )
+                            }
+                        }
+                    }
+
+                    val dx = pb.x - pa.x
+                    val dy = pb.y - pa.y
+                    val pxLen = hypot(dx, dy).coerceAtLeast(1f)
+                    val nx = -dy / pxLen
+                    val ny = dx / pxLen
+
+                    when (armData.displayStyle) {
+                        BoneDisplayStyle.OCTAHEDRAL -> {
+                            val halfWidth = (pxLen * 0.14f).coerceIn(5f, 18f)
+                            val mid = Offset(pa.x + dx * 0.22f, pa.y + dy * 0.22f)
+                            val sA = Offset(mid.x + nx * halfWidth, mid.y + ny * halfWidth)
+                            val sB = Offset(mid.x - nx * halfWidth, mid.y - ny * halfWidth)
+                            val poly = Path().apply {
+                                moveTo(pa.x, pa.y)
+                                lineTo(sA.x, sA.y)
+                                lineTo(pb.x, pb.y)
+                                lineTo(sB.x, sB.y)
+                                close()
+                            }
+                            drawPath(poly, color = baseColor.copy(alpha = if (isActive) 0.34f else 0.20f), style = Fill)
+                            drawPath(poly, color = baseColor, style = Stroke(width = strokeW))
+                        }
+                        BoneDisplayStyle.STICK -> {
+                            drawLine(baseColor, pa, pb, strokeWidth = strokeW * 1.8f, cap = StrokeCap.Round)
+                        }
+                        BoneDisplayStyle.B_BONE -> {
+                            val halfWidth = (pxLen * 0.11f).coerceIn(4f, 13f)
+                            val segs = bone.bendySegments.coerceIn(1, 8)
+                            val corners = Path().apply {
+                                moveTo(pa.x + nx * halfWidth, pa.y + ny * halfWidth)
+                                lineTo(pb.x + nx * halfWidth, pb.y + ny * halfWidth)
+                                lineTo(pb.x - nx * halfWidth, pb.y - ny * halfWidth)
+                                lineTo(pa.x - nx * halfWidth, pa.y - ny * halfWidth)
+                                close()
+                            }
+                            drawPath(corners, color = baseColor.copy(alpha = 0.18f), style = Fill)
+                            drawPath(corners, color = baseColor, style = Stroke(width = strokeW))
+                            for (s in 1 until segs) {
+                                val t = s.toFloat() / segs
+                                val cx = pa.x + dx * t
+                                val cy = pa.y + dy * t
+                                drawLine(
+                                    baseColor.copy(alpha = 0.7f),
+                                    Offset(cx + nx * halfWidth, cy + ny * halfWidth),
+                                    Offset(cx - nx * halfWidth, cy - ny * halfWidth),
+                                    1.2f
+                                )
+                            }
+                        }
+                        BoneDisplayStyle.ENVELOPE -> {
+                            drawLine(baseColor, pa, pb, strokeWidth = strokeW * 1.4f, cap = StrokeCap.Round)
+                            val envPt = headArm + Vec3(bone.envelopeRadius, 0f, 0f)
+                            val envScr = Math3D.projectPoint(envPt, mvpArm, w, h)
+                            val pxEnv = if (envScr != null) {
+                                hypot(envScr.first - pa.x, envScr.second - pa.y).coerceIn(10f, 90f)
+                            } else 18f
+                            drawCircle(baseColor.copy(alpha = 0.32f), radius = pxEnv, center = pa, style = Stroke(width = 1.4f))
+                            drawCircle(baseColor.copy(alpha = 0.32f), radius = pxEnv * 0.85f, center = pb, style = Stroke(width = 1.4f))
+                            drawLine(
+                                baseColor.copy(alpha = 0.45f),
+                                Offset(pa.x + nx * pxEnv, pa.y + ny * pxEnv),
+                                Offset(pb.x + nx * pxEnv * 0.85f, pb.y + ny * pxEnv * 0.85f),
+                                1.2f
+                            )
+                            drawLine(
+                                baseColor.copy(alpha = 0.45f),
+                                Offset(pa.x - nx * pxEnv, pa.y - ny * pxEnv),
+                                Offset(pb.x - nx * pxEnv * 0.85f, pb.y - ny * pxEnv * 0.85f),
+                                1.2f
+                            )
+                        }
+                        BoneDisplayStyle.WIRE -> {
+                            drawLine(baseColor, pa, pb, strokeWidth = strokeW)
+                        }
+                    }
+
+                    // Head & Tail joint spheres
+                    drawCircle(
+                        color = if (isActive) Color.White else baseColor,
+                        radius = if (isActive) 5.5f else 3.8f,
+                        center = pa
+                    )
+                    drawCircle(
+                        color = baseColor,
+                        radius = if (isActive) 4.2f else 3.0f,
+                        center = pb
+                    )
+
+                    // Control handle shapes for IK targets, poles, and control bones
+                    if (armData.showControlHandles && bone.controlShape != ControlShapeType.NONE) {
+                        drawControlShapeOverlay(
+                            shape = bone.controlShape,
+                            centerWorld = solved.controlPositions[bone.id] ?: headArm,
+                            size = bone.controlSize.coerceAtLeast(0.05f),
+                            mvp = mvpArm,
+                            w = w,
+                            h = h,
+                            color = baseColor
+                        )
+                    }
+
+                    // Local Bone XYZ axes
+                    if (armData.showBoneAxes || isActive) {
+                        val poseMat = solved.poseWorldMatrices[bone.id]
+                        if (poseMat != null) {
+                            val axScale = (sqrt(
+                                (tailArm.x - headArm.x) * (tailArm.x - headArm.x) +
+                                    (tailArm.y - headArm.y) * (tailArm.y - headArm.y) +
+                                    (tailArm.z - headArm.z) * (tailArm.z - headArm.z)
+                            ) * 0.45f).coerceIn(0.08f, 0.38f)
+                            val axX = headArm + Vec3(poseMat[0], poseMat[1], poseMat[2]) * axScale
+                            val axY = headArm + Vec3(poseMat[4], poseMat[5], poseMat[6]) * axScale
+                            val axZ = headArm + Vec3(poseMat[8], poseMat[9], poseMat[10]) * axScale
+                            Math3D.projectPoint(axX, mvpArm, w, h)?.let { drawLine(Color(0xFFEF4444), pa, Offset(it.first, it.second), 2f) }
+                            Math3D.projectPoint(axY, mvpArm, w, h)?.let { drawLine(Color(0xFF22C55E), pa, Offset(it.first, it.second), 2f) }
+                            Math3D.projectPoint(axZ, mvpArm, w, h)?.let { drawLine(Color(0xFF3B82F6), pa, Offset(it.first, it.second), 2f) }
+                        }
+                    }
+
+                    // Bone name tag (for active/selected or when showBoneNames & count <= 28)
+                    val shouldDrawName = isActive || isWeightActive || (armData.showBoneNames && armData.bones.size <= 28)
+                    if (shouldDrawName && pa.x in 12f..(w - 60f) && pa.y in 12f..(h - 18f)) {
+                        drawBoneNameLabel(
+                            measurer = textMeasurer,
+                            text = bone.name,
+                            pos = Offset(pa.x + 8f, pa.y - 14f),
+                            isHighlighted = isActive || isWeightActive
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoneNameLabel(
+    measurer: TextMeasurer,
+    text: String,
+    pos: Offset,
+    isHighlighted: Boolean
+) {
+    val result = measurer.measure(
+        text = text,
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = if (isHighlighted) 10.sp else 9.sp,
+            fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
+            color = if (isHighlighted) Color(0xFFFEF08A) else Color(0xFFE2E8F0)
+        )
+    )
+    drawRect(
+        color = Color(0xFF0F172A).copy(alpha = if (isHighlighted) 0.85f else 0.55f),
+        topLeft = Offset(pos.x - 2f, pos.y - 1f),
+        size = Size(result.size.width + 4f, result.size.height + 2f)
+    )
+    drawText(result, topLeft = pos)
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawControlShapeOverlay(
+    shape: ControlShapeType,
+    centerWorld: Vec3,
+    size: Float,
+    mvp: FloatArray,
+    w: Float,
+    h: Float,
+    color: Color
+) {
+    val strokeW = 2.2f
+    when (shape) {
+        ControlShapeType.NONE -> Unit
+        ControlShapeType.CIRCLE -> {
+            val pts = (0 until 12).mapNotNull { i ->
+                val a = (i.toFloat() / 12f) * (Math.PI.toFloat() * 2f)
+                Math3D.projectPoint(centerWorld + Vec3(cos(a) * size, 0f, sin(a) * size), mvp, w, h)
+            }
+            if (pts.size >= 3) {
+                for (i in pts.indices) {
+                    val p0 = pts[i]; val p1 = pts[(i + 1) % pts.size]
+                    drawLine(color, Offset(p0.first, p0.second), Offset(p1.first, p1.second), strokeW)
+                }
+            }
+        }
+        ControlShapeType.SPHERE -> {
+            val cScr = Math3D.projectPoint(centerWorld, mvp, w, h) ?: return
+            val edgeScr = Math3D.projectPoint(centerWorld + Vec3(size, 0f, 0f), mvp, w, h) ?: return
+            val r = hypot(edgeScr.first - cScr.first, edgeScr.second - cScr.second).coerceIn(8f, 70f)
+            drawCircle(color, radius = r, center = Offset(cScr.first, cScr.second), style = Stroke(width = strokeW))
+        }
+        ControlShapeType.BOX -> {
+            val verts = listOf(
+                Vec3(-size, -size, -size), Vec3(size, -size, -size),
+                Vec3(size, size, -size), Vec3(-size, size, -size),
+                Vec3(-size, -size, size), Vec3(size, -size, size),
+                Vec3(size, size, size), Vec3(-size, size, size)
+            ).map { Math3D.projectPoint(centerWorld + it, mvp, w, h) }
+            val edges = listOf(0 to 1, 1 to 2, 2 to 3, 3 to 0, 4 to 5, 5 to 6, 6 to 7, 7 to 4, 0 to 4, 1 to 5, 2 to 6, 3 to 7)
+            for ((a, b) in edges) {
+                val pa = verts[a]; val pb = verts[b]
+                if (pa != null && pb != null) drawLine(color, Offset(pa.first, pa.second), Offset(pb.first, pb.second), strokeW)
+            }
+        }
+        ControlShapeType.DIAMOND -> {
+            val top = Math3D.projectPoint(centerWorld + Vec3(0f, size, 0f), mvp, w, h) ?: return
+            val bot = Math3D.projectPoint(centerWorld + Vec3(0f, -size, 0f), mvp, w, h) ?: return
+            val left = Math3D.projectPoint(centerWorld + Vec3(-size, 0f, 0f), mvp, w, h) ?: return
+            val right = Math3D.projectPoint(centerWorld + Vec3(size, 0f, 0f), mvp, w, h) ?: return
+            val p = Path().apply {
+                moveTo(top.first, top.second)
+                lineTo(right.first, right.second)
+                lineTo(bot.first, bot.second)
+                lineTo(left.first, left.second)
+                close()
+            }
+            drawPath(p, color = color, style = Stroke(width = strokeW))
+        }
+        ControlShapeType.ARROW -> {
+            val base = Math3D.projectPoint(centerWorld, mvp, w, h) ?: return
+            val tip = Math3D.projectPoint(centerWorld + Vec3(0f, 0f, size * 1.6f), mvp, w, h) ?: return
+            val wingL = Math3D.projectPoint(centerWorld + Vec3(-size * 0.5f, 0f, size * 1.0f), mvp, w, h) ?: return
+            val wingR = Math3D.projectPoint(centerWorld + Vec3(size * 0.5f, 0f, size * 1.0f), mvp, w, h) ?: return
+            drawLine(color, Offset(base.first, base.second), Offset(tip.first, tip.second), strokeW)
+            drawLine(color, Offset(tip.first, tip.second), Offset(wingL.first, wingL.second), strokeW)
+            drawLine(color, Offset(tip.first, tip.second), Offset(wingR.first, wingR.second), strokeW)
+        }
+        ControlShapeType.AXIS -> {
+            val o = Math3D.projectPoint(centerWorld, mvp, w, h) ?: return
+            Math3D.projectPoint(centerWorld + Vec3(size, 0f, 0f), mvp, w, h)?.let { drawLine(Color(0xFFEF4444), Offset(o.first, o.second), Offset(it.first, it.second), strokeW) }
+            Math3D.projectPoint(centerWorld + Vec3(0f, size, 0f), mvp, w, h)?.let { drawLine(Color(0xFF22C55E), Offset(o.first, o.second), Offset(it.first, it.second), strokeW) }
+            Math3D.projectPoint(centerWorld + Vec3(0f, 0f, size), mvp, w, h)?.let { drawLine(Color(0xFF3B82F6), Offset(o.first, o.second), Offset(it.first, it.second), strokeW) }
         }
     }
 }

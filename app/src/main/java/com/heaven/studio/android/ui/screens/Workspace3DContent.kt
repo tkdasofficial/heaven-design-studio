@@ -289,6 +289,9 @@ fun Workspace3DScreen(
                         }
                         val effectiveMaxSegs = settings.viewportQuality.maxSegments
 
+                        val targetArmObj = remember(scene.objects, ui3D.selectedObjectIds) {
+                            viewModel.resolveTargetArmatureFromList(scene.objects)
+                        }
                         Viewport3DView(
                             renderState = Viewport3DRenderState(
                                 scene = scene,
@@ -312,7 +315,13 @@ fun Workspace3DScreen(
                                 activeSculptBrush = ui3D.activeSculptBrush,
                                 sculptBrushRadius = ui3D.sculptBrushSize,
                                 isolatedObjectIds = ui3D.isolatedObjectIds,
-                                selectedCurvePointIndex = ui3D.selectedCurvePointIdx
+                                selectedCurvePointIndex = ui3D.selectedCurvePointIdx,
+                                showSkeletons = ui3D.showBoneOverlay,
+                                showWeightHeatmap = ui3D.weightHeatmapEnabled,
+                                activeWeightBoneId = targetArmObj?.armatureData?.activeBoneId,
+                                weightPaintMode = ui3D.weightPaintMode,
+                                weightBrushRadius = ui3D.weightPaintRadius,
+                                rigPoseRevision = ui3D.rigPoseRevision
                             ),
                             liveCameraFlow = viewModel.liveCamera3D,
                             onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
@@ -1056,6 +1065,16 @@ private fun BottomContextualToolbar3D(
                 BottomOp3D.TAPER,
                 BottomOp3D.UNIFORM_THICKNESS,
                 BottomOp3D.SYMMETRY_SCALE,
+                BottomOp3D.AXIS_CONSTRAINT,
+                BottomOp3D.SNAP,
+                BottomOp3D.FOCUS,
+                BottomOp3D.FRAME_ALL
+            )
+            ui3D.mode == Mode3D.SKELETON || ui3D.mode == Mode3D.RIGGING -> listOf(
+                BottomOp3D.SELECT,
+                BottomOp3D.MOVE,
+                BottomOp3D.ROTATE,
+                BottomOp3D.SCALE,
                 BottomOp3D.AXIS_CONSTRAINT,
                 BottomOp3D.SNAP,
                 BottomOp3D.FOCUS,

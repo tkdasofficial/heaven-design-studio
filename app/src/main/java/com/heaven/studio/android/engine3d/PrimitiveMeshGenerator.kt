@@ -4,6 +4,8 @@ import com.heaven.studio.android.domain.model.Modifier3D
 import com.heaven.studio.android.domain.model.ModifierType
 import com.heaven.studio.android.domain.model.PrimitiveType
 import com.heaven.studio.android.domain.model.SceneObject3D
+import com.heaven.studio.android.engine3d.rigging.DeformationEngine
+import com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry
 import kotlin.math.*
 
 data class MeshBuffers(
@@ -50,7 +52,8 @@ object PrimitiveMeshGenerator {
         val pp = obj.primitiveParams
         val ppSig = if (pp == null) "" else "${pp.width},${pp.height},${pp.depth},${pp.radius},${pp.innerRadius},${pp.segments},${pp.rings},${pp.resolution},${pp.subdivisions},${pp.sides},${pp.polygonPoints.size}"
         val curveSig = obj.curveData?.let { "${it.splineType.name}:${it.points.size}:${it.closed}:${it.bevelRadius}:${it.extrudeDepth}:${it.resolution}" } ?: ""
-        return "${obj.kind.name}|${obj.primitiveType}|${obj.customMesh?.meshId ?: ""}:${obj.customMesh?.geometryRevision ?: 0L}|${obj.paramA}|${obj.paramB}|$ppSig|$curveSig|${obj.vertexOffsetScale}|${obj.taperFactor}|${obj.extraSubdivisions}|$maxSegmentsCap|${lodTier.name}|$modSig"
+        val rigSig = RigRenderPoseRegistry.signatureSuffixForObject(obj)
+        return "${obj.kind.name}|${obj.primitiveType}|${obj.customMesh?.meshId ?: ""}:${obj.customMesh?.geometryRevision ?: 0L}|${obj.paramA}|${obj.paramB}|$ppSig|$curveSig|${obj.vertexOffsetScale}|${obj.taperFactor}|${obj.extraSubdivisions}|$maxSegmentsCap|${lodTier.name}|$modSig$rigSig"
     }
 
     fun estimateBoundingRadius(obj: SceneObject3D): Double {
@@ -202,6 +205,24 @@ object PrimitiveMeshGenerator {
             val mod = obj.modifiers[i]
             if (!mod.enabled) continue
             result = applyModifierPreview(result, mod, obj, sceneLookup)
+        }
+        val rb = obj.rigBinding
+        if (rb != null) {
+            val allObjs = RigRenderPoseRegistry.sceneObjectsSnapshot
+            val armObj = sceneLookup?.invoke(rb.armatureObjectId)
+                ?: allObjs.firstOrNull { it.id == rb.armatureObjectId }
+            val solved = RigRenderPoseRegistry.solvedPosesByArmatureId[rb.armatureObjectId]
+            if (armObj != null && solved != null) {
+                result = DeformationEngine.applyDeformation(
+                    baseBuffers = result,
+                    meshObj = obj,
+                    armatureObj = armObj,
+                    allObjects = if (allObjs.isNotEmpty()) allObjs else listOf(obj, armObj),
+                    solvedPose = solved,
+                    showWeightHeatmap = RigRenderPoseRegistry.showWeightHeatmap,
+                    activeWeightBoneId = RigRenderPoseRegistry.activeWeightBoneId
+                )
+            }
         }
         return result
     }

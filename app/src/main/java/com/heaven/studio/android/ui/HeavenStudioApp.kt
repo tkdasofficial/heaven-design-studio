@@ -372,5 +372,62 @@ private fun buildLocalToolSearchItems(
         availableInCurrentMode = true,
         onSelect = { vm.createCurveObject3D(CurveSplineType.BEZIER) }
     )
+    list += ToolSearchItem(
+        id = "phase3_auto_skeleton",
+        name = "Auto-Generate Skeleton (Character/Vehicle/Creature)",
+        category = "3D Skeleton & Rigging",
+        availabilityLabel = if (has3DSelection) "Available" else "Select Mesh First",
+        availableInCurrentMode = has3DSelection,
+        onSelect = {
+            vm.set3DMode(Mode3D.SKELETON)
+            vm.navigateLeft3D(LeftPanelPage3D.SKELETON_STUDIO)
+            vm.generateAutomaticSkeleton(null)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase3_manual_skeleton",
+        name = "Manual Bone Creator & Skeleton Studio",
+        category = "3D Skeleton & Rigging",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.SKELETON)
+            vm.navigateLeft3D(LeftPanelPage3D.SKELETON_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase3_auto_rig_bind",
+        name = "Auto-Skin Bind & Weights Studio",
+        category = "3D Skeleton & Rigging",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.RIGGING)
+            vm.navigateLeft3D(LeftPanelPage3D.RIGGING_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase3_ik_constraints",
+        name = "IK / FK, Pole Targets & Bone Constraints",
+        category = "3D Skeleton & Rigging",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.SKELETON)
+            vm.navigateLeft3D(LeftPanelPage3D.IK_CONSTRAINTS_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase3_rig_validation",
+        name = "Rig Validation & Non-Destructive Pose Test",
+        category = "3D Skeleton & Rigging",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.RIGGING)
+            vm.navigateLeft3D(LeftPanelPage3D.RIG_VALIDATION_POSE)
+            vm.runRigValidation()
+        }
+    )
     return list
 }

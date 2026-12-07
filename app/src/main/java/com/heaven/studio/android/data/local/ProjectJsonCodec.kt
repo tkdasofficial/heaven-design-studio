@@ -718,6 +718,12 @@ object ProjectJsonCodec {
         o.customMesh?.let { cm ->
             put("customMesh", encodeCustomMesh(cm))
         }
+        o.armatureData?.let { arm ->
+            put("armatureData", encodeArmatureData(arm))
+        }
+        o.rigBinding?.let { rb ->
+            put("rigBinding", encodeMeshRigBinding(rb))
+        }
     }
 
     private fun decodeSceneObject(o: JSONObject, index: Int): SceneObject3D {
@@ -834,6 +840,8 @@ object ProjectJsonCodec {
         val parentStr = o.optString("parentId", "")
         val matStr = o.optString("materialId", "")
         val customMesh = o.optJSONObject("customMesh")?.let { decodeCustomMesh(it) }
+        val armatureData = o.optJSONObject("armatureData")?.let { decodeArmatureData(it) }
+        val rigBinding = o.optJSONObject("rigBinding")?.let { decodeMeshRigBinding(it) }
         return SceneObject3D(
             id = o.getString("id"),
             name = o.optString("name", "Object ${index + 1}"),
@@ -863,7 +871,9 @@ object ProjectJsonCodec {
             pivotY = o.optDouble("pivotY", 0.0).toFloat(),
             pivotZ = o.optDouble("pivotZ", 0.0).toFloat(),
             isCompoundGroup = o.optBoolean("isCompoundGroup", false),
-            joinedSourceSnapshots = joinedSnapshots
+            joinedSourceSnapshots = joinedSnapshots,
+            armatureData = armatureData,
+            rigBinding = rigBinding
         )
     }
 
@@ -983,4 +993,327 @@ object ProjectJsonCodec {
         lb.get(out)
         return out
     }
+
+    private fun encodeArmatureData(arm: ArmatureData): JSONObject = JSONObject().apply {
+        put("profile", arm.profile.name)
+        put("activeBoneId", arm.activeBoneId ?: JSONObject.NULL)
+        put("selectedBoneIds", JSONArray(arm.selectedBoneIds.toList()))
+        put("displayStyle", arm.displayStyle.name)
+        put("showBoneNames", arm.showBoneNames)
+        put("showBoneAxes", arm.showBoneAxes)
+        put("showRelationshipLines", arm.showRelationshipLines)
+        put("showControlHandles", arm.showControlHandles)
+        put("xRayBones", arm.xRayBones)
+        put("mirrorEditX", arm.mirrorEditX)
+        put("autoAlignRoll", arm.autoAlignRoll)
+        put("snapBonesToSurface", arm.snapBonesToSurface)
+        put("collections", JSONArray(arm.collections))
+        put("targetMeshIds", JSONArray(arm.targetMeshIds))
+        put("isPoseTesting", arm.isPoseTesting)
+        put("bones", JSONArray().apply { arm.bones.forEach { put(encodeBone3D(it)) } })
+        arm.generationReport?.let { rep ->
+            put("generationReport", JSONObject().apply {
+                put("profile", rep.profile.name)
+                put("confidence", rep.confidence.toDouble())
+                put("symmetryScore", rep.symmetryScore.toDouble())
+                put("detectedLandmarks", JSONArray(rep.detectedLandmarks))
+                put("uncertainRegions", JSONArray(rep.uncertainRegions))
+                put("warnings", JSONArray(rep.warnings))
+                put("flaggedBoneIds", JSONArray(rep.flaggedBoneIds))
+                put("suggestedCorrections", JSONArray(rep.suggestedCorrections))
+            })
+        }
+    }
+
+    private fun decodeArmatureData(obj: JSONObject): ArmatureData {
+        val bonesArr = obj.optJSONArray("bones") ?: JSONArray()
+        val bones = List(bonesArr.length()) { i -> decodeBone3D(bonesArr.getJSONObject(i)) }
+        val selArr = obj.optJSONArray("selectedBoneIds") ?: JSONArray()
+        val selected = (0 until selArr.length()).map { selArr.optString(it) }.filter { it.isNotEmpty() }.toSet()
+        val colArr = obj.optJSONArray("collections")
+        val collections = if (colArr != null) (0 until colArr.length()).map { colArr.optString(it) }
+        else listOf("Main Bones", "Limbs IK", "Face", "Twist & Helper", "Mechanical")
+        val tgtArr = obj.optJSONArray("targetMeshIds") ?: JSONArray()
+        val targets = (0 until tgtArr.length()).map { tgtArr.optString(it) }
+        val repObj = obj.optJSONObject("generationReport")
+        val report = repObj?.let { r ->
+            fun arrList(k: String): List<String> {
+                val a = r.optJSONArray(k) ?: return emptyList()
+                return (0 until a.length()).map { a.optString(it) }
+            }
+            SkeletonGenerationReport(
+                profile = enumOrDefault(r.optString("profile"), SkeletonProfile.HUMAN),
+                confidence = r.optDouble("confidence", 0.85).toFloat(),
+                symmetryScore = r.optDouble("symmetryScore", 0.95).toFloat(),
+                detectedLandmarks = arrList("detectedLandmarks"),
+                uncertainRegions = arrList("uncertainRegions"),
+                warnings = arrList("warnings"),
+                flaggedBoneIds = arrList("flaggedBoneIds"),
+                suggestedCorrections = arrList("suggestedCorrections")
+            )
+        }
+        val activeStr = obj.optString("activeBoneId", "")
+        return ArmatureData(
+            profile = enumOrDefault(obj.optString("profile"), SkeletonProfile.HUMAN),
+            bones = bones,
+            activeBoneId = if (activeStr.isNotEmpty() && activeStr != "null") activeStr else null,
+            selectedBoneIds = selected,
+            displayStyle = enumOrDefault(obj.optString("displayStyle"), BoneDisplayStyle.OCTAHEDRAL),
+            showBoneNames = obj.optBoolean("showBoneNames", true),
+            showBoneAxes = obj.optBoolean("showBoneAxes", false),
+            showRelationshipLines = obj.optBoolean("showRelationshipLines", true),
+            showControlHandles = obj.optBoolean("showControlHandles", true),
+            xRayBones = obj.optBoolean("xRayBones", true),
+            mirrorEditX = obj.optBoolean("mirrorEditX", true),
+            autoAlignRoll = obj.optBoolean("autoAlignRoll", true),
+            snapBonesToSurface = obj.optBoolean("snapBonesToSurface", false),
+            collections = collections,
+            generationReport = report,
+            targetMeshIds = targets,
+            isPoseTesting = obj.optBoolean("isPoseTesting", false)
+        )
+    }
+
+    private fun encodeBone3D(b: Bone3D): JSONObject = JSONObject().apply {
+        put("id", b.id)
+        put("name", b.name)
+        put("parentId", b.parentId ?: JSONObject.NULL)
+        put("connectedToParent", b.connectedToParent)
+        put("headX", b.headX.toDouble()); put("headY", b.headY.toDouble()); put("headZ", b.headZ.toDouble())
+        put("tailX", b.tailX.toDouble()); put("tailY", b.tailY.toDouble()); put("tailZ", b.tailZ.toDouble())
+        put("rollDeg", b.rollDeg.toDouble())
+        put("poseLocX", b.poseLocX.toDouble()); put("poseLocY", b.poseLocY.toDouble()); put("poseLocZ", b.poseLocZ.toDouble())
+        put("poseRotX", b.poseRotX.toDouble()); put("poseRotY", b.poseRotY.toDouble()); put("poseRotZ", b.poseRotZ.toDouble())
+        put("poseScaleX", b.poseScaleX.toDouble()); put("poseScaleY", b.poseScaleY.toDouble()); put("poseScaleZ", b.poseScaleZ.toDouble())
+        put("isDeformBone", b.isDeformBone)
+        put("isControlBone", b.isControlBone)
+        put("useIk", b.useIk)
+        put("ikTargetBoneId", b.ikTargetBoneId ?: JSONObject.NULL)
+        put("ikPoleBoneId", b.ikPoleBoneId ?: JSONObject.NULL)
+        put("ikChainLength", b.ikChainLength)
+        put("ikIterations", b.ikIterations)
+        put("ikFkBlend", b.ikFkBlend.toDouble())
+        put("envelopeRadius", b.envelopeRadius.toDouble())
+        put("weightMultiplier", b.weightMultiplier.toDouble())
+        put("twistFactor", b.twistFactor.toDouble())
+        put("isTwistBone", b.isTwistBone)
+        put("bendySegments", b.bendySegments)
+        put("mechanicalJoint", b.mechanicalJoint.name)
+        put("collection", b.collection)
+        put("mirrorBoneId", b.mirrorBoneId ?: JSONObject.NULL)
+        put("isVisible", b.isVisible)
+        put("isLocked", b.isLocked)
+        put("isIsolated", b.isIsolated)
+        put("controlShape", b.controlShape.name)
+        put("controlSize", b.controlSize.toDouble())
+        put("colorArgb", b.colorArgb)
+        put("rotationLimits", JSONObject().apply {
+            put("enabledX", b.rotationLimits.enabledX)
+            put("enabledY", b.rotationLimits.enabledY)
+            put("enabledZ", b.rotationLimits.enabledZ)
+            put("minDegX", b.rotationLimits.minDegX.toDouble())
+            put("maxDegX", b.rotationLimits.maxDegX.toDouble())
+            put("minDegY", b.rotationLimits.minDegY.toDouble())
+            put("maxDegY", b.rotationLimits.maxDegY.toDouble())
+            put("minDegZ", b.rotationLimits.minDegZ.toDouble())
+            put("maxDegZ", b.rotationLimits.maxDegZ.toDouble())
+        })
+        put("constraints", JSONArray().apply {
+            b.constraints.forEach { c ->
+                put(JSONObject().apply {
+                    put("id", c.id)
+                    put("type", c.type.name)
+                    put("enabled", c.enabled)
+                    put("targetArmatureId", c.targetArmatureId ?: JSONObject.NULL)
+                    put("targetBoneId", c.targetBoneId ?: JSONObject.NULL)
+                    put("poleBoneId", c.poleBoneId ?: JSONObject.NULL)
+                    put("chainLength", c.chainLength)
+                    put("influence", c.influence.toDouble())
+                    put("minX", c.minX.toDouble()); put("minY", c.minY.toDouble()); put("minZ", c.minZ.toDouble())
+                    put("maxX", c.maxX.toDouble()); put("maxY", c.maxY.toDouble()); put("maxZ", c.maxZ.toDouble())
+                    put("offsetX", c.offsetX.toDouble()); put("offsetY", c.offsetY.toDouble()); put("offsetZ", c.offsetZ.toDouble())
+                    put("trackAxis", c.trackAxis)
+                })
+            }
+        })
+    }
+
+    private fun decodeBone3D(o: JSONObject): Bone3D {
+        fun optNullable(key: String): String? {
+            val s = o.optString(key, "")
+            return if (s.isNotEmpty() && s != "null") s else null
+        }
+        val limObj = o.optJSONObject("rotationLimits")
+        val limits = limObj?.let { l ->
+            BoneRotationLimits(
+                enabledX = l.optBoolean("enabledX", false),
+                enabledY = l.optBoolean("enabledY", false),
+                enabledZ = l.optBoolean("enabledZ", false),
+                minDegX = l.optDouble("minDegX", -160.0).toFloat(),
+                maxDegX = l.optDouble("maxDegX", 160.0).toFloat(),
+                minDegY = l.optDouble("minDegY", -120.0).toFloat(),
+                maxDegY = l.optDouble("maxDegY", 120.0).toFloat(),
+                minDegZ = l.optDouble("minDegZ", -160.0).toFloat(),
+                maxDegZ = l.optDouble("maxDegZ", 160.0).toFloat()
+            )
+        } ?: BoneRotationLimits()
+        val cArr = o.optJSONArray("constraints") ?: JSONArray()
+        val constraints = List(cArr.length()) { i ->
+            val c = cArr.getJSONObject(i)
+            fun cNullable(k: String): String? {
+                val s = c.optString(k, "")
+                return if (s.isNotEmpty() && s != "null") s else null
+            }
+            BoneConstraint3D(
+                id = c.optString("id", "c_$i"),
+                type = enumOrDefault(c.optString("type"), BoneConstraintType.COPY_ROTATION),
+                enabled = c.optBoolean("enabled", true),
+                targetArmatureId = cNullable("targetArmatureId"),
+                targetBoneId = cNullable("targetBoneId"),
+                poleBoneId = cNullable("poleBoneId"),
+                chainLength = c.optInt("chainLength", 2),
+                influence = c.optDouble("influence", 1.0).toFloat(),
+                minX = c.optDouble("minX", -180.0).toFloat(),
+                minY = c.optDouble("minY", -180.0).toFloat(),
+                minZ = c.optDouble("minZ", -180.0).toFloat(),
+                maxX = c.optDouble("maxX", 180.0).toFloat(),
+                maxY = c.optDouble("maxY", 180.0).toFloat(),
+                maxZ = c.optDouble("maxZ", 180.0).toFloat(),
+                offsetX = c.optDouble("offsetX", 0.0).toFloat(),
+                offsetY = c.optDouble("offsetY", 0.0).toFloat(),
+                offsetZ = c.optDouble("offsetZ", 0.0).toFloat(),
+                trackAxis = c.optString("trackAxis", "Z")
+            )
+        }
+        return Bone3D(
+            id = o.getString("id"),
+            name = o.optString("name", "Bone"),
+            parentId = optNullable("parentId"),
+            connectedToParent = o.optBoolean("connectedToParent", true),
+            headX = o.optDouble("headX", 0.0).toFloat(),
+            headY = o.optDouble("headY", 0.0).toFloat(),
+            headZ = o.optDouble("headZ", 0.0).toFloat(),
+            tailX = o.optDouble("tailX", 0.0).toFloat(),
+            tailY = o.optDouble("tailY", 0.5).toFloat(),
+            tailZ = o.optDouble("tailZ", 0.0).toFloat(),
+            rollDeg = o.optDouble("rollDeg", 0.0).toFloat(),
+            poseLocX = o.optDouble("poseLocX", 0.0).toFloat(),
+            poseLocY = o.optDouble("poseLocY", 0.0).toFloat(),
+            poseLocZ = o.optDouble("poseLocZ", 0.0).toFloat(),
+            poseRotX = o.optDouble("poseRotX", 0.0).toFloat(),
+            poseRotY = o.optDouble("poseRotY", 0.0).toFloat(),
+            poseRotZ = o.optDouble("poseRotZ", 0.0).toFloat(),
+            poseScaleX = o.optDouble("poseScaleX", 1.0).toFloat(),
+            poseScaleY = o.optDouble("poseScaleY", 1.0).toFloat(),
+            poseScaleZ = o.optDouble("poseScaleZ", 1.0).toFloat(),
+            isDeformBone = o.optBoolean("isDeformBone", true),
+            isControlBone = o.optBoolean("isControlBone", false),
+            useIk = o.optBoolean("useIk", false),
+            ikTargetBoneId = optNullable("ikTargetBoneId"),
+            ikPoleBoneId = optNullable("ikPoleBoneId"),
+            ikChainLength = o.optInt("ikChainLength", 2),
+            ikIterations = o.optInt("ikIterations", 12),
+            ikFkBlend = o.optDouble("ikFkBlend", 1.0).toFloat(),
+            envelopeRadius = o.optDouble("envelopeRadius", 0.22).toFloat(),
+            weightMultiplier = o.optDouble("weightMultiplier", 1.0).toFloat(),
+            twistFactor = o.optDouble("twistFactor", 0.0).toFloat(),
+            isTwistBone = o.optBoolean("isTwistBone", false),
+            bendySegments = o.optInt("bendySegments", 1),
+            mechanicalJoint = enumOrDefault(o.optString("mechanicalJoint"), MechanicalJointType.NONE),
+            collection = o.optString("collection", "Main Bones"),
+            mirrorBoneId = optNullable("mirrorBoneId"),
+            isVisible = o.optBoolean("isVisible", true),
+            isLocked = o.optBoolean("isLocked", false),
+            isIsolated = o.optBoolean("isIsolated", false),
+            controlShape = enumOrDefault(o.optString("controlShape"), ControlShapeType.NONE),
+            controlSize = o.optDouble("controlSize", 0.14).toFloat(),
+            colorArgb = o.optLong("colorArgb", 0xFF38BDF8L),
+            rotationLimits = limits,
+            constraints = constraints
+        )
+    }
+
+    private fun encodeMeshRigBinding(rb: MeshRigBinding): JSONObject = JSONObject().apply {
+        put("armatureObjectId", rb.armatureObjectId)
+        put("workflowMode", rb.workflowMode.name)
+        put("skinningMethod", rb.skinningMethod.name)
+        put("rigidAttachedBoneId", rb.rigidAttachedBoneId ?: JSONObject.NULL)
+        put("maxInfluencesPerVertex", rb.maxInfluencesPerVertex)
+        put("weightThreshold", rb.weightThreshold.toDouble())
+        put("preserveVolume", rb.preserveVolume)
+        put("isBound", rb.isBound)
+        rb.restVertices?.let { put("restVerticesB64", floatArrayToBase64(it)) }
+        rb.restNormals?.let { put("restNormalsB64", floatArrayToBase64(it)) }
+        put("vertexGroups", JSONArray().apply {
+            rb.vertexGroups.forEach { vg ->
+                put(JSONObject().apply {
+                    put("boneId", vg.boneId)
+                    put("boneName", vg.boneName)
+                    put("locked", vg.locked)
+                    val sorted = vg.weights.entries.sortedBy { it.key }
+                    val idxArr = IntArray(sorted.size) { sorted[it].key }
+                    val wArr = FloatArray(sorted.size) { sorted[it].value }
+                    put("indicesB64", intArrayToBase64(idxArr))
+                    put("weightsB64", floatArrayToBase64(wArr))
+                })
+            }
+        })
+    }
+
+    private fun decodeMeshRigBinding(o: JSONObject): MeshRigBinding {
+        val rigidStr = o.optString("rigidAttachedBoneId", "")
+        val vgArr = o.optJSONArray("vertexGroups") ?: JSONArray()
+        val groups = List(vgArr.length()) { i ->
+            val vg = vgArr.getJSONObject(i)
+            val idxArr = vg.optString("indicesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToIntArray(it) } ?: IntArray(0)
+            val wArr = vg.optString("weightsB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) } ?: FloatArray(0)
+            val map = LinkedHashMap<Int, Float>(idxArr.size)
+            for (k in 0 until minOf(idxArr.size, wArr.size)) {
+                map[idxArr[k]] = wArr[k]
+            }
+            VertexGroup3D(
+                boneId = vg.getString("boneId"),
+                boneName = vg.optString("boneName", "Bone"),
+                locked = vg.optBoolean("locked", false),
+                weights = map
+            )
+        }
+        val rv = o.optString("restVerticesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
+        val rn = o.optString("restNormalsB64", "").takeIf { it.isNotEmpty() }?.let { base64ToFloatArray(it) }
+        return MeshRigBinding(
+            armatureObjectId = o.optString("armatureObjectId", ""),
+            workflowMode = enumOrDefault(o.optString("workflowMode"), RigWorkflowMode.AUTOMATIC),
+            skinningMethod = enumOrDefault(o.optString("skinningMethod"), SkinningMethod.LINEAR_BLEND),
+            rigidAttachedBoneId = if (rigidStr.isNotEmpty() && rigidStr != "null") rigidStr else null,
+            maxInfluencesPerVertex = o.optInt("maxInfluencesPerVertex", 4),
+            weightThreshold = o.optDouble("weightThreshold", 0.001).toFloat(),
+            preserveVolume = o.optBoolean("preserveVolume", true),
+            isBound = o.optBoolean("isBound", true),
+            vertexGroups = groups,
+            restVertices = rv,
+            restNormals = rn
+        )
+    }
+
+    fun encodeSkeletonTemplateJson(template: SkeletonTemplate): String = JSONObject().apply {
+        put("id", template.id)
+        put("name", template.name)
+        put("profile", template.profile.name)
+        put("description", template.description)
+        put("isBuiltIn", template.isBuiltIn)
+        put("bones", JSONArray().apply { template.bones.forEach { put(encodeBone3D(it)) } })
+    }.toString()
+
+    fun decodeSkeletonTemplateJson(json: String): SkeletonTemplate? = runCatching {
+        val obj = JSONObject(json)
+        val bArr = obj.optJSONArray("bones") ?: JSONArray()
+        SkeletonTemplate(
+            id = obj.getString("id"),
+            name = obj.optString("name", "Custom Template"),
+            profile = enumOrDefault(obj.optString("profile"), SkeletonProfile.CUSTOM),
+            description = obj.optString("description", ""),
+            isBuiltIn = obj.optBoolean("isBuiltIn", false),
+            bones = List(bArr.length()) { decodeBone3D(bArr.getJSONObject(it)) }
+        )
+    }.getOrNull()
 }

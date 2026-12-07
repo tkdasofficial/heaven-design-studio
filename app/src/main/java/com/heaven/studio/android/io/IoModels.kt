@@ -1,6 +1,7 @@
 package com.heaven.studio.android.io
 
 import com.heaven.studio.android.domain.model.ProjectDocument
+import com.heaven.studio.android.domain.model.RigExportCompatibilityReport
 
 enum class IoAssetCategory(val label: String) {
     PROJECT("HEAVEN STUDIO Project"),
@@ -265,7 +266,9 @@ data class UniversalMesh(
     val colors: FloatArray? = null,
     val indices: IntArray,
     val materialIndex: Int = 0,
-    val doubleSided: Boolean = false
+    val doubleSided: Boolean = false,
+    val jointIndices: IntArray? = null,
+    val jointWeights: FloatArray? = null
 ) {
     val vertexCount: Int get() = positions.size / 3
     val triangleCount: Int get() = indices.size / 3
@@ -287,7 +290,11 @@ data class UniversalSkin(
     val id: String,
     val name: String,
     val jointNames: List<String>,
-    val parentJointIndices: List<Int> = emptyList()
+    val parentJointIndices: List<Int> = emptyList(),
+    val jointNodeIds: List<String> = emptyList(),
+    val inverseBindMatrices: FloatArray? = null,
+    val skeletonRootNodeId: String? = null,
+    val constraintsSummary: List<String> = emptyList()
 )
 
 data class UniversalKeyframeTrack(
@@ -479,7 +486,8 @@ data class UniversalExportOutput(
     val primaryFileName: String,
     val primaryBytes: ByteArray,
     val companionFiles: Map<String, ByteArray> = emptyMap(),
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val rigCompatibilityReport: RigExportCompatibilityReport? = null
 ) {
     val requiresBundleZip: Boolean get() = companionFiles.isNotEmpty()
 }

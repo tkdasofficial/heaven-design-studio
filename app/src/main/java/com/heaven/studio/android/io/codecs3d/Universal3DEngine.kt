@@ -1,7 +1,10 @@
 package com.heaven.studio.android.io.codecs3d
 
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
+import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.engine3d.rigging.BoneHierarchySolver
 import com.heaven.studio.android.io.*
 import java.util.UUID
 import kotlin.math.min
@@ -63,7 +66,7 @@ object Universal3DEngine {
         if (!format.canExport || format.category != IoAssetCategory.MODEL_3D) {
             throw IllegalArgumentException("Export to ${format.label} is not supported (${format.capabilitySummary}).")
         }
-        return when (format) {
+        val rawOut = when (format) {
             FileFormatId.GLB -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.GLB, options)
             FileFormatId.GLTF -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.GLTF, options)
             FileFormatId.VRM -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.VRM, options)
@@ -79,6 +82,92 @@ object Universal3DEngine {
             FileFormatId.USD, FileFormatId.USDA -> UsdAndCadInspector.exportUsda(scene, baseName, options)
             FileFormatId.USDZ -> UsdAndCadInspector.exportUsdz(scene, baseName, options)
             else -> throw IllegalArgumentException("Export to ${format.label} is unsupported.")
+        }
+        val hasRig = scene.skins.isNotEmpty() || scene.meshes.any { it.jointWeights != null }
+        val hasConstraints = scene.skins.any { it.constraintsSummary.isNotEmpty() }
+        val compat = inspectRigExportCompatibility(hasRig, scene.meshes.any { it.jointWeights != null }, hasConstraints, format)
+        return rawOut.copy(
+            warnings = (rawOut.warnings + if (hasRig) compat.warnings else emptyList()).distinct(),
+            rigCompatibilityReport = compat
+        )
+    }
+
+    fun inspectRigExportCompatibility(
+        hasSkeleton: Boolean,
+        hasSkinWeights: Boolean,
+        hasConstraintsOrIk: Boolean,
+        format: FileFormatId
+    ): RigExportCompatibilityReport {
+        return when (format) {
+            FileFormatId.HSTUDIO -> RigExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsSkeleton = true,
+                supportsSkinWeights = true,
+                supportsConstraintsNative = true,
+                preservedFeatures = listOf("Full bone hierarchy, head/tail/roll, IK/FK, 9 constraint types, custom control shapes, and LBS/DQS/Rigid weights"),
+                lostOrBakedFeatures = emptyList(),
+                warnings = emptyList(),
+                recommendedAlternatives = emptyList()
+            )
+            FileFormatId.GLB, FileFormatId.GLTF, FileFormatId.VRM -> RigExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsSkeleton = true,
+                supportsSkinWeights = true,
+                supportsConstraintsNative = false,
+                preservedFeatures = buildList {
+                    add("Bone hierarchy, names, transforms, inverseBindMatrices, JOINTS_0 & WEIGHTS_0")
+                    if (format == FileFormatId.VRM) add("VRM humanoid bone table")
+                },
+                lostOrBakedFeatures = if (hasConstraintsOrIk) listOf("Procedural IK/Constraints are baked/excluded by standard glTF 2.0 spec (bone hierarchy & skinning preserved)") else emptyList(),
+                warnings = if (hasSkeleton && hasConstraintsOrIk) listOf("${format.label} exports skeleton hierarchy and skin weights cleanly; runtime IK/constraints remain native to .hstudio.") else emptyList(),
+                recommendedAlternatives = emptyList()
+            )
+            FileFormatId.FBX -> RigExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsSkeleton = true,
+                supportsSkinWeights = true,
+                supportsConstraintsNative = false,
+                preservedFeatures = listOf("LimbNode bone hierarchy, bone names, Skin & Cluster per-vertex weights"),
+                lostOrBakedFeatures = if (hasConstraintsOrIk) listOf("Procedural IK/Constraints are not written as native Maya/Blender FBX constraints") else emptyList(),
+                warnings = if (hasSkeleton && hasConstraintsOrIk) listOf("ASCII FBX preserves LimbNode skeleton & Cluster weights; IK/constraints remain stored in .hstudio.") else emptyList(),
+                recommendedAlternatives = listOf("GLB", "HSTUDIO")
+            )
+            FileFormatId.DAE -> RigExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsSkeleton = true,
+                supportsSkinWeights = true,
+                supportsConstraintsNative = false,
+                preservedFeatures = listOf("COLLADA <node type=\"JOINT\"> hierarchy, INV_BIND_MATRIX, and <vertex_weights>"),
+                lostOrBakedFeatures = if (hasConstraintsOrIk) listOf("IK & runtime bone constraints are omitted by Collada 1.4.1 schema") else emptyList(),
+                warnings = if (hasSkeleton && hasConstraintsOrIk) listOf("Collada DAE preserves joint hierarchy & skin weights; IK solvers remain in .hstudio.") else emptyList(),
+                recommendedAlternatives = listOf("GLB", "FBX")
+            )
+            FileFormatId.USDA, FileFormatId.USDZ, FileFormatId.USD -> RigExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsSkeleton = true,
+                supportsSkinWeights = true,
+                supportsConstraintsNative = false,
+                preservedFeatures = listOf("UsdSkel SkelRoot, Skeleton joints & bindTransforms, primvars:skel:jointIndices/jointWeights"),
+                lostOrBakedFeatures = if (hasConstraintsOrIk) listOf("Dynamic IK/pole targets are excluded by UsdSkel static bind schema") else emptyList(),
+                warnings = if (hasSkeleton && hasConstraintsOrIk) listOf("UsdSkel exports skeleton joints & skin weights; runtime IK constraints remain in .hstudio.") else emptyList(),
+                recommendedAlternatives = listOf("GLB", "FBX")
+            )
+            else -> RigExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsSkeleton = false,
+                supportsSkinWeights = false,
+                supportsConstraintsNative = false,
+                preservedFeatures = listOf("Deformed mesh geometry, normals" + if (format == FileFormatId.OBJ || format == FileFormatId.PLY) ", UVs" else ""),
+                lostOrBakedFeatures = listOf("Skeleton hierarchy, bone transforms, skin weights, and IK constraints are NOT supported by ${format.label} (exported as posed/static mesh)"),
+                warnings = if (hasSkeleton || hasSkinWeights) listOf("${format.label} does not support skeletons or skin weights — pose was baked to static mesh. Export to GLB, GLTF, FBX, DAE, or USDZ to keep rig data.") else emptyList(),
+                recommendedAlternatives = listOf("GLB", "GLTF", "FBX", "DAE", "USDZ")
+            )
         }
     }
 
@@ -100,15 +189,79 @@ object Universal3DEngine {
         val meshIndexToObject = HashMap<Int, SceneObject3D>()
         val objects = ArrayList<SceneObject3D>()
 
-        // Create scene objects preserving node hierarchy when available
+        val skinJointNodeIds = scene.skins.flatMap { it.jointNodeIds }.toSet()
+        val nodeById = scene.nodes.associateBy { it.id }
+
+        // Build Armature Object(s) if scene contains skins
+        val armatureIdBySkinIdx = HashMap<Int, String>()
+        val armatureBonesBySkinIdx = HashMap<Int, List<Bone3D>>()
+        val armatureObjects = ArrayList<SceneObject3D>()
+        scene.skins.forEachIndexed { sIdx, sk ->
+            if (sk.jointNames.isNotEmpty()) {
+                val armId = "arm_imp_$sIdx"
+                armatureIdBySkinIdx[sIdx] = armId
+                val builtBones = reconstructBonesFromSkin(sk, nodeById, centerX, centerY, centerZ, normScale)
+                armatureBonesBySkinIdx[sIdx] = builtBones
+                armatureObjects += SceneObject3D(
+                    id = armId,
+                    name = sk.name.ifBlank { "Imported_Armature_${sIdx + 1}" },
+                    kind = ObjectKind3D.ARMATURE,
+                    armatureData = ArmatureData(
+                        profile = inferProfileFromJointNames(sk.jointNames),
+                        bones = builtBones,
+                        activeBoneId = builtBones.firstOrNull()?.id,
+                        selectedBoneIds = setOfNotNull(builtBones.firstOrNull()?.id),
+                        targetMeshIds = emptyList()
+                    )
+                )
+            }
+        }
+
+        fun buildImportedBinding(um: UniversalMesh, custom: CustomMeshData, skinIdx: Int?): MeshRigBinding? {
+            val sIdx = skinIdx ?: if (scene.skins.isNotEmpty() && um.jointIndices != null && um.jointWeights != null) 0 else null
+            val armId = sIdx?.let { armatureIdBySkinIdx[it] } ?: return null
+            val bones = armatureBonesBySkinIdx[sIdx].orEmpty()
+            if (bones.isEmpty()) return null
+            val ji = um.jointIndices
+            val jw = um.jointWeights
+            val vCount = minOf(um.vertexCount, custom.vertices.size / 3)
+            val groupMaps = bones.associate { it.id to LinkedHashMap<Int, Float>() }
+            if (ji != null && jw != null) {
+                for (v in 0 until vCount) {
+                    for (slot in 0 until 4) {
+                        val bIdx = ji.getOrElse(v * 4 + slot) { -1 }
+                        val w = jw.getOrElse(v * 4 + slot) { 0f }
+                        if (w > 1e-4f && bIdx in bones.indices) {
+                            groupMaps[bones[bIdx].id]?.put(v, w)
+                        }
+                    }
+                }
+            }
+            val groups = bones.mapNotNull { b ->
+                val map = groupMaps[b.id]
+                if (map == null || map.isEmpty()) null else VertexGroup3D(b.id, b.name, weights = map)
+            }
+            return MeshRigBinding(
+                armatureObjectId = armId,
+                workflowMode = RigWorkflowMode.AUTOMATIC,
+                skinningMethod = SkinningMethod.LINEAR_BLEND,
+                isBound = true,
+                vertexGroups = groups,
+                restVertices = custom.vertices.copyOf(),
+                restNormals = custom.normals.copyOf()
+            )
+        }
+
+        // Create scene objects preserving node hierarchy when available (excluding joint nodes already represented inside Armature)
         if (scene.nodes.isNotEmpty() && scene.nodes.any { it.meshIndices.isNotEmpty() }) {
-            scene.nodes.forEachIndexed { nIdx, node ->
+            scene.nodes.forEachIndexed { _, node ->
+                if (node.id in skinJointNodeIds && node.meshIndices.isEmpty()) return@forEachIndexed
                 if (node.meshIndices.isEmpty()) {
                     objects += SceneObject3D(
                         id = node.id,
                         name = node.name,
                         kind = ObjectKind3D.EMPTY,
-                        parentId = node.parentId,
+                        parentId = node.parentId?.takeIf { it !in skinJointNodeIds },
                         transform = Transform3D(
                             node.translation[0] * normScale,
                             node.translation[1] * normScale,
@@ -123,11 +276,12 @@ object Universal3DEngine {
                         val custom = toCustomMeshData(um, scene.sourceFormat, centerX, centerY, centerZ, normScale)
                         val objId = if (subIdx == 0) node.id else "${node.id}_m$meshIdx"
                         val matId = materials.getOrNull(um.materialIndex)?.id ?: materials.first().id
+                        val binding = buildImportedBinding(um, custom, node.skinIndex)
                         val obj = SceneObject3D(
                             id = objId,
                             name = if (node.meshIndices.size > 1) um.name else node.name,
                             kind = ObjectKind3D.MESH,
-                            parentId = node.parentId,
+                            parentId = node.parentId?.takeIf { it !in skinJointNodeIds },
                             materialId = matId,
                             transform = Transform3D(
                                 node.translation[0] * normScale,
@@ -136,7 +290,8 @@ object Universal3DEngine {
                                 node.rotationEulerDeg[0], node.rotationEulerDeg[1], node.rotationEulerDeg[2],
                                 node.scale[0], node.scale[1], node.scale[2]
                             ),
-                            customMesh = custom
+                            customMesh = custom,
+                            rigBinding = binding
                         )
                         objects += obj
                         meshIndexToObject[meshIdx] = obj
@@ -147,14 +302,20 @@ object Universal3DEngine {
             scene.meshes.forEachIndexed { idx, um ->
                 val custom = toCustomMeshData(um, scene.sourceFormat, centerX, centerY, centerZ, normScale)
                 val matId = materials.getOrNull(um.materialIndex)?.id ?: materials.first().id
+                val binding = buildImportedBinding(um, custom, null)
                 objects += SceneObject3D(
                     id = "obj_imp_$idx",
                     name = um.name.ifBlank { "Mesh_${idx + 1}" },
                     kind = ObjectKind3D.MESH,
                     materialId = matId,
-                    customMesh = custom
+                    customMesh = custom,
+                    rigBinding = binding
                 )
             }
+        }
+        armatureObjects.forEach { arm ->
+            val targetIds = objects.filter { it.rigBinding?.armatureObjectId == arm.id }.map { it.id }
+            objects += arm.copy(armatureData = arm.armatureData?.copy(targetMeshIds = targetIds))
         }
 
         // Keyframes from imported animation tracks
@@ -232,9 +393,19 @@ object Universal3DEngine {
             state.objects.filter { it.kind == ObjectKind3D.MESH }
         } else meshObjects
 
+        val armObjects = state.objects.filter { it.kind == ObjectKind3D.ARMATURE && it.armatureData != null }
+        val armSkinIndexByArmId = armObjects.withIndex().associate { (i, a) -> a.id to i }
+        val armJointIndexByArmId = armObjects.associate { a ->
+            val bones = a.armatureData!!.bones
+            a.id to bones.withIndex().associate { (bi, b) -> b.id to bi }
+        }
+
         objectsToBake.forEachIndexed { idx, obj ->
-            val baked = bakeObjectToUniversalMesh(obj, options.applyModifiers, matById[obj.materialId]?.first ?: 0)
+            val rb = obj.rigBinding
+            val jointIndexMap = rb?.armatureObjectId?.let { armJointIndexByArmId[it] }
+            val baked = bakeObjectToUniversalMesh(obj, options.applyModifiers, matById[obj.materialId]?.first ?: 0, jointIndexMap)
             meshes += baked
+            val skinIdx = rb?.armatureObjectId?.let { armSkinIndexByArmId[it] }
             nodes += UniversalNode3D(
                 id = obj.id,
                 name = obj.name,
@@ -242,13 +413,61 @@ object Universal3DEngine {
                 meshIndices = listOf(idx),
                 translation = doubleArrayOf(obj.transform.locX, obj.transform.locY, obj.transform.locZ),
                 rotationEulerDeg = floatArrayOf(obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ),
-                scale = doubleArrayOf(obj.transform.scaleX, obj.transform.scaleY, obj.transform.scaleZ)
+                scale = doubleArrayOf(obj.transform.scaleX, obj.transform.scaleY, obj.transform.scaleZ),
+                skinIndex = skinIdx
+            )
+        }
+
+        // Export ArmatureData as UniversalSkin + Joint UniversalNode3Ds
+        val skins = ArrayList<UniversalSkin>()
+        armObjects.forEachIndexed { armIdx, armObj ->
+            val arm = armObj.armatureData ?: return@forEachIndexed
+            val bones = arm.bones
+            if (bones.isEmpty()) return@forEachIndexed
+            val solved = BoneHierarchySolver.solveArmature(arm, useRestPoseOnly = true)
+            val boneIdxById = bones.withIndex().associate { (i, b) -> b.id to i }
+            val jointNodeIds = ArrayList<String>(bones.size)
+            val parentJointIndices = ArrayList<Int>(bones.size)
+            val ibmFloats = FloatArray(bones.size * 16)
+            val constraintsSummary = ArrayList<String>()
+
+            bones.forEachIndexed { bi, b ->
+                val jNodeId = "joint_${armIdx}_$bi"
+                jointNodeIds += jNodeId
+                val pIdx = b.parentId?.let { boneIdxById[it] } ?: -1
+                parentJointIndices += pIdx
+                val parentBone = b.parentId?.let { pid -> bones.firstOrNull { it.id == pid } }
+                val lx = if (parentBone != null) (b.headX - parentBone.headX).toDouble() else (b.headX + armObj.transform.locX.toFloat()).toDouble()
+                val ly = if (parentBone != null) (b.headY - parentBone.headY).toDouble() else (b.headY + armObj.transform.locY.toFloat()).toDouble()
+                val lz = if (parentBone != null) (b.headZ - parentBone.headZ).toDouble() else (b.headZ + armObj.transform.locZ.toFloat()).toDouble()
+                nodes += UniversalNode3D(
+                    id = jNodeId,
+                    name = b.name,
+                    parentId = if (pIdx >= 0) "joint_${armIdx}_$pIdx" else null,
+                    translation = doubleArrayOf(lx, ly, lz),
+                    extraAttributes = mapOf("isJoint" to "true", "head" to "${b.headX},${b.headY},${b.headZ}", "tail" to "${b.tailX},${b.tailY},${b.tailZ}")
+                )
+                val inv = solved.restInverseMatrices[b.id] ?: Math3D.identity()
+                System.arraycopy(inv, 0, ibmFloats, bi * 16, 16)
+                if (b.useIk) constraintsSummary += "${b.name}:IK"
+                b.constraints.forEach { if (it.enabled) constraintsSummary += "${b.name}:${it.type.name}" }
+            }
+
+            skins += UniversalSkin(
+                id = "skin_${armObj.id}",
+                name = armObj.name,
+                jointNames = bones.map { it.name },
+                parentJointIndices = parentJointIndices,
+                jointNodeIds = jointNodeIds,
+                inverseBindMatrices = ibmFloats,
+                skeletonRootNodeId = jointNodeIds.firstOrNull(),
+                constraintsSummary = constraintsSummary.distinct()
             )
         }
 
         if (meshes.isEmpty()) {
             val fallbackCube = SceneObject3D("fallback", "DefaultCube", ObjectKind3D.MESH, PrimitiveType.CUBE)
-            meshes += bakeObjectToUniversalMesh(fallbackCube, true, 0)
+            meshes += bakeObjectToUniversalMesh(fallbackCube, true, 0, null)
             nodes += UniversalNode3D("fallback", "DefaultCube", meshIndices = listOf(0))
         }
 
@@ -283,23 +502,66 @@ object Universal3DEngine {
             meshes = meshes,
             materials = outMaterials,
             nodes = nodes,
+            skins = skins,
             animations = animations
         )
     }
 
-    private fun bakeObjectToUniversalMesh(obj: SceneObject3D, applyModifiers: Boolean, matIndex: Int): UniversalMesh {
+    private fun bakeObjectToUniversalMesh(
+        obj: SceneObject3D,
+        applyModifiers: Boolean,
+        matIndex: Int,
+        jointIndexByBoneId: Map<String, Int>?
+    ): UniversalMesh {
         val custom = obj.customMesh
+        val rb = obj.rigBinding
         val bakedObj = if (applyModifiers) obj else obj.copy(modifiers = emptyList(), vertexOffsetScale = 0f, taperFactor = 0f)
         val gen = if (custom != null && !applyModifiers) null else PrimitiveMeshGenerator.generateForObject(bakedObj)
 
-        val localVerts = custom?.vertices ?: gen!!.vertices
-        val localNorms = custom?.normals ?: gen!!.normals
+        val localVerts = if (rb != null && jointIndexByBoneId != null && rb.restVertices != null) rb.restVertices
+        else (custom?.vertices ?: gen!!.vertices)
+        val localNorms = if (rb != null && jointIndexByBoneId != null && rb.restNormals != null) rb.restNormals
+        else (custom?.normals ?: gen!!.normals)
         val localCols = custom?.vertexColors ?: gen?.vertexColors
         val localUvs = custom?.uvs
         val idxInt = if (custom != null) {
             IntArray(custom.triangleIndices.size) { i -> custom.triangleIndices[i].toInt() and 0xFFFF }
         } else {
             IntArray(gen!!.triangleIndices.size) { i -> gen.triangleIndices[i].toInt() and 0xFFFF }
+        }
+
+        // Compute JOINT/WEIGHT tuples if rigged
+        val vCount = localVerts.size / 3
+        var jointIndices: IntArray? = null
+        var jointWeights: FloatArray? = null
+        if (rb != null && jointIndexByBoneId != null && rb.isBound && vCount > 0) {
+            val jIdxOut = IntArray(vCount * 4)
+            val jWOut = FloatArray(vCount * 4)
+            if (rb.rigidAttachedBoneId != null) {
+                val ji = jointIndexByBoneId[rb.rigidAttachedBoneId] ?: 0
+                for (v in 0 until vCount) {
+                    jIdxOut[v * 4] = ji
+                    jWOut[v * 4] = 1.0f
+                }
+            } else if (rb.vertexGroups.isNotEmpty()) {
+                val perVert = Array(vCount) { ArrayList<Pair<Int, Float>>(4) }
+                for (vg in rb.vertexGroups) {
+                    val ji = jointIndexByBoneId[vg.boneId] ?: continue
+                    for ((vi, w) in vg.weights) {
+                        if (vi in 0 until vCount && w > 1e-4f) perVert[vi] += ji to w
+                    }
+                }
+                for (v in 0 until vCount) {
+                    val top = perVert[v].sortedByDescending { it.second }.take(4)
+                    val sum = top.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+                    top.forEachIndexed { slot, (ji, w) ->
+                        jIdxOut[v * 4 + slot] = ji
+                        jWOut[v * 4 + slot] = w / sum
+                    }
+                }
+            }
+            jointIndices = jIdxOut
+            jointWeights = jWOut
         }
 
         // Apply object transform into world coordinates for universal compatibility across flat exporters (STL/OBJ/PLY/3DS)
@@ -323,8 +585,82 @@ object Universal3DEngine {
             colors = localCols,
             indices = idxInt,
             materialIndex = matIndex,
-            doubleSided = custom?.doubleSided ?: false
+            doubleSided = custom?.doubleSided ?: false,
+            jointIndices = jointIndices,
+            jointWeights = jointWeights
         )
+    }
+
+    private fun reconstructBonesFromSkin(
+        skin: UniversalSkin,
+        nodeById: Map<String, UniversalNode3D>,
+        cx: Float,
+        cy: Float,
+        cz: Float,
+        scale: Float
+    ): List<Bone3D> {
+        val jc = skin.jointNames.size
+        val worldHeads = Array(jc) { Vec3(0f, 0f, 0f) }
+        val ibm = skin.inverseBindMatrices
+
+        // Compute world heads from node hierarchy OR inverseBindMatrices
+        for (i in 0 until jc) {
+            val node = skin.jointNodeIds.getOrNull(i)?.let { nodeById[it] }
+            val pIdx = skin.parentJointIndices.getOrNull(i) ?: -1
+            if (ibm != null && (i + 1) * 16 <= ibm.size) {
+                val matInv = FloatArray(16) { k -> ibm[i * 16 + k] }
+                val worldM = BoneHierarchySolver.invertMatrix4(matInv)
+                worldHeads[i] = Vec3((worldM[12] - cx) * scale, (worldM[13] - cy) * scale, (worldM[14] - cz) * scale)
+            } else if (node != null) {
+                val pHead = if (pIdx in 0 until i) worldHeads[pIdx] else Vec3(-cx * scale, -cy * scale, -cz * scale)
+                worldHeads[i] = Vec3(
+                    pHead.x + node.translation[0].toFloat() * scale,
+                    pHead.y + node.translation[1].toFloat() * scale,
+                    pHead.z + node.translation[2].toFloat() * scale
+                )
+            } else {
+                worldHeads[i] = Vec3(0f, i * 0.12f, 0f)
+            }
+        }
+
+        val childrenOf = HashMap<Int, MutableList<Int>>()
+        for (i in 0 until jc) {
+            val p = skin.parentJointIndices.getOrNull(i) ?: -1
+            if (p in 0 until jc && p != i) childrenOf.getOrPut(p) { ArrayList() }.add(i)
+        }
+
+        return (0 until jc).map { i ->
+            val pIdx = skin.parentJointIndices.getOrNull(i) ?: -1
+            val h = worldHeads[i]
+            val firstChild = childrenOf[i]?.firstOrNull()
+            val tail = if (firstChild != null && (worldHeads[firstChild] - h).length() > 0.01f) {
+                worldHeads[firstChild]
+            } else if (pIdx in 0 until jc) {
+                val dir = (h - worldHeads[pIdx]).let { if (it.length() > 0.01f) it.normalized() else Vec3(0f, 1f, 0f) }
+                h + dir * 0.16f
+            } else {
+                h + Vec3(0f, 0.2f, 0f)
+            }
+            Bone3D(
+                id = "imp_bone_$i",
+                name = skin.jointNames[i],
+                parentId = if (pIdx in 0 until jc && pIdx != i) "imp_bone_$pIdx" else null,
+                connectedToParent = firstChild != null || pIdx >= 0,
+                headX = h.x, headY = h.y, headZ = h.z,
+                tailX = tail.x, tailY = tail.y, tailZ = tail.z
+            )
+        }
+    }
+
+    private fun inferProfileFromJointNames(names: List<String>): SkeletonProfile {
+        val joined = names.joinToString(" ").lowercase()
+        return when {
+            "wheel" in joined || "chassis" in joined || "steering" in joined -> SkeletonProfile.MECHANICAL
+            "wing" in joined -> SkeletonProfile.CREATURE
+            "front_upper" in joined || "paw" in joined -> SkeletonProfile.QUADRUPED
+            "hips" in joined || "pelvis" in joined -> SkeletonProfile.HUMAN
+            else -> SkeletonProfile.CUSTOM
+        }
     }
 
     private fun toCustomMeshData(

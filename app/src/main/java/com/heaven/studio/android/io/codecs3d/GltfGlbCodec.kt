@@ -108,7 +108,9 @@ object GltfGlbCodec {
             val (bb, strideVal, acc) = readAccessor(accIdx) ?: return null
             val count = acc.intVal("count", 0)
             val ct = acc.intVal("componentType", 5126)
-            val srcComps = when (acc.str("type")) { "SCALAR" -> 1; "VEC2" -> 2; "VEC3" -> 3; "VEC4" -> 4; else -> return null }
+            val srcComps = when (acc.str("type")) {
+                "SCALAR" -> 1; "VEC2" -> 2; "VEC3" -> 3; "VEC4" -> 4; "MAT4" -> 16; else -> return null
+            }
             val cs = compSize(ct)
             val stride = if (strideVal > 0) strideVal else srcComps * cs
             val base = bb.position()
@@ -127,6 +129,35 @@ object GltfGlbCodec {
                         }
                     } else 0f
                     out[i * expectedComps + c] = v
+                }
+            }
+            return out
+        }
+
+        fun readJointInts(accIdx: Int, expectedComps: Int = 4): IntArray? {
+            val (bb, strideVal, acc) = readAccessor(accIdx) ?: return null
+            val count = acc.intVal("count", 0)
+            val ct = acc.intVal("componentType", 5121)
+            val srcComps = when (acc.str("type")) {
+                "SCALAR" -> 1; "VEC2" -> 2; "VEC3" -> 3; "VEC4" -> 4; else -> return null
+            }
+            val cs = compSize(ct)
+            val stride = if (strideVal > 0) strideVal else srcComps * cs
+            val base = bb.position()
+            val out = IntArray(count * expectedComps)
+            for (i in 0 until count) {
+                val p = base + i * stride
+                if (p + expectedComps.coerceAtMost(srcComps) * cs > bb.limit()) break
+                for (c in 0 until expectedComps) {
+                    out[i * expectedComps + c] = if (c < srcComps) {
+                        val cp = p + c * cs
+                        when (ct) {
+                            5121 -> bb.get(cp).toInt() and 0xFF
+                            5123 -> bb.getShort(cp).toInt() and 0xFFFF
+                            5125 -> bb.getInt(cp)
+                            else -> 0
+                        }
+                    } else 0
                 }
             }
             return out
@@ -228,11 +259,13 @@ object GltfGlbCodec {
                 val norm = attrs.intVal("NORMAL", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
                 val uv = attrs.intVal("TEXCOORD_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 2) }
                 val col = attrs.intVal("COLOR_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
+                val joints0 = attrs.intVal("JOINTS_0", -1).takeIf { it >= 0 }?.let { readJointInts(it, 4) }
+                val weights0 = attrs.intVal("WEIGHTS_0", -1).takeIf { it >= 0 }?.let { readFloats(it, 4) }
                 val idx = prim.num("indices")?.toInt()?.let { readIndices(it, pos.size / 3) } ?: IntArray(pos.size / 3) { it }
                 val matIdx = prim.intVal("material", 0).coerceAtLeast(0)
                 val ds = materials.getOrNull(matIdx)?.doubleSided ?: false
                 val subName = if (prims.size > 1) "${mName}_$pIdx" else mName
-                outMeshes += UniversalMesh("mesh_${outMeshes.size}", subName, pos, norm, uv, col, idx, matIdx, ds)
+                outMeshes += UniversalMesh("mesh_${outMeshes.size}", subName, pos, norm, uv, col, idx, matIdx, ds, joints0, weights0)
             }
         }
 
@@ -275,8 +308,26 @@ object GltfGlbCodec {
 
         // Skins
         val skins = ((root.arr("skins") as? List<Map<String, Any?>>).orEmpty()).mapIndexed { sIdx, sk ->
-            val joints = (sk.arr("joints") as? List<Number>)?.map { j -> nodesJson.getOrNull(j.toInt())?.str("name") ?: "Joint_${j.toInt()}" }.orEmpty()
-            UniversalSkin("skin_$sIdx", sk.str("name") ?: "Skin_$sIdx", joints)
+            val jointIndicesList = (sk.arr("joints") as? List<Number>)?.map { it.toInt() }.orEmpty()
+            val joints = jointIndicesList.map { j -> nodesJson.getOrNull(j)?.str("name") ?: "Joint_$j" }
+            val nodeIdxToJointIdx = jointIndicesList.withIndex().associate { (ji, ni) -> ni to ji }
+            val parentJointIndices = jointIndicesList.map { ni ->
+                val pNode = parentOf[ni]
+                if (pNode != null) nodeIdxToJointIdx[pNode] ?: -1 else -1
+            }
+            val jointNodeIds = jointIndicesList.map { "node_$it" }
+            val ibmAcc = sk.num("inverseBindMatrices")?.toInt()
+            val ibmFloats = ibmAcc?.let { readFloats(it, 16) }
+            val skelRootId = sk.num("skeleton")?.toInt()?.let { "node_$it" }
+            UniversalSkin(
+                id = "skin_$sIdx",
+                name = sk.str("name") ?: "Skin_$sIdx",
+                jointNames = joints,
+                parentJointIndices = parentJointIndices,
+                jointNodeIds = jointNodeIds,
+                inverseBindMatrices = ibmFloats,
+                skeletonRootNodeId = skelRootId
+            )
         }
 
         // Animations
@@ -374,6 +425,17 @@ object GltfGlbCodec {
                 attrs["COLOR_0"] = accessors.size
                 accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC3")
             }
+            mesh.jointIndices?.takeIf { it.size == vCount * 4 }?.let { jIdx ->
+                val shorts = ShortArray(jIdx.size) { k -> jIdx[k].coerceIn(0, 65535).toShort() }
+                val bv = appendBytes(shortsToLeBytes(shorts), 34962)
+                attrs["JOINTS_0"] = accessors.size
+                accessors += mapOf("bufferView" to bv, "componentType" to 5123, "count" to vCount, "type" to "VEC4")
+            }
+            mesh.jointWeights?.takeIf { it.size == vCount * 4 }?.let { jW ->
+                val bv = appendBytes(floatsToLeBytes(jW), 34962)
+                attrs["WEIGHTS_0"] = accessors.size
+                accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to vCount, "type" to "VEC4")
+            }
 
             val idxBv = appendBytes(intsToLeBytes(mesh.indices), 34963)
             val idxAcc = accessors.size
@@ -402,25 +464,106 @@ object GltfGlbCodec {
             }
         } else emptyList()
 
-        val gltfNodes = gltfMeshes.indices.map { i -> mapOf("name" to (scene.meshes[i].name), "mesh" to i) }
+        // Build complete node hierarchy: meshes + joint/armature nodes if skins are present
+        val gltfNodes = ArrayList<MutableMap<String, Any?>>()
+        val childrenOfNode = HashMap<Int, MutableList<Int>>()
+        val nodeIdToGltfIdx = HashMap<String, Int>()
+        val rootNodeIndices = ArrayList<Int>()
+
+        if (scene.nodes.isNotEmpty()) {
+            scene.nodes.forEachIndexed { nIdx, n ->
+                nodeIdToGltfIdx[n.id] = nIdx
+            }
+            scene.nodes.forEachIndexed { nIdx, n ->
+                val pIdx = n.parentId?.let { nodeIdToGltfIdx[it] }
+                if (pIdx != null) {
+                    childrenOfNode.getOrPut(pIdx) { ArrayList() }.add(nIdx)
+                } else {
+                    rootNodeIndices += nIdx
+                }
+            }
+            scene.nodes.forEachIndexed { nIdx, n ->
+                val m = LinkedHashMap<String, Any?>()
+                m["name"] = n.name
+                n.meshIndices.firstOrNull()?.takeIf { it in gltfMeshes.indices }?.let { m["mesh"] = it }
+                n.skinIndex?.takeIf { it in scene.skins.indices }?.let { m["skin"] = it }
+                if (n.translation.any { abs(it) > 1e-6 }) {
+                    m["translation"] = listOf(n.translation[0].toFloat(), n.translation[1].toFloat(), n.translation[2].toFloat())
+                }
+                if (n.rotationEulerDeg.any { abs(it) > 1e-4f }) {
+                    m["rotation"] = eulerDegToQuat(n.rotationEulerDeg[0], n.rotationEulerDeg[1], n.rotationEulerDeg[2]).toList()
+                }
+                if (n.scale.any { abs(it - 1.0) > 1e-5 }) {
+                    m["scale"] = listOf(n.scale[0].toFloat(), n.scale[1].toFloat(), n.scale[2].toFloat())
+                }
+                childrenOfNode[nIdx]?.takeIf { it.isNotEmpty() }?.let { m["children"] = it }
+                gltfNodes += m
+            }
+        } else {
+            gltfMeshes.indices.forEach { i ->
+                gltfNodes += mutableMapOf("name" to scene.meshes[i].name, "mesh" to i)
+                rootNodeIndices += i
+            }
+        }
+
+        // Emit glTF skins array when present
+        val gltfSkins = ArrayList<Map<String, Any?>>()
+        if (scene.skins.isNotEmpty()) {
+            scene.skins.forEach { sk ->
+                val jointNodeIndices = if (sk.jointNodeIds.isNotEmpty()) {
+                    sk.jointNodeIds.mapNotNull { nodeIdToGltfIdx[it] }
+                } else {
+                    sk.jointNames.mapNotNull { jName ->
+                        scene.nodes.indexOfFirst { it.name == jName }.takeIf { it >= 0 }
+                    }
+                }
+                if (jointNodeIndices.isNotEmpty()) {
+                    val skinMap = LinkedHashMap<String, Any?>()
+                    skinMap["name"] = sk.name
+                    skinMap["joints"] = jointNodeIndices
+                    sk.skeletonRootNodeId?.let { nodeIdToGltfIdx[it] }?.let { skinMap["skeleton"] = it }
+                    val ibm = sk.inverseBindMatrices?.takeIf { it.size == jointNodeIndices.size * 16 }
+                    if (ibm != null) {
+                        val bv = appendBytes(floatsToLeBytes(ibm))
+                        val accIdx = accessors.size
+                        accessors += mapOf("bufferView" to bv, "componentType" to 5126, "count" to jointNodeIndices.size, "type" to "MAT4")
+                        skinMap["inverseBindMatrices"] = accIdx
+                    }
+                    gltfSkins += skinMap
+                }
+            }
+        }
+
         val binRaw = binStream.toByteArray()
 
         val root = LinkedHashMap<String, Any?>()
         root["asset"] = mapOf("version" to "2.0", "generator" to "HEAVEN STUDIO Universal I/O")
         root["scene"] = 0
-        root["scenes"] = listOf(mapOf("nodes" to gltfNodes.indices.toList()))
+        root["scenes"] = listOf(mapOf("nodes" to rootNodeIndices.ifEmpty { gltfNodes.indices.toList() }))
         root["nodes"] = gltfNodes
         root["meshes"] = gltfMeshes
+        if (gltfSkins.isNotEmpty()) root["skins"] = gltfSkins
         if (gltfMaterials.isNotEmpty()) root["materials"] = gltfMaterials
         root["bufferViews"] = bufferViews
         root["accessors"] = accessors
 
         if (targetFormat == FileFormatId.VRM) {
+            val humanBones = ArrayList<Map<String, Any?>>()
+            scene.skins.firstOrNull()?.let { sk ->
+                sk.jointNames.forEachIndexed { ji, jName ->
+                    val nodeIdx = sk.jointNodeIds.getOrNull(ji)?.let { nodeIdToGltfIdx[it] } ?: return@forEachIndexed
+                    val vrmBone = mapJointNameToVrmBone(jName)
+                    if (vrmBone != null) {
+                        humanBones += mapOf("bone" to vrmBone, "node" to nodeIdx, "useDefaultValues" to true)
+                    }
+                }
+            }
             root["extensionsUsed"] = listOf("VRM")
             root["extensions"] = mapOf(
                 "VRM" to mapOf(
                     "exporterVersion" to "HEAVEN STUDIO 1.0",
-                    "meta" to mapOf("title" to cleanBase, "author" to "HEAVEN STUDIO")
+                    "meta" to mapOf("title" to cleanBase, "author" to "HEAVEN STUDIO"),
+                    "humanoid" to mapOf("humanBones" to humanBones)
                 )
             )
         }
@@ -453,6 +596,51 @@ object GltfGlbCodec {
 
         val ext = if (targetFormat == FileFormatId.VRM) "vrm" else "glb"
         return UniversalExportOutput(targetFormat, "$cleanBase.$ext", glb.array())
+    }
+
+    private fun shortsToLeBytes(arr: ShortArray): ByteArray {
+        val bb = ByteBuffer.allocate(arr.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        bb.asShortBuffer().put(arr)
+        return bb.array()
+    }
+
+    private fun eulerDegToQuat(rxDeg: Float, ryDeg: Float, rzDeg: Float): FloatArray {
+        val hx = Math.toRadians(rxDeg.toDouble()) * 0.5
+        val hy = Math.toRadians(ryDeg.toDouble()) * 0.5
+        val hz = Math.toRadians(rzDeg.toDouble()) * 0.5
+        val cx = cos(hx); val sx = sin(hx)
+        val cy = cos(hy); val sy = sin(hy)
+        val cz = cos(hz); val sz = sin(hz)
+        val qw = (cx * cy * cz + sx * sy * sz).toFloat()
+        val qx = (sx * cy * cz - cx * sy * sz).toFloat()
+        val qy = (cx * sy * cz + sx * cy * sz).toFloat()
+        val qz = (cx * cy * sz - sx * sy * cz).toFloat()
+        return floatArrayOf(qx, qy, qz, qw)
+    }
+
+    private fun mapJointNameToVrmBone(name: String): String? {
+        val l = name.lowercase()
+        return when {
+            l == "hips" || l == "pelvis" -> "hips"
+            "spine" in l -> "spine"
+            "chest" in l -> "chest"
+            "neck" in l -> "neck"
+            "head" in l -> "head"
+            "jaw" in l -> "jaw"
+            "upper_arm.l" in l || l == "leftupperarm" -> "leftUpperArm"
+            "forearm.l" in l || l == "leftlowerarm" -> "leftLowerArm"
+            "hand.l" in l || l == "lefthand" -> "leftHand"
+            "upper_arm.r" in l || l == "rightupperarm" -> "rightUpperArm"
+            "forearm.r" in l || l == "rightlowerarm" -> "rightLowerArm"
+            "hand.r" in l || l == "righthand" -> "rightHand"
+            "thigh.l" in l || l == "leftupperleg" -> "leftUpperLeg"
+            "shin.l" in l || l == "leftlowerleg" -> "leftLowerLeg"
+            "foot.l" in l || l == "leftfoot" -> "leftFoot"
+            "thigh.r" in l || l == "rightupperleg" -> "rightUpperLeg"
+            "shin.r" in l || l == "rightlowerleg" -> "rightLowerLeg"
+            "foot.r" in l || l == "rightfoot" -> "rightFoot"
+            else -> null
+        }
     }
 
     private fun floatsToLeBytes(arr: FloatArray): ByteArray {

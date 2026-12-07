@@ -451,6 +451,48 @@ fun ExportDialog(
                                 if (doc.metadata.type.is3D && doc.state3D.objects.isEmpty()) {
                                     Text("Note: 3D scene has 0 objects (will emit default fallback geometry).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                if (doc.metadata.type.is3D) {
+                                    val rigFormatId = when (fmt.id) {
+                                        "glb", "gltf_anim" -> com.heaven.studio.android.io.FileFormatId.GLB
+                                        "gltf" -> com.heaven.studio.android.io.FileFormatId.GLTF
+                                        "vrm" -> com.heaven.studio.android.io.FileFormatId.VRM
+                                        "fbx", "fbx_anim" -> com.heaven.studio.android.io.FileFormatId.FBX
+                                        "dae" -> com.heaven.studio.android.io.FileFormatId.DAE
+                                        "usda" -> com.heaven.studio.android.io.FileFormatId.USDA
+                                        "usdz" -> com.heaven.studio.android.io.FileFormatId.USDZ
+                                        "obj" -> com.heaven.studio.android.io.FileFormatId.OBJ
+                                        "stl" -> com.heaven.studio.android.io.FileFormatId.STL
+                                        "ply" -> com.heaven.studio.android.io.FileFormatId.PLY
+                                        "3ds" -> com.heaven.studio.android.io.FileFormatId.FMT_3DS
+                                        "x3d" -> com.heaven.studio.android.io.FileFormatId.X3D
+                                        "amf" -> com.heaven.studio.android.io.FileFormatId.AMF
+                                        "3mf" -> com.heaven.studio.android.io.FileFormatId.FMT_3MF
+                                        "hstudio", "json" -> com.heaven.studio.android.io.FileFormatId.HSTUDIO
+                                        else -> null
+                                    }
+                                    val hasRig = doc.state3D.objects.any { it.kind == ObjectKind3D.ARMATURE || it.rigBinding != null }
+                                    if (hasRig && rigFormatId != null) {
+                                        val rigReport = remember(rigFormatId, doc.state3D.objects) {
+                                            com.heaven.studio.android.io.codecs3d.Universal3DEngine.inspectRigExportCompatibility(rigFormatId, doc.state3D)
+                                        }
+                                        HorizontalDivider()
+                                        Text(
+                                            text = if (rigReport.supportsSkeleton && rigReport.supportsSkinWeights) {
+                                                "Rigging Export: Skeleton + Skin Weights Preserved (${rigReport.formatLabel})"
+                                            } else {
+                                                "Rigging Warning: ${rigReport.formatLabel} is a static mesh format"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (rigReport.supportsSkeleton) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+                                        )
+                                        rigReport.warnings.forEach { warn ->
+                                            Text("• $warn", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                        }
+                                        if (rigReport.preservedFeatures.isNotEmpty()) {
+                                            Text("Preserved: ${rigReport.preservedFeatures.joinToString()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
                             }
                         }
 

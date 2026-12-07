@@ -4,6 +4,8 @@ enum class Mode3D(val label: String) {
     OBJECT("Object"),
     EDIT("Edit"),
     SCULPT("Sculpt"),
+    SKELETON("Skeleton"),
+    RIGGING("Rigging"),
     ANIMATE("Animate")
 }
 
@@ -51,6 +53,10 @@ enum class LeftPanelPage3D(val title: String) {
     SCULPTING("Sculpting"),
     MODIFIERS("Modifiers"),
     RETOPOLOGY_CLEANUP("Retopology & Cleanup"),
+    SKELETON_STUDIO("Skeleton & Bones"),
+    RIGGING_STUDIO("Rigging & Weights"),
+    IK_CONSTRAINTS_STUDIO("IK / FK & Constraints"),
+    RIG_VALIDATION_POSE("Validation & Pose Test"),
     OBJECT_ORGANIZATION("Organization")
 }
 
@@ -61,6 +67,7 @@ enum class RightPanelPage3D(val title: String) {
     GEOMETRY("Geometry Properties"),
     MATERIAL("Material Properties"),
     MODIFIER_SETTINGS("Modifier Settings"),
+    BONE_RIG_PROPERTIES("Bone & Rig Properties"),
     VISIBILITY("Visibility & Lock"),
     RENDER_VIEWPORT("Render & Viewport"),
     ANIMATION("Animation Timeline"),
@@ -179,7 +186,8 @@ enum class ObjectKind3D(val label: String) {
     LIGHT("Light"),
     CAMERA("Camera"),
     EMPTY("Empty / Group"),
-    CURVE("Curve")
+    CURVE("Curve"),
+    ARMATURE("Skeleton")
 }
 
 enum class CurveSplineType(val label: String) {
@@ -394,7 +402,9 @@ data class SceneObject3D(
     val pivotY: Float = 0f,
     val pivotZ: Float = 0f,
     val isCompoundGroup: Boolean = false,
-    val joinedSourceSnapshots: List<String> = emptyList()
+    val joinedSourceSnapshots: List<String> = emptyList(),
+    val armatureData: ArmatureData? = null,
+    val rigBinding: MeshRigBinding? = null
 )
 
 enum class EditSelectionMode(val label: String) {

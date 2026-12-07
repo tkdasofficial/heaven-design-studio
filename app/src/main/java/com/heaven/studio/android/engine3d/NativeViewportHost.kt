@@ -224,6 +224,12 @@ class NativeViewportHost(
             effectiveScene.copy(objects = effectiveScene.objects.filter { it.id in curState.isolatedObjectIds })
         } else effectiveScene
 
+        com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry.syncScene(
+            objects = effectiveScene.objects,
+            showWeightHeatmap = curState.showWeightHeatmap,
+            activeWeightBoneId = curState.activeWeightBoneId
+        )
+
         val w = surfaceWidth.coerceAtLeast(1)
         val h = surfaceHeight.coerceAtLeast(1)
         val aspect = (w.toFloat() / h.toFloat()).coerceAtLeast(0.1f)
@@ -325,7 +331,8 @@ class NativeViewportHost(
             val isSelected = instances.firstOrNull()?.isSelected == true
             val isMesh = proto.kind == ObjectKind3D.MESH || proto.kind == ObjectKind3D.CURVE
             val matSlot = proto.materialId?.let { materialLookupScratch[it] }
-            val hasVertexColors = proto.customMesh?.vertexColors != null
+            val hasVertexColors = proto.customMesh?.vertexColors != null ||
+                (com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry.showWeightHeatmap && proto.rigBinding != null)
 
             val drawTris = isMesh && displayMode != ViewportDisplayMode.WIREFRAME
             val matAlpha = (matSlot?.alpha ?: 1.0f).coerceIn(0.05f, 1.0f)

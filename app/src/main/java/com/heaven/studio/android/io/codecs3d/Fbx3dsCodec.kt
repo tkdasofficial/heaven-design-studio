@@ -244,11 +244,116 @@ object Fbx3dsCodec {
             }
             searchPos = blockEnd
         }
-        val nodes = meshes.mapIndexed { idx, m ->
-            UniversalNode3D(id = "fbx_node_$idx", name = m.name, meshIndices = listOf(idx))
+        // Parse joint LimbNodes and Skin Clusters if present
+        val limbRegex = Regex("""Model:\s*(\d+),\s*"Model::([^"]+)",\s*"LimbNode"\s*\{""")
+        val limbMatches = limbRegex.findAll(text).toList()
+        val connRegex = Regex("""C:\s*"OO"\s*,\s*(\d+)\s*,\s*(\d+)""")
+        val childToParent = HashMap<Long, Long>()
+        for (cm in connRegex.findAll(text)) {
+            val child = cm.groupValues[1].toLongOrNull() ?: continue
+            val parent = cm.groupValues[2].toLongOrNull() ?: continue
+            childToParent[child] = parent
         }
-        val sceneName = meshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName)
-        return UniversalScene3D(FileFormatId.FBX, sceneName, meshes, nodes = nodes, metadata = mapOf("variant" to "ASCII"))
+
+        val limbIds = limbMatches.mapNotNull { m ->
+            val id = m.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+            id to m.groupValues[2]
+        }
+        val jointNodes = ArrayList<UniversalNode3D>()
+        val fbxIdToNodeId = HashMap<Long, String>()
+        limbIds.forEachIndexed { idx, (id, _) -> fbxIdToNodeId[id] = "fbx_joint_$idx" }
+
+        limbIds.forEachIndexed { idx, (id, jName) ->
+            val parentFbx = childToParent[id]
+            val parentNode = parentFbx?.let { fbxIdToNodeId[it] }
+            val startIdx = limbMatches[idx].range.first
+            val endIdx = findMatchingBrace(text, text.indexOf('{', startIdx)) ?: (startIdx + 200)
+            val block = text.substring(startIdx, minOf(endIdx, text.length))
+            val lclTrans = Regex("""Lcl Translation[^,]*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)""").find(block)
+            val tx = lclTrans?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: 0.0
+            val ty = lclTrans?.groupValues?.getOrNull(2)?.toDoubleOrNull() ?: 0.0
+            val tz = lclTrans?.groupValues?.getOrNull(3)?.toDoubleOrNull() ?: 0.0
+            jointNodes += UniversalNode3D(
+                id = fbxIdToNodeId[id]!!,
+                name = jName,
+                parentId = parentNode,
+                translation = doubleArrayOf(tx, ty, tz),
+                extraAttributes = mapOf("isJoint" to "true")
+            )
+        }
+
+        // Parse Cluster vertex weights
+        val clusterRegex = Regex("""Deformer:\s*(\d+),\s*"SubDeformer::([^"]+)",\s*"Cluster"\s*\{""")
+        val clusterList = clusterRegex.findAll(text).toList()
+        val skins = ArrayList<UniversalSkin>()
+        val finalMeshes = meshes.toMutableList()
+        if (limbIds.isNotEmpty() || clusterList.isNotEmpty()) {
+            val limbIdSet = limbIds.map { it.first }.toSet()
+            val limbIndexById = limbIds.withIndex().associate { (i, p) -> p.first to i }
+            val limbNameToIndex = limbIds.withIndex().associate { (i, p) -> p.second to i }
+            val jointNames = limbIds.map { it.second }.ifEmpty { clusterList.map { it.groupValues[2].removePrefix("Cluster_") } }
+            val parentJointIndices = limbIds.map { (id, _) ->
+                val p = childToParent[id]
+                if (p != null && p in limbIdSet) limbIndexById[p] ?: -1 else -1
+            }
+
+            if (finalMeshes.isNotEmpty() && clusterList.isNotEmpty()) {
+                val primary = finalMeshes[0]
+                val vCount = primary.vertexCount
+                val perVert = Array(vCount) { ArrayList<Pair<Int, Float>>(4) }
+                clusterList.forEachIndexed { cIdx, cm ->
+                    val cBlockEnd = findMatchingBrace(text, text.indexOf('{', cm.range.first)) ?: cm.range.last
+                    val cBlock = text.substring(cm.range.first, minOf(cBlockEnd, text.length))
+                    val cVerts = extractFbxArrayBlock(cBlock, "Indexes:")?.let { parseInts(it) } ?: IntArray(0)
+                    val cWeights = extractFbxArrayBlock(cBlock, "Weights:")?.let { parseDoubleFloats(it) } ?: FloatArray(0)
+                    val rawName = cm.groupValues[2].removePrefix("Cluster_")
+                    val jIdx = limbNameToIndex[rawName] ?: cIdx.coerceAtMost((jointNames.size - 1).coerceAtLeast(0))
+                    for (k in 0 until minOf(cVerts.size, cWeights.size)) {
+                        val vi = cVerts[k]
+                        if (vi in 0 until vCount && cWeights[k] > 1e-4f) {
+                            perVert[vi] += jIdx to cWeights[k]
+                        }
+                    }
+                }
+                val jIndices = IntArray(vCount * 4)
+                val jWeights = FloatArray(vCount * 4)
+                for (v in 0 until vCount) {
+                    val top = perVert[v].sortedByDescending { it.second }.take(4)
+                    val sum = top.sumOf { it.second.toDouble() }.toFloat().coerceAtLeast(1e-6f)
+                    top.forEachIndexed { slot, (ji, w) ->
+                        jIndices[v * 4 + slot] = ji
+                        jWeights[v * 4 + slot] = w / sum
+                    }
+                }
+                finalMeshes[0] = primary.copy(jointIndices = jIndices, jointWeights = jWeights)
+            }
+
+            skins += UniversalSkin(
+                id = "fbx_skin_0",
+                name = "FBXSkin",
+                jointNames = jointNames,
+                parentJointIndices = parentJointIndices,
+                jointNodeIds = limbIds.indices.map { "fbx_joint_$it" }
+            )
+        }
+
+        val meshNodes = finalMeshes.mapIndexed { idx, m ->
+            UniversalNode3D(
+                id = "fbx_node_$idx",
+                name = m.name,
+                meshIndices = listOf(idx),
+                skinIndex = if (idx == 0 && skins.isNotEmpty()) 0 else null
+            )
+        }
+        val sceneName = finalMeshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName)
+        return UniversalScene3D(
+            FileFormatId.FBX,
+            sceneName,
+            finalMeshes,
+            nodes = meshNodes + jointNodes,
+            skins = skins,
+            metadata = mapOf("variant" to "ASCII")
+        )
     }
 
     private fun parseBinaryFbx(bytes: ByteArray, fileName: String): UniversalScene3D {
@@ -410,6 +515,65 @@ object Fbx3dsCodec {
             connections.appendLine("""  C: "OO",$geomId,$modelId""")
             connections.appendLine("""  C: "OO",$modelId,0""")
         }
+
+        // Export skeleton LimbNodes + Deformer Skin/Clusters
+        val primarySkin = scene.skins.firstOrNull()
+        val jointModelIds = HashMap<Int, Long>()
+        if (primarySkin != null && primarySkin.jointNames.isNotEmpty()) {
+            val skinId = 500_000L
+            val nodeById = scene.nodes.associateBy { it.id }
+            primarySkin.jointNames.forEachIndexed { ji, jName ->
+                val limbId = 300_000L + ji * 10L
+                val attrId = 350_000L + ji * 10L
+                jointModelIds[ji] = limbId
+                val node = primarySkin.jointNodeIds.getOrNull(ji)?.let { nodeById[it] }
+                val tx = (node?.translation?.getOrNull(0) ?: 0.0) * options.scaleFactor
+                val ty = (node?.translation?.getOrNull(1) ?: 0.0) * options.scaleFactor
+                val tz = (node?.translation?.getOrNull(2) ?: 0.0) * options.scaleFactor
+                sb.appendLine("""  NodeAttribute: $attrId, "NodeAttribute::$jName", "LimbNode" { TypeFlags: "Skeleton" }""")
+                sb.appendLine("""  Model: $limbId, "Model::$jName", "LimbNode" { Version: 232 Properties70: { P: "Lcl Translation", "Lcl Translation", "", "A", $tx,$ty,$tz } }""")
+                connections.appendLine("""  C: "OO",$attrId,$limbId""")
+                val pJi = primarySkin.parentJointIndices.getOrNull(ji) ?: -1
+                val parentFbx = if (pJi >= 0) (300_000L + pJi * 10L) else 0L
+                connections.appendLine("""  C: "OO",$limbId,$parentFbx""")
+            }
+
+            if (scene.meshes.isNotEmpty()) {
+                sb.appendLine("""  Deformer: $skinId, "Deformer::${primarySkin.name}", "Skin" { Version: 101 Link_DeformAcuracy: 50 }""")
+                connections.appendLine("""  C: "OO",$skinId,100000""")
+                val primaryMesh = scene.meshes[0]
+                val vCount = primaryMesh.vertexCount
+                val jIndices = primaryMesh.jointIndices
+                val jWeights = primaryMesh.jointWeights
+                primarySkin.jointNames.forEachIndexed { ji, jName ->
+                    val clusterId = 600_000L + ji * 10L
+                    val vertIdxList = ArrayList<Int>()
+                    val vertWeightList = ArrayList<Float>()
+                    if (jIndices != null && jWeights != null) {
+                        for (v in 0 until vCount) {
+                            for (slot in 0 until 4) {
+                                if (jIndices[v * 4 + slot] == ji && jWeights[v * 4 + slot] > 1e-4f) {
+                                    vertIdxList += v
+                                    vertWeightList += jWeights[v * 4 + slot]
+                                }
+                            }
+                        }
+                    }
+                    sb.appendLine("""  Deformer: $clusterId, "SubDeformer::Cluster_$jName", "Cluster" {""")
+                    if (vertIdxList.isNotEmpty()) {
+                        sb.appendLine("""    Indexes: *${vertIdxList.size} { a: ${vertIdxList.joinToString(",")} }""")
+                        sb.appendLine("""    Weights: *${vertWeightList.size} { a: ${vertWeightList.joinToString(",")} }""")
+                    }
+                    sb.appendLine("""    TransformLink: *16 { a: 1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1 }""")
+                    sb.appendLine("  }")
+                    connections.appendLine("""  C: "OO",$clusterId,$skinId""")
+                    jointModelIds[ji]?.let { limbId ->
+                        connections.appendLine("""  C: "OO",$limbId,$clusterId""")
+                    }
+                }
+            }
+        }
+
         sb.appendLine("}")
         sb.appendLine("Connections:  {\n$connections}")
         return UniversalExportOutput(FileFormatId.FBX, "$cleanBase.fbx", sb.toString().toByteArray(Charsets.UTF_8))

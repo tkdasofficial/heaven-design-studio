@@ -147,6 +147,10 @@ internal fun LeftPanelContainer3D(
                         LeftPanelPage3D.SCULPTING -> LeftSculptingPage3D(ui3D, primarySelected, viewModel)
                         LeftPanelPage3D.MODIFIERS -> LeftModifiersPage3D(primarySelected, viewModel)
                         LeftPanelPage3D.RETOPOLOGY_CLEANUP -> LeftRetopologyCleanupPage3D(primarySelected, viewModel)
+                        LeftPanelPage3D.SKELETON_STUDIO -> LeftSkeletonStudioPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.RIGGING_STUDIO -> LeftRiggingStudioPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.IK_CONSTRAINTS_STUDIO -> LeftIkConstraintsStudioPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.RIG_VALIDATION_POSE -> LeftRigValidationPosePage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(ui3D, selectedObjects, viewModel, onRequestDeleteConfirm)
                     }
                 }
@@ -267,6 +271,46 @@ private fun LeftMainMenu3D(
             testTag = "left_cat_retopology",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.RETOPOLOGY_CLEANUP) }
         )
+        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
+        val boneTotal = scene.objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE }?.armatureData?.bones?.size
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Accessibility,
+            title = "Skeleton & Bones",
+            trailingCount = boneTotal?.let { "$it" },
+            testTag = "left_cat_skeleton_studio",
+            onClick = {
+                viewModel.set3DMode(Mode3D.SKELETON)
+                viewModel.navigateLeft3D(LeftPanelPage3D.SKELETON_STUDIO)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Brush,
+            title = "Rigging & Weights",
+            testTag = "left_cat_rigging_studio",
+            onClick = {
+                viewModel.set3DMode(Mode3D.RIGGING)
+                viewModel.navigateLeft3D(LeftPanelPage3D.RIGGING_STUDIO)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Hub,
+            title = "IK / FK & Constraints",
+            testTag = "left_cat_ik_constraints",
+            onClick = {
+                viewModel.set3DMode(Mode3D.SKELETON)
+                viewModel.navigateLeft3D(LeftPanelPage3D.IK_CONSTRAINTS_STUDIO)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.VerifiedUser,
+            title = "Validation & Pose Test",
+            testTag = "left_cat_rig_validation",
+            onClick = {
+                viewModel.set3DMode(Mode3D.RIGGING)
+                viewModel.navigateLeft3D(LeftPanelPage3D.RIG_VALIDATION_POSE)
+            }
+        )
+        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.FolderOpen,
             title = "Organize",
@@ -947,6 +991,7 @@ internal fun RightPanelContainer3D(
                         RightPanelPage3D.GEOMETRY -> RightGeometryPage3D(primarySelected, viewModel)
                         RightPanelPage3D.MATERIAL -> RightMaterialPage3D(scene, primarySelected, viewModel)
                         RightPanelPage3D.MODIFIER_SETTINGS -> RightModifiersPage3D(primarySelected, viewModel)
+                        RightPanelPage3D.BONE_RIG_PROPERTIES -> RightBoneRigPropertiesPage3D(ui3D, scene, viewModel)
                         RightPanelPage3D.VISIBILITY -> RightVisibilityPage3D(primarySelected, viewModel, onRequestDeleteConfirm)
                         RightPanelPage3D.RENDER_VIEWPORT -> RightRenderViewportPage3D(
                             scene = scene,
@@ -1053,6 +1098,15 @@ private fun RightMainMenu3D(
                 onClick = { viewModel.navigateRight3D(RightPanelPage3D.VISIBILITY) }
             )
             HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
+        }
+
+        if (scene.objects.any { it.kind == ObjectKind3D.ARMATURE }) {
+            PanelCategoryRow3D(
+                icon = Icons.Outlined.Accessibility,
+                title = "Bone & Rig Props",
+                testTag = "right_cat_bone_rig_props",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.BONE_RIG_PROPERTIES) }
+            )
         }
 
         PanelCategoryRow3D(

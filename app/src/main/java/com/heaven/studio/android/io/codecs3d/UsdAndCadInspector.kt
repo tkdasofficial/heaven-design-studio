@@ -23,6 +23,50 @@ object UsdAndCadInspector {
         val text = String(bytes, Charsets.UTF_8)
         if (text.startsWith("PXR-USDC")) return inspectUsdc(bytes, fileName)
 
+        // Parse optional Skeleton definition
+        val skins = ArrayList<UniversalSkin>()
+        val jointNodes = ArrayList<UniversalNode3D>()
+        val skelHeader = Regex("""def\s+Skeleton\s+"([^"]+)"""").find(text)
+        if (skelHeader != null) {
+            val skelName = skelHeader.groupValues[1]
+            val skelSection = text.substring(skelHeader.range.first)
+            val jointsField = extractUsdaField(skelSection, "joints")
+            val jointPaths = Regex(""""([^"]+)"""").findAll(jointsField).map { it.groupValues[1] }.toList()
+            if (jointPaths.isNotEmpty()) {
+                val pathToIdx = jointPaths.withIndex().associate { (i, p) -> p to i }
+                val shortNames = jointPaths.map { it.substringAfterLast('/') }
+                val parentIndices = jointPaths.map { p ->
+                    val parentPath = p.substringBeforeLast('/', "")
+                    if (parentPath.isEmpty()) -1 else pathToIdx[parentPath] ?: -1
+                }
+                val bindField = extractUsdaField(skelSection, "bindTransforms")
+                val ibmNums = Regex("""[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?""").findAll(bindField).mapNotNull { it.value.toFloatOrNull() }.toList()
+                val ibm = if (ibmNums.size >= jointPaths.size * 16) ibmNums.take(jointPaths.size * 16).toFloatArray() else null
+
+                jointPaths.forEachIndexed { i, _ ->
+                    val pIdx = parentIndices[i]
+                    val tx = if (ibm != null && i * 16 + 14 < ibm.size) ibm[i * 16 + 12].toDouble() else 0.0
+                    val ty = if (ibm != null && i * 16 + 14 < ibm.size) ibm[i * 16 + 13].toDouble() else 0.0
+                    val tz = if (ibm != null && i * 16 + 14 < ibm.size) ibm[i * 16 + 14].toDouble() else 0.0
+                    jointNodes += UniversalNode3D(
+                        id = "usda_joint_$i",
+                        name = shortNames[i],
+                        parentId = if (pIdx >= 0) "usda_joint_$pIdx" else null,
+                        translation = doubleArrayOf(tx, ty, tz),
+                        extraAttributes = mapOf("isJoint" to "true")
+                    )
+                }
+                skins += UniversalSkin(
+                    id = "usda_skin_0",
+                    name = skelName,
+                    jointNames = shortNames,
+                    parentJointIndices = parentIndices,
+                    jointNodeIds = jointNodes.map { it.id },
+                    inverseBindMatrices = ibm
+                )
+            }
+        }
+
         val meshes = ArrayList<UniversalMesh>()
         val meshHeaderRegex = Regex("""def\s+Mesh\s+"([^"]+)"""")
         val matches = meshHeaderRegex.findAll(text).toList()
@@ -36,6 +80,12 @@ object UsdAndCadInspector {
             val counts = parseUsdaInts(extractUsdaField(section, "faceVertexCounts"))
             val indices = parseUsdaInts(extractUsdaField(section, "faceVertexIndices"))
             val uvs = parseUsdaTuples2(extractUsdaField(section, "primvars:st"))
+            val jointIdx = parseUsdaInts(extractUsdaField(section, "primvars:skel:jointIndices"))
+            val jointWeights = Regex("""[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?""")
+                .findAll(extractUsdaField(section, "primvars:skel:jointWeights"))
+                .mapNotNull { it.value.toFloatOrNull() }
+                .toList()
+                .toFloatArray()
 
             if (points.size >= 9 && indices.size >= 3) {
                 val tris = ArrayList<Int>()
@@ -51,25 +101,59 @@ object UsdAndCadInspector {
                     cursor += c
                 }
                 if (tris.size >= 3) {
+                    val vCount = points.size / 3
                     meshes += UniversalMesh(
                         id = "usda_$idx",
                         name = name,
                         positions = points,
-                        uvs = uvs.takeIf { it.size == (points.size / 3) * 2 },
-                        indices = tris.toIntArray()
+                        uvs = uvs.takeIf { it.size == vCount * 2 },
+                        indices = tris.toIntArray(),
+                        jointIndices = jointIdx.takeIf { it.size == vCount * 4 },
+                        jointWeights = jointWeights.takeIf { it.size == vCount * 4 }
                     )
                 }
             }
         }
-        return UniversalScene3D(FileFormatId.USDA, meshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName), meshes)
+        val meshNodes = meshes.mapIndexed { i, m ->
+            UniversalNode3D("usda_node_$i", m.name, meshIndices = listOf(i), skinIndex = if (skins.isNotEmpty() && m.jointIndices != null) 0 else null)
+        }
+        return UniversalScene3D(
+            FileFormatId.USDA,
+            meshes.firstOrNull()?.name ?: fileName.substringBeforeLast('.', fileName),
+            meshes,
+            nodes = meshNodes + jointNodes,
+            skins = skins
+        )
     }
 
     fun exportUsda(scene: UniversalScene3D, baseName: String, options: ExportOptions3D): UniversalExportOutput {
         val cleanBase = baseName.substringBeforeLast('.', baseName).ifBlank { "heaven_usd" }
         val sb = StringBuilder(4096)
+        val primarySkin = scene.skins.firstOrNull()
+        val hasSkel = primarySkin != null && primarySkin.jointNames.isNotEmpty()
         sb.appendLine("#usda 1.0")
         sb.appendLine("(\n  metersPerUnit = 1\n  upAxis = \"Y\"\n)")
         sb.appendLine("def Xform \"World\" {")
+        if (hasSkel && primarySkin != null) {
+            sb.appendLine("  def SkelRoot \"SkelRoot\" {")
+            val jointPaths = buildUsdaJointPaths(primarySkin)
+            val jointsToken = jointPaths.joinToString(", ") { "\"$it\"" }
+            val ibm = primarySkin.inverseBindMatrices
+            val bindMatsStr = jointPaths.indices.joinToString(", ") { ji ->
+                if (ibm != null && (ji + 1) * 16 <= ibm.size) {
+                    val b = ji * 16
+                    "( (${ibm[b]}, ${ibm[b+1]}, ${ibm[b+2]}, ${ibm[b+3]}), (${ibm[b+4]}, ${ibm[b+5]}, ${ibm[b+6]}, ${ibm[b+7]}), (${ibm[b+8]}, ${ibm[b+9]}, ${ibm[b+10]}, ${ibm[b+11]}), (${ibm[b+12]}, ${ibm[b+13]}, ${ibm[b+14]}, ${ibm[b+15]}) )"
+                } else {
+                    "( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )"
+                }
+            }
+            sb.appendLine("    def Skeleton \"Skeleton\" {")
+            sb.appendLine("      uniform token[] joints = [$jointsToken]")
+            sb.appendLine("      matrix4d[] bindTransforms = [$bindMatsStr]")
+            sb.appendLine("      matrix4d[] restTransforms = [$bindMatsStr]")
+            sb.appendLine("    }")
+        }
+        val indent = if (hasSkel) "    " else "  "
         scene.meshes.forEachIndexed { idx, m ->
             val safeName = m.name.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "Mesh_$idx" }
             val s = options.scaleFactor
@@ -78,19 +162,35 @@ object UsdAndCadInspector {
             }
             val countsStr = (0 until m.triangleCount).joinToString(", ") { "3" }
             val idxStr = m.indices.joinToString(", ")
-            sb.appendLine("  def Mesh \"$safeName\" {")
-            sb.appendLine("    point3f[] points = [$ptsStr]")
-            sb.appendLine("    int[] faceVertexCounts = [$countsStr]")
-            sb.appendLine("    int[] faceVertexIndices = [$idxStr]")
+            sb.appendLine("${indent}def Mesh \"$safeName\" (prepend apiSchemas = [\"SkelBindingAPI\"]) {")
+            sb.appendLine("${indent}  point3f[] points = [$ptsStr]")
+            sb.appendLine("${indent}  int[] faceVertexCounts = [$countsStr]")
+            sb.appendLine("${indent}  int[] faceVertexIndices = [$idxStr]")
             m.uvs?.takeIf { it.size == m.vertexCount * 2 }?.let { uvs ->
                 val uvStr = (0 until m.vertexCount).joinToString(", ") { i -> String.format(Locale.US, "(%.5f, %.5f)", uvs[i * 2], uvs[i * 2 + 1]) }
-                sb.appendLine("    texCoord2f[] primvars:st = [$uvStr] (interpolation = \"vertex\")")
+                sb.appendLine("${indent}  texCoord2f[] primvars:st = [$uvStr] (interpolation = \"vertex\")")
             }
-            sb.appendLine("  }")
+            if (hasSkel && m.jointIndices != null && m.jointWeights != null) {
+                sb.appendLine("${indent}  rel skel:skeleton = </World/SkelRoot/Skeleton>")
+                sb.appendLine("${indent}  int[] primvars:skel:jointIndices = [${m.jointIndices.joinToString(", ")}] (elementSize = 4; interpolation = \"vertex\")")
+                sb.appendLine("${indent}  float[] primvars:skel:jointWeights = [${m.jointWeights.joinToString(", ")}] (elementSize = 4; interpolation = \"vertex\")")
+            }
+            sb.appendLine("${indent}}")
         }
+        if (hasSkel) sb.appendLine("  }")
         sb.appendLine("}")
-        val ext = if (options.binaryVariant) "usda" else "usda"
-        return UniversalExportOutput(FileFormatId.USDA, "$cleanBase.$ext", sb.toString().toByteArray(Charsets.UTF_8))
+        return UniversalExportOutput(FileFormatId.USDA, "$cleanBase.usda", sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun buildUsdaJointPaths(skin: UniversalSkin): List<String> {
+        val paths = ArrayList<String>(skin.jointNames.size)
+        for (i in skin.jointNames.indices) {
+            val clean = skin.jointNames[i].replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { "Joint_$i" }
+            val pIdx = skin.parentJointIndices.getOrNull(i) ?: -1
+            val path = if (pIdx in 0 until i) "${paths[pIdx]}/$clean" else clean
+            paths += path
+        }
+        return paths
     }
 
     // ==================== USDZ (UNCOMPRESSED ZIP) ====================
