@@ -1,5 +1,10 @@
 package com.heaven.studio.android.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
@@ -7,13 +12,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -32,22 +43,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.LodTier
 import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
 import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.Vec3d
+import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.LocalStudioMetrics
-import com.heaven.studio.android.ui.theme.StudioButtonIdleBorder
-import com.heaven.studio.android.ui.theme.StudioDanger
-import com.heaven.studio.android.ui.theme.StudioDisabledBalanced
-import com.heaven.studio.android.ui.theme.StudioInfo
-import com.heaven.studio.android.ui.theme.StudioSuccess
-import com.heaven.studio.android.ui.theme.StudioWarning
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -64,8 +73,7 @@ fun HeavenStudioBrandLogo(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
-    val primaryText = MaterialTheme.colorScheme.onSurface
-    val subtleText = MaterialTheme.colorScheme.onSurfaceVariant
+    val sc = LocalStudioColors.current
 
     Row(
         modifier = modifier
@@ -103,14 +111,14 @@ fun HeavenStudioBrandLogo(
                 lineTo(w * 0.52f, h * 0.56f)
                 close()
             }
-            drawPath(top, color = primaryText)
-            drawPath(left, color = primaryText.copy(alpha = 0.68f))
-            drawPath(right, color = subtleText.copy(alpha = 0.55f))
+            drawPath(top, color = sc.textPrimary)
+            drawPath(left, color = sc.textPrimary.copy(alpha = 0.68f))
+            drawPath(right, color = sc.textSecondary.copy(alpha = 0.55f))
         }
         Text(
             text = "HEAVEN STUDIO",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = primaryText,
+            color = sc.textPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -132,33 +140,32 @@ fun StudioIconButton(
     compact: Boolean = false
 ) {
     val metrics = LocalStudioMetrics.current
+    val sc = LocalStudioColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
     val isHoverOrFocus = enabled && (isHovered || isFocused)
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
 
     val bg = when {
-        !enabled -> if (outlined) MaterialTheme.colorScheme.surface else Color.Transparent
-        selected -> MaterialTheme.colorScheme.primary
-        isHoverOrFocus -> MaterialTheme.colorScheme.surfaceContainerHigh
-        outlined -> MaterialTheme.colorScheme.surfaceContainer
+        !enabled -> if (outlined) sc.panelElevated else Color.Transparent
+        selected -> sc.activeFill
+        isHoverOrFocus -> sc.buttonHoverFill
+        outlined -> sc.buttonIdleFill
         else -> Color.Transparent
     }
-    val idleBorderColor = if (isDark) StudioButtonIdleBorder else MaterialTheme.colorScheme.outlineVariant
     val border = when {
-        !enabled -> if (outlined) MaterialTheme.colorScheme.outlineVariant else Color.Transparent
-        selected -> MaterialTheme.colorScheme.primary
-        isHoverOrFocus -> MaterialTheme.colorScheme.outline
+        !enabled -> if (outlined) sc.hairlineBorder else Color.Transparent
+        selected -> sc.activeFill
+        isHoverOrFocus -> sc.buttonHoverBorder
         tint != null -> tint.copy(alpha = 0.72f)
-        outlined -> idleBorderColor
+        outlined -> sc.buttonIdleBorder
         else -> Color.Transparent
     }
     val iconColor = tint ?: when {
-        !enabled -> if (isDark) StudioDisabledBalanced else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-        selected -> MaterialTheme.colorScheme.onPrimary
-        isHoverOrFocus -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.secondary
+        !enabled -> sc.textDisabled
+        selected -> sc.onActiveFill
+        isHoverOrFocus -> sc.textPrimary
+        else -> sc.buttonIdleLabel
     }
     val minSize = if (compact) 40.dp else metrics.minTouchTarget
     val iconSize = if (compact) 19.dp else 21.dp
@@ -203,29 +210,29 @@ fun StudioSegmentedTab(
     enabled: Boolean = true,
     icon: ImageVector? = null
 ) {
+    val sc = LocalStudioColors.current
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     val isFocused by interactionSource.collectIsFocusedAsState()
     val isHoverOrFocus = enabled && (isHovered || isFocused)
-    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
 
     val bg = when {
-        !enabled -> MaterialTheme.colorScheme.surface
-        selected -> MaterialTheme.colorScheme.primary
-        isHoverOrFocus -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> MaterialTheme.colorScheme.surfaceContainer
+        !enabled -> sc.panelElevated
+        selected -> sc.activeFill
+        isHoverOrFocus -> sc.buttonHoverFill
+        else -> sc.buttonIdleFill
     }
     val fg = when {
-        !enabled -> if (isDark) StudioDisabledBalanced else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-        selected -> MaterialTheme.colorScheme.onPrimary
-        isHoverOrFocus -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.secondary
+        !enabled -> sc.textDisabled
+        selected -> sc.onActiveFill
+        isHoverOrFocus -> sc.textPrimary
+        else -> sc.buttonIdleLabel
     }
     val border = when {
-        !enabled -> MaterialTheme.colorScheme.outlineVariant
-        selected -> MaterialTheme.colorScheme.primary
-        isHoverOrFocus -> MaterialTheme.colorScheme.outline
-        else -> if (isDark) StudioButtonIdleBorder else MaterialTheme.colorScheme.outlineVariant
+        !enabled -> sc.hairlineBorder
+        selected -> sc.activeFill
+        isHoverOrFocus -> sc.buttonHoverBorder
+        else -> sc.buttonIdleBorder
     }
 
     Surface(
@@ -267,37 +274,666 @@ fun StudioSegmentedTab(
 }
 
 @Composable
+fun StudioPanelHeader(
+    title: String,
+    showBack: Boolean,
+    backTestTag: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null
+) {
+    val sc = LocalStudioColors.current
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .background(sc.panelElevated)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (showBack) {
+                val interactionSource = remember { MutableInteractionSource() }
+                val isHovered by interactionSource.collectIsHoveredAsState()
+                val isFocused by interactionSource.collectIsFocusedAsState()
+                val isHoverOrFocus = isHovered || isFocused
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (isHoverOrFocus) sc.buttonHoverFill else sc.buttonIdleFill)
+                        .border(
+                            1.dp,
+                            if (isHoverOrFocus) sc.buttonHoverBorder else sc.buttonIdleBorder,
+                            RoundedCornerShape(6.dp)
+                        )
+                        .hoverable(interactionSource = interactionSource)
+                        .focusable(interactionSource = interactionSource)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = LocalIndication.current,
+                            onClick = onBack
+                        )
+                        .testTag(backTestTag),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (isHoverOrFocus) sc.textPrimary else sc.buttonIdleLabel,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = sc.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (trailingContent != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = trailingContent
+                )
+            }
+        }
+        HorizontalDivider(color = sc.hairlineBorder)
+    }
+}
+
+@Composable
+fun StudioSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    val sc = LocalStudioColors.current
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp
+        ),
+        color = sc.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.padding(top = 4.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+fun StudioCategoryRow(
+    icon: ImageVector,
+    title: String,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingCount: String? = null,
+    enabled: Boolean = true
+) {
+    val sc = LocalStudioColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isHoverOrFocus = enabled && (isHovered || isFocused)
+
+    val rowBg = when {
+        !enabled -> sc.panelElevated
+        isHoverOrFocus -> sc.buttonHoverFill
+        else -> sc.buttonIdleFill
+    }
+    val rowBorder = when {
+        !enabled -> sc.hairlineBorder
+        isHoverOrFocus -> sc.buttonHoverBorder
+        else -> sc.buttonIdleBorder
+    }
+    val labelTint = when {
+        !enabled -> sc.textDisabled
+        else -> sc.textPrimary
+    }
+    val iconTint = when {
+        !enabled -> sc.textDisabled
+        isHoverOrFocus -> sc.textPrimary
+        else -> sc.buttonIdleLabel
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 40.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .focusable(enabled = enabled, interactionSource = interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick
+            )
+            .testTag(testTag),
+        color = rowBg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, rowBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = labelTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (trailingCount != null) {
+                Text(
+                    text = trailingCount,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (enabled) sc.textSecondary else sc.textDisabled
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = if (enabled) sc.textSecondary else sc.textDisabled,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioCollapsibleGroup(
+    title: String,
+    icon: ImageVector,
+    isExpanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    testTag: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val sc = LocalStudioColors.current
+    val metrics = LocalStudioMetrics.current
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = sc.panelElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, sc.hairlineBorder)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 38.dp)
+                    .clickable(onClick = onToggle)
+                    .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = sc.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.4.sp
+                    ),
+                    color = sc.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (badgeText != null) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = sc.textSecondary
+                    )
+                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (isExpanded) "Collapse $title" else "Expand $title",
+                    tint = sc.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            if (metrics.reducedMotion) {
+                if (isExpanded) {
+                    HorizontalDivider(color = sc.hairlineBorder)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        content = content
+                    )
+                }
+            } else {
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = sc.hairlineBorder)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            content = content
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    tone: BadgeTone = BadgeTone.NEUTRAL,
+    testTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isHoverOrFocus = enabled && (isHovered || isFocused)
+
+    val borderCol = when {
+        !enabled -> sc.hairlineBorder
+        tone == BadgeTone.ERROR -> sc.danger.copy(alpha = 0.65f)
+        tone == BadgeTone.WARNING -> sc.warning.copy(alpha = 0.65f)
+        isHoverOrFocus -> sc.buttonHoverBorder
+        else -> sc.buttonIdleBorder
+    }
+    val fgCol = when {
+        !enabled -> sc.textDisabled
+        tone == BadgeTone.ERROR -> sc.danger
+        tone == BadgeTone.WARNING -> sc.warning
+        isHoverOrFocus -> sc.textPrimary
+        else -> sc.buttonIdleLabel
+    }
+
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (isHoverOrFocus) sc.buttonHoverFill else sc.buttonIdleFill,
+            contentColor = fgCol,
+            disabledContainerColor = sc.panelElevated,
+            disabledContentColor = sc.textDisabled
+        ),
+        border = BorderStroke(1.dp, borderCol),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 38.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun StudioPrimaryButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    testTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = sc.activeFill,
+            contentColor = sc.onActiveFill,
+            disabledContainerColor = sc.buttonIdleFill,
+            disabledContentColor = sc.textDisabled
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        modifier = modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun StudioSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    onValueChangeFinished: (() -> Unit)? = null,
+    sliderTestTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(valueText, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textSecondary)
+        }
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = sc.activeFill,
+                activeTrackColor = sc.activeFill,
+                inactiveTrackColor = sc.buttonIdleBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .then(if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier)
+        )
+    }
+}
+
+@Composable
+fun StudioToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    testTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 40.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = sc.textPrimary)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+@Composable
+fun StudioInfoCard(
+    text: String,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    badgeText: String? = null,
+    badgeTone: BadgeTone = BadgeTone.NEUTRAL
+) {
+    val sc = LocalStudioColors.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = sc.cardBg,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, sc.hairlineBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (title != null || badgeText != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (title != null) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = sc.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (badgeText != null) {
+                        CapabilityBadge(text = badgeText, tone = badgeTone)
+                    }
+                }
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = sc.textSecondary
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioStatusPill(
+    label: String,
+    tone: BadgeTone = BadgeTone.NEUTRAL,
+    modifier: Modifier = Modifier
+) {
+    CapabilityBadge(text = label, tone = tone, modifier = modifier)
+}
+
+@Composable
+fun StudioNumericInput(
+    label: String,
+    text: String,
+    onTextChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = LocalStudioColors.current.textPrimary,
+    suffix: String = "",
+    testTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            color = accentColor.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(4.dp),
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            singleLine = true,
+            suffix = if (suffix.isNotEmpty()) {
+                { Text(suffix, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary) }
+            } else null,
+            textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier
+                .weight(1f)
+                .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
+        )
+    }
+}
+
+@Composable
+fun StudioColorSwatchStrip(
+    colors: List<Int>,
+    selectedArgb: Int,
+    onSelectArgb: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null
+) {
+    val sc = LocalStudioColors.current
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (label != null) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            colors.forEach { argb ->
+                val isSelected = argb == selectedArgb
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) sc.activeFill else sc.hairlineBorder,
+                            shape = CircleShape
+                        )
+                        .clickable { onSelectArgb(argb) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioEmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    actionTestTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = sc.cardBg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, sc.hairlineBorder)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = sc.textSecondary, modifier = Modifier.size(24.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = sc.textPrimary
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = sc.textSecondary
+            )
+            if (actionLabel != null && onAction != null) {
+                StudioActionButton(
+                    label = actionLabel,
+                    onClick = onAction,
+                    testTag = actionTestTag,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun CapabilityBadge(
     text: String,
     isWarning: Boolean = false,
     modifier: Modifier = Modifier,
     tone: BadgeTone = if (isWarning) BadgeTone.WARNING else BadgeTone.NEUTRAL
 ) {
+    val sc = LocalStudioColors.current
     val (bg, fg, borderColor) = when (tone) {
         BadgeTone.NEUTRAL -> Triple(
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.outlineVariant
+            sc.cardBg,
+            sc.textSecondary,
+            sc.hairlineBorder
         )
         BadgeTone.INFO -> Triple(
-            StudioInfo.copy(alpha = 0.16f),
-            StudioInfo,
-            StudioInfo.copy(alpha = 0.55f)
+            sc.info.copy(alpha = 0.16f),
+            sc.info,
+            sc.info.copy(alpha = 0.55f)
         )
         BadgeTone.SUCCESS -> Triple(
-            StudioSuccess.copy(alpha = 0.16f),
-            StudioSuccess,
-            StudioSuccess.copy(alpha = 0.55f)
+            sc.success.copy(alpha = 0.16f),
+            sc.success,
+            sc.success.copy(alpha = 0.55f)
         )
         BadgeTone.WARNING -> Triple(
-            StudioWarning.copy(alpha = 0.16f),
-            StudioWarning,
-            StudioWarning.copy(alpha = 0.55f)
+            sc.warning.copy(alpha = 0.16f),
+            sc.warning,
+            sc.warning.copy(alpha = 0.55f)
         )
         BadgeTone.ERROR -> Triple(
-            StudioDanger.copy(alpha = 0.16f),
-            StudioDanger,
-            StudioDanger.copy(alpha = 0.55f)
+            sc.danger.copy(alpha = 0.16f),
+            sc.danger,
+            sc.danger.copy(alpha = 0.55f)
         )
     }
     Surface(
@@ -350,7 +986,6 @@ fun ProjectContentThumbnail(
                     modifier = Modifier.size(28.dp)
                 )
             } else {
-                // Pre-project once per project snapshot in remember() so scrolling grids never re-runs mesh/matrix math
                 val projected = remember(doc.metadata.id, doc.metadata.modifiedAt, doc.state3D.camera, objects) {
                     val cam = doc.state3D.camera
                     val origin = Vec3d(cam.targetX, cam.targetY, cam.targetZ)

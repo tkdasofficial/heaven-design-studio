@@ -2319,6 +2319,14 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun renameObject3D(id: String, newName: String) {
+        val trimmed = newName.trim().take(48)
+        if (trimmed.isEmpty()) return
+        updateObjectById3D(id, "Renamed to $trimmed") { obj ->
+            if (obj.name == trimmed) obj else obj.copy(name = trimmed)
+        }
+    }
+
     fun duplicateSelected3D() {
         val sel = _ui3D.value.selectedObjectIds
         if (sel.isEmpty()) return

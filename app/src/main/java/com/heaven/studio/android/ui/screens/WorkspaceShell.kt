@@ -30,10 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.ui.components.*
-import com.heaven.studio.android.ui.theme.StudioDanger
-import com.heaven.studio.android.ui.theme.StudioInfo
-import com.heaven.studio.android.ui.theme.StudioSuccess
-import com.heaven.studio.android.ui.theme.StudioWarning
+import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.viewmodel.WorkspaceShellState
 
 @Composable
@@ -481,15 +478,14 @@ fun WorkspaceShell(
 
 @Composable
 private fun SaveStatusIndicator(state: SaveState, onClick: () -> Unit) {
-    // Restricted functional semantic colors ONLY for state status:
-    // Blue=Info/Saving/Recovered, Green=Saved, Orange=Unsaved warning, Red=Save Error
+    val sc = LocalStudioColors.current
     val (label, color) = when (state) {
-        SaveState.NEW -> "New" to MaterialTheme.colorScheme.onSurfaceVariant
-        SaveState.MODIFIED -> "Unsaved*" to StudioWarning
-        SaveState.SAVING -> "Saving…" to StudioInfo
-        SaveState.SAVED -> "Saved" to StudioSuccess
-        SaveState.SAVE_FAILED -> "Save Error (Retry)" to StudioDanger
-        SaveState.RECOVERED -> "Recovered" to StudioInfo
+        SaveState.NEW -> "New" to sc.textSecondary
+        SaveState.MODIFIED -> "Unsaved*" to sc.warning
+        SaveState.SAVING -> "Saving…" to sc.info
+        SaveState.SAVED -> "Saved" to sc.success
+        SaveState.SAVE_FAILED -> "Save Error (Retry)" to sc.danger
+        SaveState.RECOVERED -> "Recovered" to sc.info
     }
     Text(
         text = label,

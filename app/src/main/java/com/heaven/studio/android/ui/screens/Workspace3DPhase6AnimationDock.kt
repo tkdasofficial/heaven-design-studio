@@ -94,13 +94,14 @@ fun Workspace3DPhase6AnimationDock(
         }
     }
 
+    val sc = LocalStudioColors.current
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("phase6_animation_dock"),
-        color = StudioSurfaceNearBlack,
+        color = sc.panelBg,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, StudioBorderBalancedDark)
+        border = BorderStroke(1.dp, sc.hairlineBorder)
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (compactHeight) 2.dp else 4.dp)) {
             // Transport & Sub-Tab Header Row
@@ -124,7 +125,7 @@ fun Workspace3DPhase6AnimationDock(
                     )
                 }
 
-                Box(Modifier.width(1.dp).height(18.dp).background(StudioHairlineBorder))
+                Box(Modifier.width(1.dp).height(18.dp).background(sc.hairlineBorder))
 
                 StudioIconButton(
                     icon = Icons.Outlined.SkipPrevious,
@@ -167,9 +168,9 @@ fun Workspace3DPhase6AnimationDock(
                 // Current Frame / Timecode Pill
                 val timeSec = (ui3D.subFrame - activeClip.startFrame) / activeClip.fps.coerceAtLeast(1).toFloat()
                 Surface(
-                    color = StudioButtonIdleFill,
+                    color = sc.buttonIdleFill,
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, StudioButtonIdleBorder),
+                    border = BorderStroke(1.dp, sc.buttonIdleBorder),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
@@ -184,7 +185,7 @@ fun Workspace3DPhase6AnimationDock(
                             "${scene.currentFrame}/${activeClip.endFrame} (${activeClip.fps}f)"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
-                        color = StudioPureWhite,
+                        color = sc.textPrimary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                     )
                 }
@@ -297,6 +298,7 @@ private fun TimelineScrubberView(
     ui3D: Workspace3DUiState,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val startF = clip.startFrame.toFloat()
     val endF = clip.endFrame.coerceAtLeast(clip.startFrame + 1).toFloat()
     val span = (endF - startF).coerceAtLeast(1f)
@@ -313,8 +315,8 @@ private fun TimelineScrubberView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(StudioPanelCharcoal, RoundedCornerShape(6.dp))
-                .border(1.dp, StudioHairlineBorder, RoundedCornerShape(6.dp))
+                .background(sc.panelElevated, RoundedCornerShape(6.dp))
+                .border(1.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
                 .pointerInput(startF, span) {
                     detectTapGestures { offset ->
                         val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -347,7 +349,7 @@ private fun TimelineScrubberView(
                     val x = ((fTick - startF) / span) * w
                     val isMajor = fTick % majorStep == 0 || fTick == clip.startFrame
                     drawLine(
-                        color = if (isMajor) Color(0xFF52525B) else Color(0xFF333338),
+                        color = if (isMajor) sc.strongBorder.copy(alpha = 0.45f) else sc.hairlineBorder.copy(alpha = 0.5f),
                         start = Offset(x, 0f),
                         end = Offset(x, if (isMajor) h else h * 0.45f),
                         strokeWidth = if (isMajor) 1.4f else 0.8f
@@ -364,7 +366,7 @@ private fun TimelineScrubberView(
                         val bh = (p.coerceIn(0f, 1f) * h * 0.48f)
                         val bx = idx * (w / peaks.size.toFloat())
                         drawLine(
-                            color = Color(0xFF06B6D4).copy(alpha = 0.42f),
+                            color = sc.info.copy(alpha = 0.45f),
                             start = Offset(bx, midY - bh * 0.5f),
                             end = Offset(bx, midY + bh * 0.5f),
                             strokeWidth = barW * 0.7f
@@ -384,7 +386,7 @@ private fun TimelineScrubberView(
                         lineTo(x - r, y)
                         close()
                     }
-                    drawPath(path, Color(0xFFFACC15))
+                    drawPath(path, sc.selectionPrimary)
                 }
 
                 // Markers
@@ -396,13 +398,13 @@ private fun TimelineScrubberView(
                 // Events
                 clip.events.forEach { ev ->
                     val x = ((ev.frame - startF) / span) * w
-                    drawCircle(Color(0xFF38BDF8), radius = 4f, center = Offset(x, h * 0.82f))
+                    drawCircle(sc.selectionSecondary, radius = 4f, center = Offset(x, h * 0.82f))
                 }
 
                 // Current Playhead
                 val curX = ((ui3D.subFrame - startF) / span).coerceIn(0f, 1f) * w
-                drawLine(Color(0xFFEF4444), Offset(curX, 0f), Offset(curX, h), strokeWidth = 2.6f)
-                drawCircle(Color(0xFFEF4444), radius = 4.5f, center = Offset(curX, 5f))
+                drawLine(sc.danger, Offset(curX, 0f), Offset(curX, h), strokeWidth = 2.6f)
+                drawCircle(sc.danger, radius = 4.5f, center = Offset(curX, 5f))
             }
         }
 
@@ -415,7 +417,7 @@ private fun TimelineScrubberView(
             Text(
                 text = "Clip: ${clip.name} · ${clip.tracks.size} tracks · ${allKeyFrames.size} key frames · ${clip.markers.size} markers · ${clip.events.size} events",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = StudioTextSecondaryBalanced,
+                color = sc.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -442,6 +444,7 @@ private fun DopeSheetView(
     ui3D: Workspace3DUiState,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val startF = clip.startFrame.toFloat()
     val endF = clip.endFrame.coerceAtLeast(clip.startFrame + 1).toFloat()
     val span = (endF - startF).coerceAtLeast(1f)
@@ -456,7 +459,7 @@ private fun DopeSheetView(
             Text(
                 text = "Sel:${ui3D.selectedKeyframeIds.size}",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
-                color = StudioPureWhite
+                color = sc.textPrimary
             )
             SmallActionChip("-2f", enabled = ui3D.selectedKeyframeIds.isNotEmpty(), tag = "dope_shift_left") {
                 viewModel.shiftSelectedKeyframes3D(-2f)
@@ -489,7 +492,7 @@ private fun DopeSheetView(
 
         if (clip.tracks.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No keyed tracks yet. Tap + Key to keyframe selected objects or bones.", fontSize = 11.sp, color = StudioTextSecondaryBalanced)
+                Text("No keyed tracks yet. Tap + Key to keyframe selected objects or bones.", fontSize = 11.sp, color = sc.textSecondary)
             }
         } else {
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -499,7 +502,7 @@ private fun DopeSheetView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(22.dp)
-                                .background(StudioPanelCharcoal, RoundedCornerShape(4.dp))
+                                .background(sc.panelElevated, RoundedCornerShape(4.dp))
                                 .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -508,7 +511,7 @@ private fun DopeSheetView(
                                 text = trk.name,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = StudioPureWhite,
+                                color = sc.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.width(86.dp)
@@ -520,7 +523,7 @@ private fun DopeSheetView(
                                 span = span,
                                 currentFrame = ui3D.subFrame,
                                 selectedIds = ui3D.selectedKeyframeIds,
-                                color = Color(0xFFFACC15),
+                                color = sc.selectionPrimary,
                                 onTapKey = { kf ->
                                     viewModel.selectKeyframe3D(kf.id, multiSelect = false)
                                     viewModel.scrubFrameFloat3D(kf.frame)
@@ -578,9 +581,10 @@ private fun DopeKeyRowCanvas(
     onTapKey: (AnimationKeyframe) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val sc = LocalStudioColors.current
     Box(
         modifier = modifier
-            .background(Color(0xFF18181B), RoundedCornerShape(3.dp))
+            .background(sc.viewportBg, RoundedCornerShape(3.dp))
             .pointerInput(keys, startF, span) {
                 detectTapGestures { offset ->
                     val tapF = startF + (offset.x / size.width.coerceAtLeast(1)) * span
@@ -595,7 +599,7 @@ private fun DopeKeyRowCanvas(
             val w = size.width
             val h = size.height
             val curX = ((currentFrame - startF) / span).coerceIn(0f, 1f) * w
-            drawLine(Color(0xFFEF4444).copy(alpha = 0.6f), Offset(curX, 0f), Offset(curX, h), strokeWidth = 1.2f)
+            drawLine(sc.danger.copy(alpha = 0.65f), Offset(curX, 0f), Offset(curX, h), strokeWidth = 1.2f)
             keys.forEach { kf ->
                 val x = ((kf.frame - startF) / span) * w
                 val cy = h * 0.5f
@@ -604,7 +608,7 @@ private fun DopeKeyRowCanvas(
                 val path = Path().apply {
                     moveTo(x, cy - r); lineTo(x + r, cy); lineTo(x, cy + r); lineTo(x - r, cy); close()
                 }
-                drawPath(path, if (isSel) Color.White else color)
+                drawPath(path, if (isSel) sc.selectionPrimary else color)
             }
         }
     }
@@ -616,12 +620,13 @@ private fun GraphEditorView(
     ui3D: Workspace3DUiState,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val allChannels = remember(clip.tracks) {
         clip.tracks.flatMap { trk -> trk.channels.map { trk to it } }
     }
     if (allChannels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Insert keyframes to inspect & edit Bezier F-Curves.", fontSize = 11.sp, color = StudioTextSecondaryBalanced)
+            Text("Insert keyframes to inspect & edit Bezier F-Curves.", fontSize = 11.sp, color = sc.textSecondary)
         }
         return
     }
@@ -663,7 +668,7 @@ private fun GraphEditorView(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Post:${activeChannel.postExtrapolation.name.take(4)}", fontSize = 9.sp, color = StudioTextSecondaryBalanced)
+                Text("Post:${activeChannel.postExtrapolation.name.take(4)}", fontSize = 9.sp, color = sc.textSecondary)
                 TextButton(
                     onClick = {
                         val entries = ExtrapolationMode.entries
@@ -680,7 +685,7 @@ private fun GraphEditorView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isFocused) StudioSelectedTintFill else StudioPanelCharcoal, RoundedCornerShape(4.dp))
+                            .background(if (isFocused) sc.buttonHoverFill else sc.panelElevated, RoundedCornerShape(4.dp))
                             .clickable { viewModel.selectChannelInGraph3D(trk.id, ch.id) }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -691,7 +696,7 @@ private fun GraphEditorView(
                             Text(
                                 text = "${trk.name.take(6)}.${ch.property.shortLabel}",
                                 fontSize = 9.sp,
-                                color = if (ch.visible) StudioPureWhite else StudioDisabledBalanced,
+                                color = if (ch.visible) sc.textPrimary else sc.textDisabled,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -699,7 +704,7 @@ private fun GraphEditorView(
                         Text(
                             text = if (ch.visible) "V" else "-",
                             fontSize = 9.sp,
-                            color = StudioTextSecondaryBalanced,
+                            color = sc.textSecondary,
                             modifier = Modifier.clickable { viewModel.toggleChannelFlags3D(ch.id, toggleVisible = true) }.padding(horizontal = 3.dp)
                         )
                     }
@@ -713,8 +718,8 @@ private fun GraphEditorView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .background(Color(0xFF141418), RoundedCornerShape(6.dp))
-                .border(1.dp, StudioHairlineBorder, RoundedCornerShape(6.dp))
+                .background(sc.viewportBg, RoundedCornerShape(6.dp))
+                .border(1.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
                 .pointerInput(activeChannel, startF, span, minV, vSpan) {
                     detectTapGestures { offset ->
                         val w = size.width.coerceAtLeast(1).toFloat()
@@ -786,11 +791,11 @@ private fun GraphEditorView(
                 // Zero reference line
                 if (0f in minV..maxV) {
                     val zy = toScreen(startF, 0f).y
-                    drawLine(Color(0xFF3F3F46), Offset(0f, zy), Offset(w, zy), strokeWidth = 1f)
+                    drawLine(sc.hairlineBorder, Offset(0f, zy), Offset(w, zy), strokeWidth = 1f)
                 }
                 // Playhead line
                 val px = toScreen(ui3D.subFrame, minV).x
-                drawLine(Color(0xFFEF4444).copy(alpha = 0.7f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.6f)
+                drawLine(sc.danger.copy(alpha = 0.72f), Offset(px, 0f), Offset(px, h), strokeWidth = 1.6f)
 
                 // Draw sampled curves
                 visibleChannels.forEach { ch ->
@@ -817,12 +822,12 @@ private fun GraphEditorView(
                     if (isSel && k.interpolation == KeyframeInterpolationType.BEZIER) {
                         val pIn = toScreen(k.frame + k.handleIn.x, k.value + k.handleIn.y)
                         val pOut = toScreen(k.frame + k.handleOut.x, k.value + k.handleOut.y)
-                        drawLine(Color(0xFFFDE047), pIn, pK, strokeWidth = 1.3f)
-                        drawLine(Color(0xFFFDE047), pK, pOut, strokeWidth = 1.3f)
-                        drawCircle(Color(0xFFFDE047), radius = 4f, center = pIn)
-                        drawCircle(Color(0xFFFDE047), radius = 4f, center = pOut)
+                        drawLine(sc.selectionSecondary, pIn, pK, strokeWidth = 1.4f)
+                        drawLine(sc.selectionSecondary, pK, pOut, strokeWidth = 1.4f)
+                        drawCircle(sc.selectionSecondary, radius = 4f, center = pIn)
+                        drawCircle(sc.selectionSecondary, radius = 4f, center = pOut)
                     }
-                    drawCircle(if (isSel) Color.White else Color(activeChannel.colorArgb), radius = if (isSel) 5f else 3.5f, center = pK)
+                    drawCircle(if (isSel) sc.selectionPrimary else Color(activeChannel.colorArgb), radius = if (isSel) 5f else 3.5f, center = pK)
                 }
             }
         }
@@ -835,6 +840,7 @@ private fun LipSyncDockView(
     ui3D: Workspace3DUiState,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val audioLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -879,8 +885,8 @@ private fun LipSyncDockView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(StudioPanelCharcoal, RoundedCornerShape(6.dp))
-                .border(1.dp, StudioHairlineBorder, RoundedCornerShape(6.dp))
+                .background(sc.panelElevated, RoundedCornerShape(6.dp))
+                .border(1.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -891,21 +897,21 @@ private fun LipSyncDockView(
                     peaks.forEachIndexed { idx, amp ->
                         val bx = (idx / peaks.size.toFloat()) * w
                         val bh = (amp * h * 0.85f).coerceAtLeast(2f)
-                        drawLine(Color(0xFF06B6D4), Offset(bx, midY - bh * 0.5f), Offset(bx, midY + bh * 0.5f), strokeWidth = 2.2f)
+                        drawLine(sc.info, Offset(bx, midY - bh * 0.5f), Offset(bx, midY + bh * 0.5f), strokeWidth = 2.2f)
                     }
                 }
                 visemes.forEach { vk ->
                     val vx = ((vk.frame - startF) / span) * w
-                    drawRect(Color(0xFFA855F7), topLeft = Offset(vx - 3f, h - 14f), size = Size(6f, 12f))
+                    drawRect(sc.selectionSecondary, topLeft = Offset(vx - 3f, h - 14f), size = Size(6f, 12f))
                 }
                 val curX = ((ui3D.subFrame - startF) / span).coerceIn(0f, 1f) * w
-                drawLine(Color(0xFFEF4444), Offset(curX, 0f), Offset(curX, h), strokeWidth = 2f)
+                drawLine(sc.danger, Offset(curX, 0f), Offset(curX, h), strokeWidth = 2f)
             }
             if (clip.audioTrack == null && visemes.isEmpty()) {
                 Text(
                     "Load local WAV/MP3/OGG for waveform visualization or place Viseme keys along frames.",
                     fontSize = 10.sp,
-                    color = StudioTextSecondaryBalanced,
+                    color = sc.textSecondary,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 8.dp)
                 )
             }
@@ -921,10 +927,11 @@ private fun SmallActionChip(
     tag: String = "",
     onClick: () -> Unit
 ) {
+    val sc = LocalStudioColors.current
     Surface(
-        color = if (selected) StudioPureWhite else StudioButtonIdleFill,
+        color = if (selected) sc.activeFill else sc.buttonIdleFill,
         shape = RoundedCornerShape(5.dp),
-        border = BorderStroke(1.dp, if (selected) StudioPureWhite else StudioButtonIdleBorder),
+        border = BorderStroke(1.dp, if (selected) sc.activeFill else sc.buttonIdleBorder),
         modifier = Modifier
             .clip(RoundedCornerShape(5.dp))
             .clickable(enabled = enabled, onClick = onClick)
@@ -935,9 +942,9 @@ private fun SmallActionChip(
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
             color = when {
-                !enabled -> StudioDisabledBalanced
-                selected -> StudioSelectedOnWhite
-                else -> StudioButtonIdleLabel
+                !enabled -> sc.textDisabled
+                selected -> sc.onActiveFill
+                else -> sc.buttonIdleLabel
             },
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
         )

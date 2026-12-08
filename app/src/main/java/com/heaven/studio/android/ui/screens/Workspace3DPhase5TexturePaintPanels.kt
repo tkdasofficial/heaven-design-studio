@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.ui.components.StudioPrimaryButton
+import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
@@ -42,6 +44,7 @@ internal fun LeftTexturePaintStudioPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val paint = ui3D.paintSettings
     var selectedGenPattern by remember { mutableStateOf(ProceduralPatternType.PERLIN_FBM) }
     var genRes by remember { mutableStateOf(512) }
@@ -63,18 +66,12 @@ internal fun LeftTexturePaintStudioPage3D(
     ) {
         // Mode & Layout Quick Toggles
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Button(
+            StudioSegmentedTab(
+                label = if (ui3D.mode == Mode3D.TEXTURE_PAINT) "3D Paint: ON" else "Enable 3D Paint",
+                selected = ui3D.mode == Mode3D.TEXTURE_PAINT,
                 onClick = { viewModel.set3DMode(if (ui3D.mode == Mode3D.TEXTURE_PAINT) Mode3D.OBJECT else Mode3D.TEXTURE_PAINT) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (ui3D.mode == Mode3D.TEXTURE_PAINT) StudioPureWhite else StudioButtonIdleFill,
-                    contentColor = if (ui3D.mode == Mode3D.TEXTURE_PAINT) StudioSelectedOnWhite else StudioPureWhite
-                ),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("toggle_3d_paint_mode_btn")
-            ) {
-                Text(if (ui3D.mode == Mode3D.TEXTURE_PAINT) "3D Paint: ON" else "Enable 3D Paint", style = MaterialTheme.typography.labelSmall)
-            }
+                modifier = Modifier.weight(1f).testTag("toggle_3d_paint_mode_btn")
+            )
             StudioSegmentedTab(
                 label = if (paint.texturePaintLayoutSplit) "2D Split: ON" else "2D Split",
                 selected = paint.texturePaintLayoutSplit || ui3D.texture2DEditorOpen,
@@ -107,11 +104,11 @@ internal fun LeftTexturePaintStudioPage3D(
             }
         }
         if (ui3D.lastPaintHitInfo != null) {
-            Text("Last Hit: ${ui3D.lastPaintHitInfo}", style = MaterialTheme.typography.labelSmall, color = StudioInfo)
+            Text("Last Hit: ${ui3D.lastPaintHitInfo}", style = MaterialTheme.typography.labelSmall, color = sc.info)
         }
 
         // Active Texture Asset Selector + Blank / Procedural Creation
-        Phase5SectionLabel("TEXTURES (${scene.textures.size})")
+        StudioSectionLabel("TEXTURES (${scene.textures.size})")
         if (scene.textures.isNotEmpty()) {
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 scene.textures.forEach { tex ->
@@ -136,8 +133,8 @@ internal fun LeftTexturePaintStudioPage3D(
         }
 
         // 13 Paint Brush Tools
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Phase5SectionLabel("PAINT BRUSH TOOLS (13)")
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("PAINT BRUSH TOOLS (13)")
         PaintBrushTool.entries.chunked(3).forEach { rowTools ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 rowTools.forEach { tool ->
@@ -151,7 +148,7 @@ internal fun LeftTexturePaintStudioPage3D(
             }
         }
 
-        Phase5SectionLabel("BRUSH COLOR & SETTINGS")
+        StudioSectionLabel("BRUSH COLOR & SETTINGS")
         ColorSwatchStrip(paint.colorArgb, "paint_color") { argb ->
             viewModel.updatePaintSettings { it.copy(colorArgb = argb) }
         }
@@ -169,7 +166,7 @@ internal fun LeftTexturePaintStudioPage3D(
         })
 
         // Symmetry, Isolation & Seam Bleed
-        Phase5SectionLabel("SYMMETRY & MASKING")
+        StudioSectionLabel("SYMMETRY & MASKING")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSegmentedTab("Sym X", paint.symmetryX, { viewModel.updatePaintSettings { it.copy(symmetryX = !it.symmetryX) } }, Modifier.weight(1f).testTag("paint_sym_x"))
             StudioSegmentedTab("Sym Y", paint.symmetryY, { viewModel.updatePaintSettings { it.copy(symmetryY = !it.symmetryY) } }, Modifier.weight(1f))
@@ -181,8 +178,8 @@ internal fun LeftTexturePaintStudioPage3D(
         }
 
         // Procedural Texture Generators (13 seamless patterns)
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Phase5SectionLabel("PROCEDURAL GENERATORS (13)")
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("PROCEDURAL GENERATORS (13)")
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(128, 256, 512, 1024).forEach { r ->
                 StudioSegmentedTab("${r}px", genRes == r, { genRes = r })
@@ -200,10 +197,11 @@ internal fun LeftTexturePaintStudioPage3D(
         }
         PbrSliderRow("Scale", genScale, 1f..20f, "proc_scale_slider", { genScale = it })
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Seamless Tileable", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Seamless Tileable", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Switch(checked = genSeamless, onCheckedChange = { genSeamless = it })
         }
-        Button(
+        StudioPrimaryButton(
+            label = "Generate ${selectedGenPattern.label}",
             onClick = {
                 viewModel.generateProceduralTextureAsset(
                     name = selectedGenPattern.label,
@@ -219,12 +217,9 @@ internal fun LeftTexturePaintStudioPage3D(
                     assignToActiveMaterial = true
                 )
             },
-            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp).testTag("gen_procedural_tex_btn")
-        ) {
-            Text("Generate ${selectedGenPattern.label}")
-        }
+            testTag = "gen_procedural_tex_btn",
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -234,6 +229,7 @@ internal fun LeftTextureBakeStudioPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val bake = ui3D.bakeSettings
     val activeMesh = scene.objects.firstOrNull { it.id in ui3D.selectedObjectIds && it.kind == ObjectKind3D.MESH }
         ?: scene.objects.firstOrNull { it.kind == ObjectKind3D.MESH }
@@ -245,10 +241,10 @@ internal fun LeftTextureBakeStudioPage3D(
             .testTag("panel_texture_bake_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Phase5SectionLabel("TARGET MESH")
-        Text(activeMesh?.name ?: "Select a Mesh object", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("TARGET MESH")
+        Text(activeMesh?.name ?: "Select a Mesh object", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
 
-        Phase5SectionLabel("BAKE MAPS")
+        StudioSectionLabel("BAKE MAPS")
         BakeTargetChannel.entries.chunked(2).forEach { pair ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 pair.forEach { ch ->
@@ -268,7 +264,7 @@ internal fun LeftTextureBakeStudioPage3D(
             }
         }
 
-        Phase5SectionLabel("RESOLUTION & DILATION")
+        StudioSectionLabel("RESOLUTION & DILATION")
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf(128, 256, 512, 1024, 2048).forEach { res ->
                 StudioSegmentedTab("${res}px", bake.resolution == res, {
@@ -283,7 +279,7 @@ internal fun LeftTextureBakeStudioPage3D(
             viewModel.updateBakeSettings { it.copy(samples = v.toInt()) }
         })
 
-        Phase5SectionLabel("NORMAL SPACE & ORM PACK")
+        StudioSectionLabel("NORMAL SPACE & ORM PACK")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             NormalBakeSpace.entries.forEach { ns ->
                 StudioSegmentedTab(ns.label, bake.normalSpace == ns, {
@@ -292,7 +288,7 @@ internal fun LeftTextureBakeStudioPage3D(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Pack Game-Ready ORM Map", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+            Text("Pack Game-Ready ORM Map", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
             Switch(checked = bake.packOrmTexture, onCheckedChange = { pk ->
                 viewModel.updateBakeSettings { it.copy(packOrmTexture = pk) }
             })
@@ -301,7 +297,7 @@ internal fun LeftTextureBakeStudioPage3D(
         // High-to-Low Poly Source Selector
         val otherMeshes = scene.objects.filter { it.kind == ObjectKind3D.MESH && it.id != activeMesh?.id }
         if (otherMeshes.isNotEmpty()) {
-            Phase5SectionLabel("HIGH-POLY CAGE SOURCE (OPTIONAL)")
+            StudioSectionLabel("HIGH-POLY CAGE SOURCE (OPTIONAL)")
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 StudioSegmentedTab("Self Only", bake.highPolySourceObjectId == null, {
                     viewModel.updateBakeSettings { it.copy(highPolySourceObjectId = null) }
@@ -316,24 +312,22 @@ internal fun LeftTextureBakeStudioPage3D(
 
         if (ui3D.bakeJobActive) {
             LinearProgressIndicator(progress = { ui3D.bakeJobProgress }, modifier = Modifier.fillMaxWidth())
-            Text(ui3D.bakeJobMessage, style = MaterialTheme.typography.labelSmall, color = StudioInfo)
+            Text(ui3D.bakeJobMessage, style = MaterialTheme.typography.labelSmall, color = sc.info)
             OutlinedButton(onClick = { viewModel.cancelTextureBakeJob() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel Bake")
             }
         } else {
-            Button(
+            StudioPrimaryButton(
+                label = "Bake Selected Maps (${bake.resolution}px)",
                 onClick = { viewModel.startTextureBakeJob() },
-                colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 46.dp).testTag("start_texture_bake_btn")
-            ) {
-                Text("Bake Selected Maps (${bake.resolution}px)")
-            }
+                testTag = "start_texture_bake_btn",
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         ui3D.lastBakeReport?.let { report ->
-            Surface(color = StudioSecondaryPanelDark, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, StudioBorderBalancedDark)) {
-                Text(report, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(8.dp))
+            Surface(color = sc.cardBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
+                Text(report, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary, modifier = Modifier.padding(8.dp))
             }
         }
     }
@@ -346,6 +340,7 @@ internal fun Texture2DPaintPane(
     viewModel: WorkspaceViewModel,
     modifier: Modifier = Modifier
 ) {
+    val sc = LocalStudioColors.current
     val activeTex = remember(scene.textures, ui3D.paintSettings.activeTextureId, ui3D.selectedTextureId) {
         val tid = ui3D.paintSettings.activeTextureId ?: ui3D.selectedTextureId
         scene.textures.firstOrNull { it.id == tid } ?: scene.textures.firstOrNull()
@@ -355,14 +350,14 @@ internal fun Texture2DPaintPane(
 
     Column(
         modifier = modifier
-            .background(StudioPanelCharcoal)
+            .background(sc.panelBg)
             .padding(6.dp)
             .testTag("texture_2d_paint_pane"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Top 2D Texture Bar
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(activeTex?.let { "${it.name} (${it.width}×${it.height})" } ?: "2D Texture Editor", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(activeTex?.let { "${it.name} (${it.width}×${it.height})" } ?: "2D Texture Editor", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (activeTex != null) {
                     OpStepButton("Flip H", "tex2d_flip_h") { viewModel.flipTextureAsset(activeTex.id, true) }
@@ -378,7 +373,7 @@ internal fun Texture2DPaintPane(
                     },
                     modifier = Modifier.size(26.dp)
                 ) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Close 2D Texture Pane", modifier = Modifier.size(16.dp), tint = StudioPureWhite)
+                    Icon(Icons.Outlined.Close, contentDescription = "Close 2D Texture Pane", modifier = Modifier.size(16.dp), tint = sc.textPrimary)
                 }
             }
         }
@@ -389,14 +384,12 @@ internal fun Texture2DPaintPane(
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
-                .background(Color(0xFF1F2329))
-                .border(1.dp, StudioBorderBalancedDark, RoundedCornerShape(6.dp)),
+                .background(sc.viewportBg)
+                .border(1.dp, sc.hairlineBorder, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (activeTex == null) {
-                Button(onClick = { viewModel.createBlankTextureAsset("Canvas_Tex", 512, 512) }) {
-                    Text("+ Create 512px Texture")
-                }
+                StudioPrimaryButton(label = "+ Create 512px Texture", onClick = { viewModel.createBlankTextureAsset("Canvas_Tex", 512, 512) })
             } else {
                 val bmp = remember(activeTex.id, activeTex.revision, ui3D.materialRevision) {
                     Bitmap.createBitmap(activeTex.flattenedArgb, activeTex.width, activeTex.height, Bitmap.Config.ARGB_8888).asImageBitmap()
@@ -440,17 +433,17 @@ internal fun Texture2DPaintPane(
                 activeTex.layers.forEach { layer ->
                     val isAct = layer.id == activeTex.activeLayerId
                     Surface(
-                        color = if (isAct) StudioPureWhite else StudioSecondaryPanelDark,
+                        color = if (isAct) sc.activeFill else sc.cardBg,
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                        border = BorderStroke(1.dp, if (isAct) sc.activeFill else sc.hairlineBorder),
                         modifier = Modifier.clickable { viewModel.selectTextureLayer(activeTex.id, layer.id) }
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(layer.name, style = MaterialTheme.typography.labelSmall, color = if (isAct) StudioSelectedOnWhite else StudioPureWhite)
+                            Text(layer.name, style = MaterialTheme.typography.labelSmall, color = if (isAct) sc.onActiveFill else sc.textPrimary)
                             Icon(
                                 if (layer.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                 contentDescription = "Toggle Layer Visibility",
-                                tint = if (isAct) StudioSelectedOnWhite else StudioTextSecondaryBalanced,
+                                tint = if (isAct) sc.onActiveFill else sc.textSecondary,
                                 modifier = Modifier.size(13.dp).clickable {
                                     viewModel.updateTextureLayer(activeTex.id, layer.id) { it.copy(isVisible = !it.isVisible) }
                                 }
@@ -459,7 +452,7 @@ internal fun Texture2DPaintPane(
                                 Icon(
                                     Icons.Outlined.Close,
                                     contentDescription = "Delete Texture Layer",
-                                    tint = StudioDanger,
+                                    tint = sc.danger,
                                     modifier = Modifier.size(13.dp).clickable { viewModel.deleteTextureLayer(activeTex.id, layer.id) }
                                 )
                             }

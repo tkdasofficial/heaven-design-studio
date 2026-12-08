@@ -24,8 +24,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
-import com.heaven.studio.android.ui.theme.*
+import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
 import java.util.Locale
@@ -37,6 +38,7 @@ internal fun LeftSkeletonStudioPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) {
         viewModel.resolveTargetArmatureFromList(scene.objects)
     }
@@ -61,16 +63,16 @@ internal fun LeftSkeletonStudioPage3D(
     ) {
         if (ui3D.rigJobActive) {
             Surface(
-                color = StudioPanelCharcoal,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioInfo),
+                border = BorderStroke(1.dp, sc.info),
                 modifier = Modifier.fillMaxWidth().testTag("rig_job_progress_card")
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         ui3D.rigJobMessage.ifEmpty { "Processing Rig Operation..." },
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioPureWhite
+                        color = sc.textPrimary
                     )
                     LinearProgressIndicator(
                         progress = { ui3D.rigJobProgress.coerceIn(0f, 1f) },
@@ -87,7 +89,7 @@ internal fun LeftSkeletonStudioPage3D(
         }
 
         // Workflow Switch (Automatic vs Manual vs Hybrid) — seamless non-destructive switching
-        Text("Skeleton Workflow", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Skeleton Workflow")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             RigWorkflowMode.entries.forEach { wf ->
                 StudioSegmentedTab(
@@ -127,12 +129,12 @@ internal fun LeftSkeletonStudioPage3D(
             )
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Pending Skeleton Preview Confirm / Discard Banner
         if (ui3D.pendingSkeletonPreviewArmId != null) {
             Surface(
-                color = StudioSelectedTintFill,
+                color = sc.buttonHoverFill,
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                 modifier = Modifier.fillMaxWidth().testTag("skeleton_preview_confirm_card")
@@ -141,7 +143,7 @@ internal fun LeftSkeletonStudioPage3D(
                     Text(
                         "Skeleton Preview Ready — Inspect joints in the 3D Viewport",
                         style = MaterialTheme.typography.labelMedium,
-                        color = StudioPureWhite
+                        color = sc.textPrimary
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(
@@ -163,7 +165,7 @@ internal fun LeftSkeletonStudioPage3D(
 
         // AUTOMATIC SKELETON GENERATOR SECTION
         if (ui3D.activeRigWorkflow != RigWorkflowMode.MANUAL) {
-            Text("Automatic Skeleton Generator", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+            StudioSectionLabel("Automatic Skeleton Generator")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -223,47 +225,47 @@ internal fun LeftSkeletonStudioPage3D(
             val report = arm?.generationReport ?: ui3D.lastRigAnalysisReport
             if (report != null) {
                 Surface(
-                    color = StudioPanelCharcoal,
+                    color = sc.cardBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, StudioHairlineBorder),
+                    border = BorderStroke(1.dp, sc.hairlineBorder),
                     modifier = Modifier.fillMaxWidth().testTag("skeleton_generation_report_card")
                 ) {
                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         TelemetryRow(
                             label = "Confidence (${report.profile.label})",
                             value = "${(report.confidence * 100f).roundToInt()}%",
-                            valueColor = if (report.confidence >= 0.72f) StudioSuccess else StudioWarning
+                            valueColor = if (report.confidence >= 0.72f) sc.success else sc.warning
                         )
                         TelemetryRow(
                             label = "Symmetry",
                             value = "${(report.symmetryScore * 100f).roundToInt()}%",
-                            valueColor = if (report.symmetryScore >= 0.7f) StudioSuccess else StudioWarning
+                            valueColor = if (report.symmetryScore >= 0.7f) sc.success else sc.warning
                         )
                         if (report.detectedLandmarks.isNotEmpty()) {
                             Text(
                                 "Landmarks: ${report.detectedLandmarks.joinToString()}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioTextSecondaryBalanced
+                                color = sc.textSecondary
                             )
                         }
                         report.warnings.forEach { warn ->
-                            Text("• $warn", style = MaterialTheme.typography.labelSmall, color = StudioWarning)
+                            Text("• $warn", style = MaterialTheme.typography.labelSmall, color = sc.warning)
                         }
                         if (report.flaggedBoneIds.isNotEmpty()) {
                             Text(
                                 "Flagged bones highlighted red (${report.flaggedBoneIds.size}) — adjust in viewport or edit bones below.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioDanger
+                                color = sc.danger
                             )
                         }
                     }
                 }
             }
-            HorizontalDivider(color = StudioBorderBalancedDark)
+            HorizontalDivider(color = sc.hairlineBorder)
         }
 
         // MANUAL BONE CREATION & EDITING TOOLS
-        Text("Manual Bone Tools", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Manual Bone Tools")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             PanelActionButton3D("New Armature", Icons.Outlined.AccessibilityNew, { viewModel.createEmptyArmature() }, Modifier.weight(1f).testTag("create_empty_armature_button"))
             PanelActionButton3D("+ Bone", Icons.Outlined.Add, { viewModel.addManualBone() }, Modifier.weight(1f).testTag("add_manual_bone_button"))
@@ -314,8 +316,8 @@ internal fun LeftSkeletonStudioPage3D(
                 }
             }
 
-            HorizontalDivider(color = StudioBorderBalancedDark)
-            Text("Display & Hierarchy (${arm.bones.size} bones)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+            HorizontalDivider(color = sc.hairlineBorder)
+            StudioSectionLabel("Display & Hierarchy (${arm.bones.size} bones)")
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -342,7 +344,7 @@ internal fun LeftSkeletonStudioPage3D(
             // Bone Collections visibility toggles
             val collectionsInUse = arm.bones.map { it.collection }.distinct()
             if (collectionsInUse.isNotEmpty()) {
-                Text("Bone Collections", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                Text("Bone Collections", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -359,7 +361,7 @@ internal fun LeftSkeletonStudioPage3D(
             }
 
             // Quick Bone Selector List (supports multi-bone selection)
-            Text("Bones (Tap to Select · Multi ${arm.selectedBoneIds.size})", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Bones (Tap to Select · Multi ${arm.selectedBoneIds.size})", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             arm.bones.take(40).forEach { b ->
                 val isAct = b.id == arm.activeBoneId
                 val isMulti = b.id in arm.selectedBoneIds
@@ -368,8 +370,8 @@ internal fun LeftSkeletonStudioPage3D(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 40.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (isAct || isMulti) StudioSelectedTintFill else StudioPanelCharcoal)
-                        .border(1.dp, if (isAct) StudioPureWhite else if (isMulti) MaterialTheme.colorScheme.primary else StudioHairlineBorder, RoundedCornerShape(6.dp))
+                        .background(if (isAct || isMulti) sc.buttonHoverFill else sc.cardBg)
+                        .border(1.dp, if (isAct) sc.textPrimary else if (isMulti) MaterialTheme.colorScheme.primary else sc.hairlineBorder, RoundedCornerShape(6.dp))
                         .clickable { viewModel.selectBoneInArmature(armObj.id, b.id, multiSelect = false) }
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +380,7 @@ internal fun LeftSkeletonStudioPage3D(
                     Text(
                         text = if (b.parentId != null) "↳ ${b.name}" else b.name,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isAct) FontWeight.Bold else FontWeight.Normal),
-                        color = if (isAct || isMulti) StudioPureWhite else StudioTextPrimary,
+                        color = sc.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -386,7 +388,7 @@ internal fun LeftSkeletonStudioPage3D(
                     Text(
                         text = b.collection,
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondaryBalanced
+                        color = sc.textSecondary
                     )
                     IconButton(
                         onClick = { viewModel.selectBoneInArmature(armObj.id, b.id, multiSelect = true) },
@@ -395,16 +397,16 @@ internal fun LeftSkeletonStudioPage3D(
                         Icon(
                             imageVector = if (isMulti) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
                             contentDescription = "Toggle multi-select bone",
-                            tint = if (isMulti) MaterialTheme.colorScheme.primary else StudioTextSecondaryBalanced
+                            tint = if (isMulti) MaterialTheme.colorScheme.primary else sc.textSecondary
                         )
                     }
                 }
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
         // Editable & Persistent Skeleton Template Library
-        Text("Skeleton Templates", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Skeleton Templates")
         if (arm != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedTextField(
@@ -424,9 +426,9 @@ internal fun LeftSkeletonStudioPage3D(
         }
         ui3D.savedSkeletonTemplates.forEach { tpl ->
             Surface(
-                color = StudioPanelCharcoal,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, StudioHairlineBorder),
+                border = BorderStroke(1.dp, sc.hairlineBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -439,8 +441,8 @@ internal fun LeftSkeletonStudioPage3D(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(tpl.name, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-                            Text("${tpl.profile.label} · ${tpl.bones.size} bones", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                            Text(tpl.name, style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
+                            Text("${tpl.profile.label} · ${tpl.bones.size} bones", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Apply", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -448,7 +450,7 @@ internal fun LeftSkeletonStudioPage3D(
                                 onClick = { viewModel.duplicateSkeletonTemplate(tpl.id) },
                                 modifier = Modifier.size(36.dp).testTag("duplicate_tpl_${tpl.id}")
                             ) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate template", tint = StudioTextSecondaryBalanced)
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate template", tint = sc.textSecondary)
                             }
                             if (!tpl.isBuiltIn) {
                                 IconButton(
@@ -458,13 +460,13 @@ internal fun LeftSkeletonStudioPage3D(
                                     },
                                     modifier = Modifier.size(36.dp).testTag("edit_tpl_${tpl.id}")
                                 ) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Rename template", tint = StudioTextSecondaryBalanced)
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Rename template", tint = sc.textSecondary)
                                 }
                                 IconButton(
                                     onClick = { viewModel.deleteSkeletonTemplate(tpl.id) },
                                     modifier = Modifier.size(36.dp).testTag("delete_tpl_${tpl.id}")
                                 ) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete template", tint = StudioDanger)
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete template", tint = sc.danger)
                                 }
                             }
                         }
@@ -501,6 +503,7 @@ internal fun LeftRiggingStudioPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolveTargetArmatureFromList(scene.objects) }
     val arm = armObj?.armatureData
     val targetMesh = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolvePrimaryRiggedMesh(scene.objects) }
@@ -515,7 +518,7 @@ internal fun LeftRiggingStudioPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Rigging Workflow", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Rigging Workflow")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             RigWorkflowMode.entries.forEach { wf ->
                 StudioSegmentedTab(
@@ -532,7 +535,7 @@ internal fun LeftRiggingStudioPage3D(
         }
 
         // Skinning Method Selector
-        Text("Deformation Method", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Deformation Method")
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SkinningMethod.entries.forEach { m ->
                 StudioSegmentedTab(
@@ -549,13 +552,13 @@ internal fun LeftRiggingStudioPage3D(
 
         if (ui3D.rigJobActive) {
             Surface(
-                color = StudioPanelCharcoal,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioInfo),
+                border = BorderStroke(1.dp, sc.info),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(ui3D.rigJobMessage.ifEmpty { "Skinning..." }, style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                    Text(ui3D.rigJobMessage.ifEmpty { "Skinning..." }, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                     LinearProgressIndicator(progress = { ui3D.rigJobProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(
                         onClick = { viewModel.cancelRigBackgroundJob() },
@@ -592,13 +595,13 @@ internal fun LeftRiggingStudioPage3D(
                     onClick = { viewModel.unbindMeshRig(clearWeights = true) },
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("detach_rig_button")
                 ) {
-                    Text("Detach Rig", style = MaterialTheme.typography.labelSmall, color = StudioDanger)
+                    Text("Detach Rig", style = MaterialTheme.typography.labelSmall, color = sc.danger)
                 }
             }
             Text(
                 "Weight Threshold: ${String.format(Locale.US, "%.3f", binding.weightThreshold)}",
                 style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondaryBalanced
+                color = sc.textSecondary
             )
             Slider(
                 value = binding.weightThreshold.coerceIn(0.0001f, 0.25f),
@@ -626,16 +629,16 @@ internal fun LeftRiggingStudioPage3D(
 
         if (ui3D.weightPaintMode || ui3D.activeRigWorkflow != RigWorkflowMode.AUTOMATIC) {
             Surface(
-                color = StudioPanelCharcoal,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioHairlineBorder),
+                border = BorderStroke(1.dp, sc.hairlineBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         "Weight Paint (${activeBone?.name ?: "Select a Bone"})",
                         style = MaterialTheme.typography.labelMedium,
-                        color = StudioPureWhite
+                        color = sc.textPrimary
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -653,7 +656,7 @@ internal fun LeftRiggingStudioPage3D(
                     Text(
                         "Weight: ${String.format(Locale.US, "%.2f", ui3D.weightPaintValue)} · Radius: ${String.format(Locale.US, "%.2fm", ui3D.weightPaintRadius)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondaryBalanced
+                        color = sc.textSecondary
                     )
                     Slider(
                         value = ui3D.weightPaintValue,
@@ -684,7 +687,7 @@ internal fun LeftRiggingStudioPage3D(
         }
 
         // Batch Weight Cleanup & Transfer Tools
-        Text("Weight Processing & Cleanup", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Weight Processing & Cleanup")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             PanelActionButton3D("Smooth", Icons.Outlined.BlurOn, { viewModel.applyBatchWeightOperation("SMOOTH") }, Modifier.weight(1f).testTag("weights_smooth_button"))
             PanelActionButton3D("Normalize", Icons.Outlined.Equalizer, { viewModel.applyBatchWeightOperation("NORMALIZE") }, Modifier.weight(1f).testTag("weights_normalize_button"))
@@ -701,7 +704,7 @@ internal fun LeftRiggingStudioPage3D(
         // Rigid Mechanical Attachment & Vertex Groups
         if (binding != null && arm != null) {
             if (binding.skinningMethod == SkinningMethod.RIGID_ATTACHMENT) {
-                Text("Rigid Attached Bone", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                StudioSectionLabel("Rigid Attached Bone")
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -715,7 +718,7 @@ internal fun LeftRiggingStudioPage3D(
                     }
                 }
             }
-            Text("Vertex Groups (${binding.vertexGroups.size})", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+            StudioSectionLabel("Vertex Groups (${binding.vertexGroups.size})")
             binding.vertexGroups.take(24).forEach { vg ->
                 val isAct = vg.boneId == arm.activeBoneId
                 Row(
@@ -723,8 +726,8 @@ internal fun LeftRiggingStudioPage3D(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 40.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (isAct) StudioSelectedTintFill else StudioPanelCharcoal)
-                        .border(1.dp, if (isAct) StudioPureWhite else StudioHairlineBorder, RoundedCornerShape(6.dp))
+                        .background(if (isAct) sc.buttonHoverFill else sc.cardBg)
+                        .border(1.dp, if (isAct) sc.textPrimary else sc.hairlineBorder, RoundedCornerShape(6.dp))
                         .clickable {
                             armObj.let { viewModel.selectBoneInArmature(it.id, vg.boneId) }
                         }
@@ -733,8 +736,8 @@ internal fun LeftRiggingStudioPage3D(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(vg.boneName, style = MaterialTheme.typography.labelSmall, color = StudioPureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${vg.weights.size} verts weighted", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Text(vg.boneName, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${vg.weights.size} verts weighted", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     }
                     IconButton(
                         onClick = { viewModel.toggleVertexGroupLock(vg.boneId) },
@@ -743,7 +746,7 @@ internal fun LeftRiggingStudioPage3D(
                         Icon(
                             imageVector = if (vg.locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                             contentDescription = "Toggle vertex group lock",
-                            tint = if (vg.locked) StudioWarning else StudioTextSecondaryBalanced
+                            tint = if (vg.locked) sc.warning else sc.textSecondary
                         )
                     }
                     IconButton(
@@ -753,7 +756,7 @@ internal fun LeftRiggingStudioPage3D(
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = "Remove bone influence",
-                            tint = StudioDanger
+                            tint = sc.danger
                         )
                     }
                 }
@@ -768,6 +771,7 @@ internal fun LeftIkConstraintsStudioPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolveTargetArmatureFromList(scene.objects) }
     val arm = armObj?.armatureData
     val bone = arm?.bones?.firstOrNull { it.id == arm.activeBoneId }
@@ -779,18 +783,18 @@ internal fun LeftIkConstraintsStudioPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (arm == null || bone == null) {
-            Text("Create or select an Armature & Bone to configure IK/FK, Limits & Constraints.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
+            Text("Create or select an Armature & Bone to configure IK/FK, Limits & Constraints.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
         }
 
-        Text("Active Bone: ${bone.name}", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
+        Text("Active Bone: ${bone.name}", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
 
         // Bone Role & Custom Control Shape
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSegmentedTab("Deform", bone.isDeformBone, { viewModel.updateActiveBoneLimits(isDeform = !bone.isDeformBone) }, Modifier.weight(1f))
             StudioSegmentedTab("Control", bone.isControlBone, { viewModel.updateActiveBoneLimits(isControl = !bone.isControlBone) }, Modifier.weight(1f))
         }
-        Text("Control Handle Shape", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Control Handle Shape")
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -805,10 +809,10 @@ internal fun LeftIkConstraintsStudioPage3D(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // IK / FK Solver Settings
-        Text("Inverse / Forward Kinematics", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Inverse / Forward Kinematics")
         StudioSegmentedTab(
             label = if (bone.useIk) "IK Solver: ENABLED" else "IK Solver: DISABLED",
             selected = bone.useIk,
@@ -816,14 +820,14 @@ internal fun LeftIkConstraintsStudioPage3D(
             modifier = Modifier.fillMaxWidth().testTag("toggle_bone_ik_button")
         )
         if (bone.useIk) {
-            Text("IK ↔ FK Blend: ${(bone.ikFkBlend * 100f).roundToInt()}% IK", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("IK ↔ FK Blend: ${(bone.ikFkBlend * 100f).roundToInt()}% IK", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Slider(
                 value = bone.ikFkBlend,
                 onValueChange = { viewModel.configureActiveBoneIk(ikFkBlend = it, isContinuous = true) },
                 onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
                 valueRange = 0f..1f
             )
-            Text("Chain Length: ${bone.ikChainLength}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Chain Length: ${bone.ikChainLength}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (1..5).forEach { cl ->
                     StudioSegmentedTab(
@@ -834,7 +838,7 @@ internal fun LeftIkConstraintsStudioPage3D(
                     )
                 }
             }
-            Text("IK Target Bone", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("IK Target Bone", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 arm.bones.filter { it.id != bone.id }.forEach { candidate ->
                     StudioSegmentedTab(
@@ -844,7 +848,7 @@ internal fun LeftIkConstraintsStudioPage3D(
                     )
                 }
             }
-            Text("Pole Target Bone", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Pole Target Bone", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 arm.bones.filter { it.id != bone.id }.forEach { candidate ->
                     StudioSegmentedTab(
@@ -856,10 +860,10 @@ internal fun LeftIkConstraintsStudioPage3D(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Mechanical Joint Type & Angle Rotation Limits
-        Text("Mechanical Joint & Limits", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Mechanical Joint & Limits")
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             MechanicalJointType.entries.forEach { mj ->
                 StudioSegmentedTab(
@@ -876,25 +880,25 @@ internal fun LeftIkConstraintsStudioPage3D(
             StudioSegmentedTab("Limit Z", lim.enabledZ, { viewModel.updateActiveBoneLimits(limits = lim.copy(enabledZ = !lim.enabledZ)) }, Modifier.weight(1f))
         }
         if (lim.enabledX) {
-            Text("X Limits: ${lim.minDegX.roundToInt()}° .. ${lim.maxDegX.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("X Limits: ${lim.minDegX.roundToInt()}° .. ${lim.maxDegX.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Slider(value = lim.minDegX, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(minDegX = it.coerceAtMost(lim.maxDegX))) }, valueRange = -180f..0f)
             Slider(value = lim.maxDegX, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(maxDegX = it.coerceAtLeast(lim.minDegX))) }, valueRange = 0f..180f)
         }
         if (lim.enabledY) {
-            Text("Y Limits: ${lim.minDegY.roundToInt()}° .. ${lim.maxDegY.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Y Limits: ${lim.minDegY.roundToInt()}° .. ${lim.maxDegY.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Slider(value = lim.minDegY, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(minDegY = it.coerceAtMost(lim.maxDegY))) }, valueRange = -180f..0f)
             Slider(value = lim.maxDegY, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(maxDegY = it.coerceAtLeast(lim.minDegY))) }, valueRange = 0f..180f)
         }
         if (lim.enabledZ) {
-            Text("Z Limits: ${lim.minDegZ.roundToInt()}° .. ${lim.maxDegZ.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Z Limits: ${lim.minDegZ.roundToInt()}° .. ${lim.maxDegZ.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Slider(value = lim.minDegZ, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(minDegZ = it.coerceAtMost(lim.maxDegZ))) }, valueRange = -180f..0f)
             Slider(value = lim.maxDegZ, onValueChange = { viewModel.updateActiveBoneLimits(limits = lim.copy(maxDegZ = it.coerceAtLeast(lim.minDegZ))) }, valueRange = 0f..180f)
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Twist & Bendy Bone (B-Bone) Controls
-        Text("Twist & Bendy Segments", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Twist & Bendy Segments")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSegmentedTab(
                 label = if (bone.isTwistBone) "Twist Bone: ON" else "Twist Bone: OFF",
@@ -909,32 +913,34 @@ internal fun LeftIkConstraintsStudioPage3D(
                 modifier = Modifier.weight(1f).testTag("bbone_segments_button")
             )
         }
-        Text("Twist Roll Factor: ${(bone.twistFactor * 100f).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Text("Twist Roll Factor: ${(bone.twistFactor * 100f).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(
             value = bone.twistFactor.coerceIn(0f, 1f),
             onValueChange = { viewModel.updateBoneTwistAndBendy(twistFactor = it) },
             valueRange = 0f..1f
         )
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
-        // Bone Constraints Stack (Full Target, Influence, Axis & Range Controls)
-        Text("Bone Constraints (${bone.constraints.size})", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            BoneConstraintType.entries.forEach { ct ->
-                OutlinedButton(
-                    onClick = { viewModel.addConstraintToActiveBone(ct) },
-                    modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("add_constraint_${ct.name.lowercase()}")
-                ) {
-                    Text("+ ${ct.label}", style = MaterialTheme.typography.labelSmall)
+        // Bone Constraints Stack (2-column grid to keep buttons centered and prevent drawer edge clipping)
+        StudioSectionLabel("Bone Constraints (${bone.constraints.size})")
+        BoneConstraintType.entries.chunked(2).forEach { pair ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                pair.forEach { ct ->
+                    PanelActionButton3D(
+                        label = "+ ${ct.label}",
+                        onClick = { viewModel.addConstraintToActiveBone(ct) },
+                        modifier = Modifier.weight(1f).testTag("add_constraint_${ct.name.lowercase()}")
+                    )
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         bone.constraints.forEach { c ->
             Surface(
-                color = StudioPanelCharcoal,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioHairlineBorder),
+                border = BorderStroke(1.dp, sc.hairlineBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -944,19 +950,19 @@ internal fun LeftIkConstraintsStudioPage3D(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(c.type.label, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                            Text(c.type.label, style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
                             val tName = arm.bones.firstOrNull { it.id == c.targetBoneId }?.name ?: "None"
-                            Text("Target: $tName · Inf ${String.format(Locale.US, "%.2f", c.influence)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                            Text("Target: $tName · Inf ${String.format(Locale.US, "%.2f", c.influence)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         }
                         IconButton(onClick = { viewModel.toggleConstraintOnActiveBone(c.id) }, modifier = Modifier.size(36.dp)) {
                             Icon(
                                 if (c.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                 contentDescription = "Toggle constraint",
-                                tint = if (c.enabled) StudioSuccess else StudioDisabledBalanced
+                                tint = if (c.enabled) sc.success else sc.textDisabled
                             )
                         }
                         IconButton(onClick = { viewModel.removeConstraintFromActiveBone(c.id) }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove constraint", tint = StudioDanger)
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove constraint", tint = sc.danger)
                         }
                     }
                     Slider(
@@ -991,7 +997,7 @@ internal fun LeftIkConstraintsStudioPage3D(
                         }
                     }
                     if (c.type == BoneConstraintType.LIMIT_ROTATION) {
-                        Text("Clamp Z Range: ${c.minZ.roundToInt()}° .. ${c.maxZ.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Text("Clamp Z Range: ${c.minZ.roundToInt()}° .. ${c.maxZ.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         Slider(
                             value = c.minZ.coerceIn(-180f, 0f),
                             onValueChange = { v -> viewModel.updateConstraintOnActiveBone(c.id, isContinuous = true) { it.copy(minZ = v) } },
@@ -1006,7 +1012,7 @@ internal fun LeftIkConstraintsStudioPage3D(
                         )
                     }
                     if (c.type == BoneConstraintType.LIMIT_LOCATION) {
-                        Text("Max Radius/Range: ${String.format(Locale.US, "%.2fm", c.maxX)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Text("Max Radius/Range: ${String.format(Locale.US, "%.2fm", c.maxX)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         Slider(
                             value = c.maxX.coerceIn(0.05f, 5f),
                             onValueChange = { v -> viewModel.updateConstraintOnActiveBone(c.id, isContinuous = true) { it.copy(minX = -v, minY = -v, minZ = -v, maxX = v, maxY = v, maxZ = v) } },
@@ -1026,6 +1032,7 @@ internal fun LeftRigValidationPosePage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val arm = remember(scene.objects, ui3D.selectedObjectIds) {
         viewModel.resolveTargetArmatureFromList(scene.objects)?.armatureData
     }
@@ -1046,36 +1053,36 @@ internal fun LeftRigValidationPosePage3D(
         val report = ui3D.lastRigValidationReport
         if (report != null) {
             Surface(
-                color = StudioPanelCharcoal,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, if (report.isRigReady) StudioSuccess else StudioWarning),
+                border = BorderStroke(1.dp, if (report.isRigReady) sc.success else sc.warning),
                 modifier = Modifier.fillMaxWidth().testTag("rig_validation_report_card")
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     TelemetryRow(
                         label = "Rig Readiness",
                         value = if (report.isRigReady) "READY" else "${report.errorCount} ERR / ${report.warningCount} WARN",
-                        valueColor = if (report.isRigReady) StudioSuccess else StudioWarning
+                        valueColor = if (report.isRigReady) sc.success else sc.warning
                     )
                     TelemetryRow("Weight Coverage", "${report.weightCoveragePercent.roundToInt()}%")
                     report.passedChecks.forEach { ok ->
-                        Text("✓ $ok", style = MaterialTheme.typography.labelSmall, color = StudioSuccess)
+                        Text("✓ $ok", style = MaterialTheme.typography.labelSmall, color = sc.success)
                     }
                     report.issues.forEach { issue ->
                         Surface(
-                            color = StudioSecondaryPanelDark,
+                            color = sc.panelBg,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, StudioHairlineBorder),
+                            border = BorderStroke(1.dp, sc.hairlineBorder),
                             modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                         ) {
                             Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
                                     "[${issue.severity.label}] ${issue.message}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (issue.severity == RigIssueSeverity.ERROR) StudioDanger else StudioWarning
+                                    color = if (issue.severity == RigIssueSeverity.ERROR) sc.danger else sc.warning
                                 )
                                 if (issue.suggestedFix.isNotBlank()) {
-                                    Text(issue.suggestedFix, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                                    Text(issue.suggestedFix, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                 }
                                 issue.autoFixActionId?.let { fixId ->
                                     OutlinedButton(
@@ -1092,14 +1099,14 @@ internal fun LeftRigValidationPosePage3D(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Non-Destructive Rig Pose Testing (Phase 3 verification ONLY, not Phase 6 animation)
-        Text("Non-Destructive Pose Testing", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Non-Destructive Pose Testing")
         Text(
             "Verify joint bending, limits, IK targets, and skinning quality without modifying rest geometry.",
             style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondaryBalanced
+            color = sc.textSecondary
         )
         PanelActionButton3D(
             label = "Reset All Bones to Rest Pose",
@@ -1125,12 +1132,13 @@ internal fun RightBoneRigPropertiesPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolveTargetArmatureFromList(scene.objects) }
     val arm = armObj?.armatureData
     val bone = arm?.bones?.firstOrNull { it.id == arm.activeBoneId }
 
     if (arm == null || bone == null) {
-        Text("Select an Armature bone in the 3D viewport or Skeleton Studio to inspect & edit coordinates.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
+        Text("Select an Armature bone in the 3D viewport or Skeleton Studio to inspect & edit coordinates.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
         return
     }
 
@@ -1159,7 +1167,7 @@ internal fun RightBoneRigPropertiesPage3D(
         }
 
         // Parent Bone Selector
-        Text("Parent Bone", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Parent Bone")
         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSegmentedTab("None", bone.parentId == null, { viewModel.reparentActiveBone(null) })
             arm.bones.filter { it.id != bone.id }.take(20).forEach { candidate ->
@@ -1171,8 +1179,8 @@ internal fun RightBoneRigPropertiesPage3D(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Rest Head (Local)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Rest Head (Local)")
         DoubleTransformEditor(
             objectId = "${bone.id}_head",
             prefix = "bone_head",
@@ -1186,7 +1194,7 @@ internal fun RightBoneRigPropertiesPage3D(
             }
         )
 
-        Text("Rest Tail (Local)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Rest Tail (Local)")
         DoubleTransformEditor(
             objectId = "${bone.id}_tail",
             prefix = "bone_tail",
@@ -1200,7 +1208,7 @@ internal fun RightBoneRigPropertiesPage3D(
             }
         )
 
-        Text("Bone Roll: ${bone.rollDeg.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Text("Bone Roll: ${bone.rollDeg.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(
             value = bone.rollDeg.coerceIn(-180f, 180f),
             onValueChange = { viewModel.editActiveBoneTransform(rollDeg = it) },
@@ -1208,12 +1216,12 @@ internal fun RightBoneRigPropertiesPage3D(
             valueRange = -180f..180f
         )
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Live Pose Offset Location (Testing)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Live Pose Offset Location (Testing)")
         Text(
             "X ${String.format(Locale.US, "%.2f", bone.poseLocX)} · Y ${String.format(Locale.US, "%.2f", bone.poseLocY)} · Z ${String.format(Locale.US, "%.2f", bone.poseLocZ)}",
             style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondaryBalanced
+            color = sc.textSecondary
         )
         Slider(
             value = bone.poseLocX.coerceIn(-2f, 2f),
@@ -1234,7 +1242,7 @@ internal fun RightBoneRigPropertiesPage3D(
             valueRange = -2f..2f
         )
 
-        Text("Live Pose Offset Rotation (Testing)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Live Pose Offset Rotation (Testing)")
         RotationAxisSliders(
             x = bone.poseRotX,
             y = bone.poseRotY,

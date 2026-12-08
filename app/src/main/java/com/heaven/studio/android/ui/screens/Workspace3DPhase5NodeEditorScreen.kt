@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
+import com.heaven.studio.android.ui.components.StudioPrimaryButton
+import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
@@ -48,6 +50,7 @@ internal fun ShaderNodeEditorOverlay(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val activeMat = remember(scene.materials, ui3D.activeNodeGraphMaterialId) {
         viewModel.resolvePhase5ActiveMaterial(scene)
     } ?: return
@@ -71,14 +74,14 @@ internal fun ShaderNodeEditorOverlay(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioWorkspaceBackdrop.copy(alpha = 0.97f))
+            .background(sc.backdrop.copy(alpha = 0.97f))
             .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.ime))
             .testTag("shader_node_editor_overlay"),
-        color = StudioWorkspaceBackdrop
+        color = sc.backdrop
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Action Bar
-            Surface(color = StudioPanelCharcoal, border = BorderStroke(1.dp, StudioBorderBalancedDark)) {
+            Surface(color = sc.panelElevated, border = BorderStroke(1.dp, sc.hairlineBorder)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -87,11 +90,11 @@ internal fun ShaderNodeEditorOverlay(
                     Image(
                         bitmap = previewBitmap,
                         contentDescription = "Live Shader Graph Material Preview",
-                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, StudioHairlineBorder, RoundedCornerShape(6.dp))
+                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Shader Graph: ${activeMat.name}", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite, maxLines = 1)
-                        Text("${graph.nodes.size} nodes • ${graph.links.size} links", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Text("Shader Graph: ${activeMat.name}", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary, maxLines = 1)
+                        Text("${graph.nodes.size} nodes • ${graph.links.size} links", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         StudioSegmentedTab(
@@ -105,14 +108,11 @@ internal fun ShaderNodeEditorOverlay(
                         OpStepButton("Group", "node_editor_group_btn") { viewModel.groupSelectedShaderNodes() }
                         OpStepButton("Dup", "node_editor_dup_btn") { viewModel.duplicateSelectedShaderNodes() }
                         OpStepButton("Del", "node_editor_del_btn") { viewModel.deleteSelectedShaderNodes() }
-                        Button(
+                        StudioPrimaryButton(
+                            label = "Done",
                             onClick = { viewModel.closeShaderNodeEditor() },
-                            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 36.dp).testTag("node_editor_close_btn")
-                        ) {
-                            Text("Done", style = MaterialTheme.typography.labelSmall)
-                        }
+                            testTag = "node_editor_close_btn"
+                        )
                     }
                 }
             }
@@ -121,8 +121,8 @@ internal fun ShaderNodeEditorOverlay(
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 // Left Palette (all 25 ShaderNodeType entries searchable)
                 Surface(
-                    color = StudioPanelCharcoal,
-                    border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                    color = sc.panelBg,
+                    border = BorderStroke(1.dp, sc.hairlineBorder),
                     modifier = Modifier.width(172.dp).fillMaxHeight()
                 ) {
                     Column(modifier = Modifier.fillMaxSize().padding(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -131,15 +131,15 @@ internal fun ShaderNodeEditorOverlay(
                             onValueChange = { searchQuery = it },
                             placeholder = { Text("Search nodes (25)…", style = MaterialTheme.typography.labelSmall) },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.labelSmall.copy(color = StudioPureWhite),
+                            textStyle = MaterialTheme.typography.labelSmall.copy(color = sc.textPrimary),
                             modifier = Modifier.fillMaxWidth().testTag("node_palette_search")
                         )
                         Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             filteredNodeTypes.forEach { nType ->
                                 Surface(
-                                    color = StudioSecondaryPanelDark,
+                                    color = sc.cardBg,
                                     shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                                    border = BorderStroke(1.dp, sc.hairlineBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(6.dp))
@@ -149,8 +149,8 @@ internal fun ShaderNodeEditorOverlay(
                                         .testTag("add_node_${nType.name.lowercase()}")
                                 ) {
                                     Row(modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text(nType.label, style = MaterialTheme.typography.labelSmall, color = StudioPureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        Text(nType.category.take(3), style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                                        Text(nType.label, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Text(nType.category.take(3), style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                     }
                                 }
                             }
@@ -159,11 +159,12 @@ internal fun ShaderNodeEditorOverlay(
                 }
 
                 // Center Interactive Node Graph Canvas
+                val canvasGridCol = sc.hairlineBorder.copy(alpha = 0.45f)
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .background(Color(0xFF14161A))
+                        .background(sc.viewportBg)
                         .clipToBounds()
                         .pointerInput(Unit) {
                             detectTransformGestures { _, pan, zoom, _ ->
@@ -179,12 +180,12 @@ internal fun ShaderNodeEditorOverlay(
                         if (step >= 10f) {
                             var gx = (panOffset.x % step + step) % step
                             while (gx < size.width) {
-                                drawLine(Color(0xFF1E2228), Offset(gx, 0f), Offset(gx, size.height), 1f)
+                                drawLine(canvasGridCol, Offset(gx, 0f), Offset(gx, size.height), 1f)
                                 gx += step
                             }
                             var gy = (panOffset.y % step + step) % step
                             while (gy < size.height) {
-                                drawLine(Color(0xFF1E2228), Offset(0f, gy), Offset(size.width, gy), 1f)
+                                drawLine(canvasGridCol, Offset(0f, gy), Offset(size.width, gy), 1f)
                                 gy += step
                             }
                         }
@@ -226,9 +227,9 @@ internal fun ShaderNodeEditorOverlay(
                         var dragY by remember(node.id, node.y) { mutableStateOf(node.y) }
 
                         Surface(
-                            color = StudioPanelCharcoal,
+                            color = sc.panelElevated,
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(if (isSel) 2.dp else 1.dp, if (isSel) StudioPureWhite else StudioBorderBalancedDark),
+                            border = BorderStroke(if (isSel) 2.dp else 1.dp, if (isSel) sc.selectionPrimary else sc.hairlineBorder),
                             modifier = Modifier
                                 .offset { IntOffset(sx, sy) }
                                 .width(156.dp)
@@ -249,9 +250,9 @@ internal fun ShaderNodeEditorOverlay(
                         ) {
                             Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text(node.title, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = StudioPureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(node.title, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                     if (node.groupId != null) {
-                                        Text("GRP", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = StudioInfo)
+                                        Text("GRP", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = sc.info)
                                     }
                                 }
                                 // Output Sockets
@@ -261,7 +262,7 @@ internal fun ShaderNodeEditorOverlay(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(if (isPending) StudioPureWhite.copy(alpha = 0.2f) else Color.Transparent)
+                                            .background(if (isPending) sc.activeFill.copy(alpha = 0.2f) else Color.Transparent)
                                             .clickable {
                                                 pendingOutput = if (isPending) null else (node.id to outSpec.name)
                                             }
@@ -269,7 +270,7 @@ internal fun ShaderNodeEditorOverlay(
                                         horizontalArrangement = Arrangement.End,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(outSpec.name, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = StudioTextSecondaryBalanced)
+                                        Text(outSpec.name, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = sc.textSecondary)
                                         Spacer(Modifier.width(5.dp))
                                         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(socketColor(outSpec.dataType)))
                                     }
@@ -305,7 +306,7 @@ internal fun ShaderNodeEditorOverlay(
                                         Text(
                                             if (linked != null) "${inSpec.name} (✕)" else inSpec.name,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = if (linked != null) StudioPureWhite else StudioTextSecondaryBalanced
+                                            color = if (linked != null) sc.textPrimary else sc.textSecondary
                                         )
                                     }
                                 }
@@ -315,14 +316,14 @@ internal fun ShaderNodeEditorOverlay(
 
                     if (pendingOutput != null) {
                         Surface(
-                            color = StudioPureWhite,
+                            color = sc.activeFill,
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
                         ) {
                             Text(
                                 "Connecting ${pendingOutput!!.second} — tap any input socket or tap output again to cancel",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = StudioSelectedOnWhite,
+                                color = sc.onActiveFill,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -331,16 +332,16 @@ internal fun ShaderNodeEditorOverlay(
 
                 // Right Node Parameter Inspector
                 Surface(
-                    color = StudioPanelCharcoal,
-                    border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                    color = sc.panelBg,
+                    border = BorderStroke(1.dp, sc.hairlineBorder),
                     modifier = Modifier.width(196.dp).fillMaxHeight()
                 ) {
                     Column(modifier = Modifier.fillMaxSize().padding(8.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Phase5SectionLabel("NODE INSPECTOR")
+                        StudioSectionLabel("NODE INSPECTOR")
                         if (selectedNode == null) {
-                            Text("Tap a node on the canvas to edit its parameters, or tap an output dot then an input dot to link nodes.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
+                            Text("Tap a node on the canvas to edit its parameters, or tap an output dot then an input dot to link nodes.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
                         } else {
-                            Text(selectedNode.title, style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
+                            Text(selectedNode.title, style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
                             selectedNode.floatParams.forEach { (k, v) ->
                                 val maxV = when {
                                     k.contains("Scale") -> 25f
@@ -355,13 +356,13 @@ internal fun ShaderNodeEditorOverlay(
                                 }) { viewModel.finishInteractiveEdit3D() }
                             }
                             selectedNode.colorParams.forEach { (k, argb) ->
-                                Text(k, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                                Text(k, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                 ColorSwatchStrip(argb, "node_color_${k.lowercase()}") { newArgb ->
                                     viewModel.updateShaderNodeColorParam(selectedNode.id, k, newArgb)
                                 }
                             }
                             if (selectedNode.type == ShaderNodeType.MATH) {
-                                Phase5SectionLabel("MATH OPERATION")
+                                StudioSectionLabel("MATH OPERATION")
                                 val curOp = selectedNode.stringParams["op"] ?: ShaderMathOp.MULTIPLY.name
                                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     ShaderMathOp.entries.forEach { op ->
@@ -372,7 +373,7 @@ internal fun ShaderNodeEditorOverlay(
                                 }
                             }
                             if (selectedNode.type == ShaderNodeType.IMAGE_TEXTURE) {
-                                Phase5SectionLabel("IMAGE TEXTURE")
+                                StudioSectionLabel("IMAGE TEXTURE")
                                 val curTexId = selectedNode.stringParams["textureId"]
                                 scene.textures.forEach { tex ->
                                     StudioSegmentedTab(tex.name, curTexId == tex.id, {
@@ -381,7 +382,7 @@ internal fun ShaderNodeEditorOverlay(
                                 }
                             }
                             if (selectedNode.type == ShaderNodeType.COLOR_RAMP) {
-                                Phase5SectionLabel("COLOR RAMP STOPS")
+                                StudioSectionLabel("COLOR RAMP STOPS")
                                 selectedNode.rampStops.forEachIndexed { idx, stop ->
                                     PbrSliderRow("Stop ${idx + 1} Pos", stop.position, 0f..1f, "ramp_stop_$idx", { p ->
                                         viewModel.updateShaderNodeRampStop(selectedNode.id, idx, pos = p)

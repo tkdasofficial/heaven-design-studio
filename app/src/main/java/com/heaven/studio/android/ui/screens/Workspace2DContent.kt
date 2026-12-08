@@ -75,13 +75,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine2d.Canvas2DTransformOps
 import com.heaven.studio.android.ui.components.AiCreatePanel
 import com.heaven.studio.android.ui.components.StudioIconButton
-import com.heaven.studio.android.ui.theme.StudioHairlineBorder
-import com.heaven.studio.android.ui.theme.StudioPanelCharcoal
-import com.heaven.studio.android.ui.theme.StudioTextPrimary
-import com.heaven.studio.android.ui.theme.StudioTextSecondaryBalanced
-import com.heaven.studio.android.ui.theme.StudioViewportBg
+import com.heaven.studio.android.ui.theme.LocalStudioColors
+import com.heaven.studio.android.ui.theme.StudioColors
 import com.heaven.studio.android.ui.viewmodel.Workspace2DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceShellState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
@@ -892,6 +890,7 @@ private fun Canvas2DViewport(
     onRequestTextInsert: (Offset) -> Unit
 ) {
     val state2D = doc.state2D
+    val sc = LocalStudioColors.current
     val context = LocalContext.current
     val textMeasurer = rememberTextMeasurer()
     val pathCache = remember { Cached2DPathPool() }
@@ -979,7 +978,7 @@ private fun Canvas2DViewport(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(StudioViewportBg)
+            .background(sc.viewportBg)
             .onSizeChanged { viewSize = it }
             .pointerInput(Unit) {
                 // Dedicated two-finger pinch & pan gesture (never fights 1-finger drawing)
@@ -1391,19 +1390,37 @@ private fun Canvas2DViewport(
                     scale = baseScale,
                     selectedId = ui2D.selectedElementId,
                     selectedIds = ui2D.selectedElementIds,
+                    activeBezierHit = ui2D.activeBezierNodeHit,
                     showRotateHandle = ui2D.activeTool == Tool2D.TRANSFORM,
+                    showAllPathNodes = ui2D.activeTool == Tool2D.PEN_BEZIER ||
+                        ui2D.activeTool == Tool2D.NODE_SELECT ||
+                        ui2D.activeTool == Tool2D.PATH_EDIT,
                     textMeasurer = textMeasurer,
-                    pathCache = pathCache
+                    pathCache = pathCache,
+                    sc = sc
                 )
             }
 
             ui2D.selectionRect?.let { sel ->
                 val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                val topLeft = Offset(left + sel.x * baseScale, top + sel.y * baseScale)
+                val rectSize = Size(sel.width * baseScale, sel.height * baseScale)
                 drawRect(
-                    color = Color(0xFF38BDF8),
-                    topLeft = Offset(left + sel.x * baseScale, top + sel.y * baseScale),
-                    size = Size(sel.width * baseScale, sel.height * baseScale),
-                    style = Stroke(width = 2f, pathEffect = dash)
+                    color = sc.selectionSecondary.copy(alpha = 0.14f),
+                    topLeft = topLeft,
+                    size = rectSize
+                )
+                drawRect(
+                    color = sc.selectionContrast.copy(alpha = 0.65f),
+                    topLeft = topLeft,
+                    size = rectSize,
+                    style = Stroke(width = 3.6f, pathEffect = dash)
+                )
+                drawRect(
+                    color = sc.selectionSecondary,
+                    topLeft = topLeft,
+                    size = rectSize,
+                    style = Stroke(width = 2.0f, pathEffect = dash)
                 )
             }
 
@@ -1417,10 +1434,16 @@ private fun Canvas2DViewport(
                     }
                     if (activeLassoPoints.isEmpty() && lassoToDraw.size >= 3) close()
                 }
+                val lassoDash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
                 drawPath(
                     path = lassoPath,
-                    color = Color(0xFF38BDF8),
-                    style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f))
+                    color = sc.selectionContrast.copy(alpha = 0.65f),
+                    style = Stroke(width = 3.6f, pathEffect = lassoDash)
+                )
+                drawPath(
+                    path = lassoPath,
+                    color = sc.selectionSecondary,
+                    style = Stroke(width = 2.0f, pathEffect = lassoDash)
                 )
             }
 
@@ -1430,15 +1453,16 @@ private fun Canvas2DViewport(
                 val cy = top + cr.y * baseScale
                 val crW = cr.width * baseScale
                 val crH = cr.height * baseScale
-                drawRect(Color(0xFFF59E0B), Offset(cx, cy), Size(crW, crH), style = Stroke(2.5f))
+                drawRect(sc.selectionContrast.copy(alpha = 0.78f), Offset(cx, cy), Size(crW, crH), style = Stroke(4.2f))
+                drawRect(sc.selectionPrimary, Offset(cx, cy), Size(crW, crH), style = Stroke(2.4f))
                 listOf(
                     Offset(cx, cy),
                     Offset(cx + crW, cy),
                     Offset(cx, cy + crH),
                     Offset(cx + crW, cy + crH)
                 ).forEach { corner ->
-                    drawCircle(Color.White, 6f, corner)
-                    drawCircle(Color(0xFFF59E0B), 6f, corner, style = Stroke(2f))
+                    drawCircle(sc.selectionContrast, 6.5f, corner)
+                    drawCircle(sc.selectionPrimary, 6.5f, corner, style = Stroke(2.2f))
                 }
             }
 
@@ -1448,20 +1472,23 @@ private fun Canvas2DViewport(
                 if (ui2D.activeTool == Tool2D.GRADIENT_FILL) {
                     val p0 = Offset(left + ds.x * baseScale, top + ds.y * baseScale)
                     val p1 = Offset(left + dc.x * baseScale, top + dc.y * baseScale)
-                    drawLine(Color(0xFF38BDF8), p0, p1, strokeWidth = 2.5f)
-                    drawCircle(Color(0xFF38BDF8), 5f, p0)
-                    drawCircle(Color.White, 5f, p1)
+                    drawLine(sc.selectionContrast.copy(alpha = 0.75f), p0, p1, strokeWidth = 4.2f)
+                    drawLine(sc.selectionSecondary, p0, p1, strokeWidth = 2.4f)
+                    drawCircle(sc.selectionSecondary, 5.5f, p0)
+                    drawCircle(sc.selectionContrast, 5.5f, p1)
+                    drawCircle(sc.selectionPrimary, 5.5f, p1, style = Stroke(2f))
                 } else {
                     val sx = left + minOf(ds.x, dc.x) * baseScale
                     val sy = top + minOf(ds.y, dc.y) * baseScale
                     val sw = abs(dc.x - ds.x) * baseScale
                     val sh = abs(dc.y - ds.y) * baseScale
-                    drawRect(Color(0xFF38BDF8), Offset(sx, sy), Size(sw, sh), style = Stroke(2f))
+                    drawRect(sc.selectionContrast.copy(alpha = 0.65f), Offset(sx, sy), Size(sw, sh), style = Stroke(3.6f))
+                    drawRect(sc.selectionSecondary, Offset(sx, sy), Size(sw, sh), style = Stroke(2.0f))
                 }
             }
 
             // Crisp Artboard Hairline Frame
-            drawRect(Color(0xFF606060), Offset(left, top), Size(cw, ch), style = Stroke(1.25f))
+            drawRect(sc.strongBorder.copy(alpha = 0.7f), Offset(left, top), Size(cw, ch), style = Stroke(1.25f))
 
             // 4. Calibrated Pixel Rulers (Top & Left edges with major/minor ticks & pixel numbers)
             if (state2D.showRulers) {
@@ -1472,7 +1499,8 @@ private fun Canvas2DViewport(
                     canvasW = canvasW,
                     canvasH = canvasH,
                     textMeasurer = textMeasurer,
-                    pathCache = pathCache
+                    pathCache = pathCache,
+                    sc = sc
                 )
             }
 
@@ -1480,9 +1508,12 @@ private fun Canvas2DViewport(
             if (ui2D.precisionMode && lastTouchCanvas != null) {
                 val lx = left + lastTouchCanvas!!.x * baseScale
                 val ly = top + lastTouchCanvas!!.y * baseScale
-                drawCircle(Color(0xFF38BDF8), radius = 24f, center = Offset(lx, ly), style = Stroke(1.75f))
-                drawLine(Color(0xFF38BDF8), Offset(lx - 10f, ly), Offset(lx + 10f, ly), 1.5f)
-                drawLine(Color(0xFF38BDF8), Offset(lx, ly - 10f), Offset(lx, ly + 10f), 1.5f)
+                drawCircle(sc.selectionContrast.copy(alpha = 0.65f), radius = 24f, center = Offset(lx, ly), style = Stroke(3.4f))
+                drawCircle(sc.selectionSecondary, radius = 24f, center = Offset(lx, ly), style = Stroke(1.8f))
+                drawLine(sc.selectionContrast.copy(alpha = 0.65f), Offset(lx - 10f, ly), Offset(lx + 10f, ly), 3.0f)
+                drawLine(sc.selectionContrast.copy(alpha = 0.65f), Offset(lx, ly - 10f), Offset(lx, ly + 10f), 3.0f)
+                drawLine(sc.selectionSecondary, Offset(lx - 10f, ly), Offset(lx + 10f, ly), 1.6f)
+                drawLine(sc.selectionSecondary, Offset(lx, ly - 10f), Offset(lx, ly + 10f), 1.6f)
             }
         }
 
@@ -1491,9 +1522,9 @@ private fun Canvas2DViewport(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(10.dp),
-            color = StudioPanelCharcoal.copy(alpha = 0.82f),
+            color = sc.panelElevated.copy(alpha = 0.88f),
             shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioHairlineBorder)
+            border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1503,20 +1534,20 @@ private fun Canvas2DViewport(
                 Text(
                     text = "${doc.canvas2D.widthPx}×${doc.canvas2D.heightPx}",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
-                    color = StudioTextSecondaryBalanced
+                    color = sc.textSecondary
                 )
                 lastTouchCanvas?.let { pt ->
                     Text(
                         text = "${pt.x.roundToInt()},${pt.y.roundToInt()}",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
-                        color = StudioTextSecondaryBalanced
+                        color = sc.textSecondary
                     )
                 }
-                Box(Modifier.width(1.dp).height(12.dp).background(StudioHairlineBorder))
+                Box(Modifier.width(1.dp).height(12.dp).background(sc.hairlineBorder))
                 Text(
                     text = "−",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = StudioTextPrimary,
+                    color = sc.textPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { viewModel.set2DZoom((ui2D.zoom * 0.8f).coerceAtLeast(0.2f)) }
@@ -1525,7 +1556,7 @@ private fun Canvas2DViewport(
                 Text(
                     text = "${(ui2D.zoom * 100).roundToInt()}%",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
-                    color = StudioTextPrimary,
+                    color = sc.textPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { viewModel.reset2DView(1.0f) }
@@ -1534,7 +1565,7 @@ private fun Canvas2DViewport(
                 Text(
                     text = "+",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = StudioTextPrimary,
+                    color = sc.textPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .clickable { viewModel.set2DZoom((ui2D.zoom * 1.25f).coerceAtMost(8f)) }
@@ -1552,12 +1583,13 @@ private fun DrawScope.drawCalibrated2DRulers(
     canvasW: Float,
     canvasH: Float,
     textMeasurer: TextMeasurer,
-    pathCache: Cached2DPathPool
+    pathCache: Cached2DPathPool,
+    sc: StudioColors
 ) {
     val rulerThickness = 22f
-    val rulerBg = Color(0xE61F1F1F)
-    val rulerBorder = Color(0xFF424242)
-    val tickColor = Color(0xFF8E8E8E)
+    val rulerBg = sc.panelElevated.copy(alpha = 0.92f)
+    val rulerBorder = sc.hairlineBorder
+    val tickColor = sc.textMuted
 
     drawRect(rulerBg, Offset.Zero, Size(size.width, rulerThickness))
     drawRect(rulerBg, Offset.Zero, Size(rulerThickness, size.height))
@@ -1584,7 +1616,7 @@ private fun DrawScope.drawCalibrated2DRulers(
             val tickH = if (isMajor) 10f else 4f
             drawLine(tickColor, Offset(sx, rulerThickness - tickH), Offset(sx, rulerThickness), 1f)
             if (isMajor && cx >= 0 && cx <= canvasW.toInt() + pxStep) {
-                val measured = pathCache.rulerLabel(cx, textMeasurer)
+                val measured = pathCache.rulerLabel(cx, textMeasurer, sc.textSecondary)
                 drawText(measured, topLeft = Offset(sx + 2f, 2f))
             }
         }
@@ -1602,7 +1634,7 @@ private fun DrawScope.drawCalibrated2DRulers(
             val tickW = if (isMajor) 10f else 4f
             drawLine(tickColor, Offset(rulerThickness - tickW, sy), Offset(rulerThickness, sy), 1f)
             if (isMajor && cy >= 0 && cy <= canvasH.toInt() + pxStep) {
-                val measured = pathCache.rulerLabel(cy, textMeasurer)
+                val measured = pathCache.rulerLabel(cy, textMeasurer, sc.textSecondary)
                 drawText(measured, topLeft = Offset(2f, sy + 2f))
             }
         }
@@ -1610,7 +1642,7 @@ private fun DrawScope.drawCalibrated2DRulers(
     }
 
     // Corner origin square
-    drawRect(Color(0xFF282828), Offset.Zero, Size(rulerThickness, rulerThickness))
+    drawRect(sc.panelBg, Offset.Zero, Size(rulerThickness, rulerThickness))
     drawLine(rulerBorder, Offset(0f, rulerThickness), Offset(rulerThickness, rulerThickness), 1f)
     drawLine(rulerBorder, Offset(rulerThickness, 0f), Offset(rulerThickness, rulerThickness), 1f)
 }
@@ -1622,73 +1654,199 @@ private fun DrawScope.draw2DSelectionHandles(
     scale: Float,
     selectedId: String?,
     selectedIds: Set<String>,
+    activeBezierHit: Canvas2DTransformOps.BezierNodeHit?,
     showRotateHandle: Boolean,
+    showAllPathNodes: Boolean,
     textMeasurer: TextMeasurer,
-    pathCache: Cached2DPathPool
+    pathCache: Cached2DPathPool,
+    sc: StudioColors
 ) {
     val activeSet = if (selectedIds.isNotEmpty()) selectedIds else setOfNotNull(selectedId)
-    if (activeSet.isEmpty()) return
+    val contrastColor = sc.selectionContrast
+    val contrastHalo = contrastColor.copy(alpha = 0.85f)
+
+    fun DrawScope.drawCornerBoxWithHandles(
+        bx: Float,
+        by: Float,
+        bw: Float,
+        bh: Float,
+        accent: Color,
+        isPrimary: Boolean,
+        rotDeg: Float,
+        drawRotate: Boolean
+    ) {
+        val pad = 4f
+        val rx = bx - pad
+        val ry = by - pad
+        val rw = bw + pad * 2f
+        val rh = bh + pad * 2f
+        val pivot = Offset(bx + bw * 0.5f, by + bh * 0.5f)
+        withTransform({
+            if (rotDeg != 0f) rotate(rotDeg, pivot = pivot)
+        }) {
+            drawRect(contrastHalo, Offset(rx, ry), Size(rw, rh), style = Stroke(if (isPrimary) 3.8f else 3.2f))
+            drawRect(accent, Offset(rx, ry), Size(rw, rh), style = Stroke(if (isPrimary) 2.2f else 1.7f))
+            val corners = listOf(
+                Offset(rx, ry),
+                Offset(rx + rw, ry),
+                Offset(rx, ry + rh),
+                Offset(rx + rw, ry + rh)
+            )
+            val r = if (isPrimary) 6.2f else 5.0f
+            corners.forEach { h ->
+                drawCircle(contrastColor, r, h)
+                drawCircle(accent, r, h, style = Stroke(2.2f))
+            }
+            if (drawRotate && isPrimary) {
+                val topMid = Offset(rx + rw * 0.5f, ry)
+                val knob = Offset(rx + rw * 0.5f, ry - 32f)
+                drawLine(contrastHalo, topMid, knob, 3.6f)
+                drawLine(accent, topMid, knob, 2.0f)
+                drawCircle(contrastColor, 6.8f, knob)
+                drawCircle(accent, 6.8f, knob, style = Stroke(2.2f))
+                drawCircle(accent, 2.4f, knob)
+            }
+        }
+    }
+
     frame.layers.asReversed().forEach { layer ->
         if (!layer.isVisible) return@forEach
         layer.shapes.forEach { sh ->
             if (sh.id in activeSet) {
-                val sx = left + minOf(sh.x, sh.x + sh.width) * scale
-                val sy = top + minOf(sh.y, sh.y + sh.height) * scale
-                val sw = abs(sh.width) * scale
-                val shPx = abs(sh.height) * scale
-                drawRect(Color(0xFF38BDF8), Offset(sx - 4f, sy - 4f), Size(sw + 8f, shPx + 8f), style = Stroke(2f))
-                listOf(
-                    Offset(sx - 4f, sy - 4f),
-                    Offset(sx + sw + 4f, sy - 4f),
-                    Offset(sx - 4f, sy + shPx + 4f),
-                    Offset(sx + sw + 4f, sy + shPx + 4f)
-                ).forEach { h ->
-                    drawCircle(Color.White, 6f, h)
-                    drawCircle(Color(0xFF38BDF8), 6f, h, style = Stroke(2f))
-                }
-                if (showRotateHandle && sh.id == selectedId) {
-                    val topMid = Offset(sx + sw * 0.5f, sy - 4f)
-                    val knob = Offset(sx + sw * 0.5f, sy - 32f)
-                    drawLine(Color(0xFF38BDF8), topMid, knob, 2f)
-                    drawCircle(Color.White, 6f, knob)
-                    drawCircle(Color(0xFF38BDF8), 6f, knob, style = Stroke(2f))
+                val isPrimary = sh.id == selectedId || (selectedId == null && activeSet.size == 1)
+                val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
+                if (sh.kind == ShapeKind2D.LINE) {
+                    val p0 = Offset(left + sh.x * scale, top + sh.y * scale)
+                    val p1 = Offset(left + (sh.x + sh.width) * scale, top + (sh.y + sh.height) * scale)
+                    drawLine(contrastHalo, p0, p1, strokeWidth = 3.6f, cap = StrokeCap.Round)
+                    drawLine(accent, p0, p1, strokeWidth = 2.0f, cap = StrokeCap.Round)
+                    listOf(p0, p1).forEach { endPt ->
+                        drawCircle(contrastColor, 6.0f, endPt)
+                        drawCircle(accent, 6.0f, endPt, style = Stroke(2.2f))
+                    }
+                } else {
+                    val sx = left + minOf(sh.x, sh.x + sh.width) * scale
+                    val sy = top + minOf(sh.y, sh.y + sh.height) * scale
+                    val sw = abs(sh.width) * scale
+                    val shPx = abs(sh.height) * scale
+                    drawCornerBoxWithHandles(
+                        bx = sx,
+                        by = sy,
+                        bw = sw,
+                        bh = shPx,
+                        accent = accent,
+                        isPrimary = isPrimary,
+                        rotDeg = sh.rotationDeg,
+                        drawRotate = showRotateHandle
+                    )
                 }
             }
         }
         layer.texts.forEach { tx ->
             if (tx.id in activeSet) {
+                val isPrimary = tx.id == selectedId || (selectedId == null && activeSet.size == 1)
+                val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
                 val measured = pathCache.elementTextLayout(tx, scale, 1f, textMeasurer)
                 val txPos = Offset(left + tx.x * scale, top + tx.y * scale)
-                drawRect(
-                    Color(0xFF38BDF8),
-                    Offset(txPos.x - 4f, txPos.y - 4f),
-                    Size(measured.size.width + 8f, measured.size.height + 8f),
-                    style = Stroke(2f)
-                )
+                withTransform({
+                    if (tx.rotationDeg != 0f) rotate(tx.rotationDeg, pivot = txPos)
+                }) {
+                    val rx = txPos.x - 4f
+                    val ry = txPos.y - 4f
+                    val rw = measured.size.width + 8f
+                    val rh = measured.size.height + 8f
+                    drawRect(contrastHalo, Offset(rx, ry), Size(rw, rh), style = Stroke(3.6f))
+                    drawRect(accent, Offset(rx, ry), Size(rw, rh), style = Stroke(2.0f))
+                    if (isPrimary) {
+                        listOf(
+                            Offset(rx, ry),
+                            Offset(rx + rw, ry),
+                            Offset(rx, ry + rh),
+                            Offset(rx + rw, ry + rh)
+                        ).forEach { c ->
+                            drawCircle(contrastColor, 5.2f, c)
+                            drawCircle(accent, 5.2f, c, style = Stroke(2.0f))
+                        }
+                    }
+                }
             }
         }
         layer.images.forEach { img ->
             if (img.id in activeSet) {
+                val isPrimary = img.id == selectedId || (selectedId == null && activeSet.size == 1)
+                val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
                 val ix = left + img.x * scale
                 val iy = top + img.y * scale
                 val iw = img.width * scale
                 val ih = img.height * scale
-                drawRect(Color(0xFF38BDF8), Offset(ix - 4f, iy - 4f), Size(iw + 8f, ih + 8f), style = Stroke(2f))
-                listOf(
-                    Offset(ix - 4f, iy - 4f),
-                    Offset(ix + iw + 4f, iy - 4f),
-                    Offset(ix - 4f, iy + ih + 4f),
-                    Offset(ix + iw + 4f, iy + ih + 4f)
-                ).forEach { h ->
-                    drawCircle(Color.White, 6f, h)
-                    drawCircle(Color(0xFF38BDF8), 6f, h, style = Stroke(2f))
-                }
-                if (showRotateHandle && img.id == selectedId) {
-                    val topMid = Offset(ix + iw * 0.5f, iy - 4f)
-                    val knob = Offset(ix + iw * 0.5f, iy - 32f)
-                    drawLine(Color(0xFF38BDF8), topMid, knob, 2f)
-                    drawCircle(Color.White, 6f, knob)
-                    drawCircle(Color(0xFF38BDF8), 6f, knob, style = Stroke(2f))
+                drawCornerBoxWithHandles(
+                    bx = ix,
+                    by = iy,
+                    bw = iw,
+                    bh = ih,
+                    accent = accent,
+                    isPrimary = isPrimary,
+                    rotDeg = img.rotationDeg,
+                    drawRotate = showRotateHandle
+                )
+            }
+        }
+        layer.strokes.forEach { st ->
+            if (st.id in activeSet && st.points.isNotEmpty()) {
+                val isPrimary = st.id == selectedId || (selectedId == null && activeSet.size == 1)
+                val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
+                val minX = st.points.minOf { it.x }
+                val maxX = st.points.maxOf { it.x }
+                val minY = st.points.minOf { it.y }
+                val maxY = st.points.maxOf { it.y }
+                val padPx = (st.width * 0.5f).coerceAtLeast(4f)
+                val bx = left + (minX - padPx) * scale
+                val by = top + (minY - padPx) * scale
+                val bw = ((maxX - minX) + padPx * 2f) * scale
+                val bh = ((maxY - minY) + padPx * 2f) * scale
+                drawCornerBoxWithHandles(
+                    bx = bx,
+                    by = by,
+                    bw = bw.coerceAtLeast(12f),
+                    bh = bh.coerceAtLeast(12f),
+                    accent = accent,
+                    isPrimary = isPrimary,
+                    rotDeg = 0f,
+                    drawRotate = false
+                )
+            }
+        }
+        layer.paths.forEach { bp ->
+            val pathSelected = bp.id in activeSet || (activeBezierHit?.pathId == bp.id)
+            if (pathSelected && bp.nodes.isNotEmpty()) {
+                val isPrimary = bp.id == selectedId || activeBezierHit?.pathId == bp.id || (selectedId == null && activeSet.size == 1)
+                val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
+                val minX = bp.nodes.minOf { it.x }
+                val maxX = bp.nodes.maxOf { it.x }
+                val minY = bp.nodes.minOf { it.y }
+                val maxY = bp.nodes.maxOf { it.y }
+                drawCornerBoxWithHandles(
+                    bx = left + minX * scale,
+                    by = top + minY * scale,
+                    bw = ((maxX - minX) * scale).coerceAtLeast(12f),
+                    bh = ((maxY - minY) * scale).coerceAtLeast(12f),
+                    accent = accent,
+                    isPrimary = isPrimary,
+                    rotDeg = 0f,
+                    drawRotate = false
+                )
+            }
+            if (pathSelected || showAllPathNodes) {
+                bp.nodes.forEachIndexed { nodeIdx, n ->
+                    val isActiveNode = activeBezierHit?.pathId == bp.id && activeBezierHit.nodeIndex == nodeIdx
+                    val pt = Offset(left + n.x * scale, top + n.y * scale)
+                    val nodeAccent = if (isActiveNode) sc.selectionPrimary else sc.selectionSecondary
+                    val nodeRadius = if (isActiveNode) 7.0f else 5.0f
+                    drawCircle(contrastColor, nodeRadius, pt)
+                    drawCircle(nodeAccent, nodeRadius, pt, style = Stroke(if (isActiveNode) 2.6f else 1.8f))
+                    if (isActiveNode) {
+                        drawCircle(nodeAccent, 2.4f, pt)
+                    }
                 }
             }
         }
@@ -1719,12 +1877,8 @@ private class Cached2DPathPool {
     )
     private val map = LinkedHashMap<String, CachedEntry>(128, 0.75f, true)
     private val rulerLabels = HashMap<Int, TextLayoutResult>(64)
+    private var lastRulerColor: Color = Color.Unspecified
     private val elementTextLayouts = LinkedHashMap<TextCacheKey, TextLayoutResult>(64, 0.75f, true)
-    private val rulerLabelStyle = TextStyle(
-        color = Color(0xFFA8A8A8),
-        fontSize = 8.5.sp,
-        fontFamily = FontFamily.Monospace
-    )
     val layerPaint = Paint()
     val scratchPath = Path()
 
@@ -1756,10 +1910,20 @@ private class Cached2DPathPool {
         scope.drawContext.canvas.nativeCanvas.drawRect(left, top, left + cw, top + ch, checkerPaint)
     }
 
-    fun rulerLabel(value: Int, textMeasurer: TextMeasurer): TextLayoutResult {
-        if (rulerLabels.size > 512) rulerLabels.clear()
+    fun rulerLabel(value: Int, textMeasurer: TextMeasurer, labelColor: Color): TextLayoutResult {
+        if (lastRulerColor != labelColor || rulerLabels.size > 512) {
+            rulerLabels.clear()
+            lastRulerColor = labelColor
+        }
         return rulerLabels.getOrPut(value) {
-            textMeasurer.measure(value.toString(), rulerLabelStyle)
+            textMeasurer.measure(
+                value.toString(),
+                TextStyle(
+                    color = labelColor,
+                    fontSize = 8.5.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            )
         }
     }
 
@@ -2097,13 +2261,6 @@ private fun DrawScope.draw2DSingleLayer(
                         style = Stroke(bp.strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
-            }
-        }
-        layer.paths.forEach { bp ->
-            bp.nodes.forEach { n ->
-                val pt = Offset(left + n.x * scale, top + n.y * scale)
-                drawCircle(Color.White, 5f, pt)
-                drawCircle(Color(0xFF38BDF8), 5f, pt, style = Stroke(1.5f))
             }
         }
     }

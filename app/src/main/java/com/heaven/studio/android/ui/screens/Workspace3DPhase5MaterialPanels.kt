@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.materials.MaterialPresetsAndWorkflows
+import com.heaven.studio.android.ui.components.StudioActionButton
+import com.heaven.studio.android.ui.components.StudioPrimaryButton
+import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
@@ -36,6 +39,7 @@ internal fun LeftMaterialStudioPage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     var selectedCategory by remember { mutableStateOf(MaterialPresetCategory.METALS) }
     var autoAssignTex by remember { mutableStateOf(true) }
     var renameTargetId by remember { mutableStateOf<String?>(null) }
@@ -53,30 +57,22 @@ internal fun LeftMaterialStudioPage3D(
             .testTag("panel_material_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Phase5SectionLabel("SCENE MATERIALS (${scene.materials.size})")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Button(
+        StudioSectionLabel("SCENE MATERIALS (${scene.materials.size})")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioPrimaryButton(
+                label = "New Mat",
+                icon = Icons.Outlined.Add,
                 onClick = { viewModel.createMaterialAndAssign() },
-                colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("mat_studio_new_btn")
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = "New Material", modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("New Mat", style = MaterialTheme.typography.labelSmall)
-            }
-            OutlinedButton(
+                testTag = "mat_studio_new_btn",
+                modifier = Modifier.weight(1f)
+            )
+            StudioActionButton(
+                label = "Nodes",
+                icon = Icons.Outlined.Hub,
                 onClick = { activeMat?.let { viewModel.openShaderNodeEditor(it.id) } ?: viewModel.openShaderNodeEditor(null) },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioButtonIdleBorder),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("mat_studio_nodes_btn")
-            ) {
-                Icon(Icons.Outlined.Hub, contentDescription = "Open Node Editor", modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Nodes", style = MaterialTheme.typography.labelSmall)
-            }
+                testTag = "mat_studio_nodes_btn",
+                modifier = Modifier.weight(1f)
+            )
         }
 
         if (scene.materials.isNotEmpty()) {
@@ -84,9 +80,9 @@ internal fun LeftMaterialStudioPage3D(
                 val isActive = mat.id == activeMat?.id
                 val assignedCount = scene.objects.count { mat.id in it.allAssignedMaterialIds() }
                 Surface(
-                    color = if (isActive) StudioButtonHoverFill else StudioSecondaryPanelDark,
+                    color = if (isActive) sc.buttonHoverFill else sc.cardBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (isActive) StudioPureWhite else StudioBorderBalancedDark),
+                    border = BorderStroke(1.dp, if (isActive) sc.strongBorder else sc.hairlineBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
@@ -102,19 +98,19 @@ internal fun LeftMaterialStudioPage3D(
                                     .size(20.dp)
                                     .clip(CircleShape)
                                     .background(Color(mat.baseColorArgb))
-                                    .border(1.dp, StudioPureWhite.copy(alpha = 0.7f), CircleShape)
+                                    .border(1.dp, sc.strongBorder.copy(alpha = 0.7f), CircleShape)
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(mat.name, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(mat.name, style = MaterialTheme.typography.labelMedium, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     "${mat.workflow.label.take(5)} • M ${"%.1f".format(mat.metallic)} R ${"%.1f".format(mat.roughness)} • $assignedCount obj",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = StudioTextSecondaryBalanced,
+                                    color = sc.textSecondary,
                                     maxLines = 1
                                 )
                             }
                             IconButton(onClick = { viewModel.duplicateMaterial(mat.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate Material", modifier = Modifier.size(15.dp), tint = StudioButtonIdleLabel)
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate Material", modifier = Modifier.size(15.dp), tint = sc.buttonIdleLabel)
                             }
                             IconButton(
                                 onClick = {
@@ -123,10 +119,10 @@ internal fun LeftMaterialStudioPage3D(
                                 },
                                 modifier = Modifier.size(28.dp)
                             ) {
-                                Icon(Icons.Outlined.Edit, contentDescription = "Rename Material", modifier = Modifier.size(15.dp), tint = StudioButtonIdleLabel)
+                                Icon(Icons.Outlined.Edit, contentDescription = "Rename Material", modifier = Modifier.size(15.dp), tint = sc.buttonIdleLabel)
                             }
                             IconButton(onClick = { viewModel.deleteMaterial(mat.id) }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete Material", modifier = Modifier.size(15.dp), tint = StudioDanger)
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete Material", modifier = Modifier.size(15.dp), tint = sc.danger)
                             }
                         }
 
@@ -136,7 +132,7 @@ internal fun LeftMaterialStudioPage3D(
                                     value = renameDraft,
                                     onValueChange = { renameDraft = it },
                                     singleLine = true,
-                                    textStyle = MaterialTheme.typography.labelSmall.copy(color = StudioPureWhite),
+                                    textStyle = MaterialTheme.typography.labelSmall.copy(color = sc.textPrimary),
                                     modifier = Modifier.weight(1f)
                                 )
                                 OpStepButton("Save", "mat_rename_confirm") {
@@ -165,21 +161,21 @@ internal fun LeftMaterialStudioPage3D(
         }
 
         if (primarySelected != null && primarySelected.allAssignedMaterialIds().isNotEmpty()) {
-            Phase5SectionLabel("OBJECT MATERIAL SLOTS (${primarySelected.allAssignedMaterialIds().size})")
+            StudioSectionLabel("OBJECT MATERIAL SLOTS (${primarySelected.allAssignedMaterialIds().size})")
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 primarySelected.allAssignedMaterialIds().forEachIndexed { idx, mid ->
                     val slotMat = scene.materials.firstOrNull { it.id == mid }
                     Surface(
-                        color = StudioSecondaryPanelDark,
+                        color = sc.cardBg,
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, StudioBorderBalancedDark)
+                        border = BorderStroke(1.dp, sc.hairlineBorder)
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("#$idx ${slotMat?.name ?: mid}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                            Text("#$idx ${slotMat?.name ?: mid}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                             Icon(
                                 Icons.Outlined.Close,
                                 contentDescription = "Unassign Slot",
-                                tint = StudioDanger,
+                                tint = sc.danger,
                                 modifier = Modifier.size(14.dp).clickable { viewModel.removeMaterialAssignmentFromSelected(mid) }
                             )
                         }
@@ -197,7 +193,7 @@ internal fun LeftMaterialStudioPage3D(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Source:", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                                Text("Source:", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                 candidates.forEach { cand ->
                                     StudioSegmentedTab(
                                         label = cand.name,
@@ -216,10 +212,10 @@ internal fun LeftMaterialStudioPage3D(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Phase5SectionLabel("PBR MATERIAL PRESETS (22)")
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("PBR MATERIAL PRESETS (22)")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text("Auto-Match Textures", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Auto-Match Textures", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Switch(checked = autoAssignTex, onCheckedChange = { autoAssignTex = it })
         }
 
@@ -239,9 +235,9 @@ internal fun LeftMaterialStudioPage3D(
         }
         presets.forEach { preset ->
             Surface(
-                color = StudioSecondaryPanelDark,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                border = BorderStroke(1.dp, sc.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
@@ -254,35 +250,35 @@ internal fun LeftMaterialStudioPage3D(
                             .size(22.dp)
                             .clip(CircleShape)
                             .background(Color(preset.baseColorArgb))
-                            .border(1.dp, StudioPureWhite.copy(alpha = 0.6f), CircleShape)
+                            .border(1.dp, sc.strongBorder.copy(alpha = 0.6f), CircleShape)
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(preset.name, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite, maxLines = 1)
-                        Text(preset.description, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(preset.name, style = MaterialTheme.typography.labelMedium, color = sc.textPrimary, maxLines = 1)
+                        Text(preset.description, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text("Apply", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = StudioPureWhite)
+                    Text("Apply", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
                 }
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Phase5SectionLabel("OFFLINE MATERIAL LIBRARY (${ui3D.savedMaterialLibrary.size})")
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("OFFLINE MATERIAL LIBRARY (${ui3D.savedMaterialLibrary.size})")
         if (ui3D.savedMaterialLibrary.isEmpty()) {
-            Text("Save customized materials to reuse across projects offline.", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Save customized materials to reuse across projects offline.", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         } else {
             ui3D.savedMaterialLibrary.forEach { tpl ->
                 Surface(
-                    color = StudioSecondaryPanelDark,
+                    color = sc.cardBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                    border = BorderStroke(1.dp, sc.hairlineBorder),
                     modifier = Modifier.fillMaxWidth().testTag("mat_lib_tpl_${tpl.id}")
                 ) {
                     Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(Color(tpl.material.baseColorArgb)))
-                        Text(tpl.name, style = MaterialTheme.typography.labelSmall, color = StudioPureWhite, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tpl.name, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         OpStepButton("Load", "mat_lib_load_${tpl.id}") { viewModel.applyUserLibraryTemplate(tpl) }
                         IconButton(onClick = { viewModel.deleteUserLibraryTemplate(tpl.id) }, modifier = Modifier.size(26.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Remove Template", modifier = Modifier.size(14.dp), tint = StudioDanger)
+                            Icon(Icons.Outlined.Close, contentDescription = "Remove Template", modifier = Modifier.size(14.dp), tint = sc.danger)
                         }
                     }
                 }
@@ -293,10 +289,5 @@ internal fun LeftMaterialStudioPage3D(
 
 @Composable
 internal fun Phase5SectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
-        color = StudioTextSecondaryBalanced,
-        modifier = Modifier.padding(top = 2.dp)
-    )
+    StudioSectionLabel(text = text)
 }

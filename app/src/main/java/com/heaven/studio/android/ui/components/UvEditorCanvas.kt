@@ -160,10 +160,11 @@ fun UvEditorPane(
         return u to v
     }
 
+    val sc = LocalStudioColors.current
     Column(
         modifier = modifier
-            .background(Color(0xFF131315))
-            .border(1.dp, StudioBorderBalancedDark)
+            .background(sc.viewportBg)
+            .border(1.dp, sc.hairlineBorder)
             .testTag("uv_editor_pane")
     ) {
         // Compact UV mini-toolbar
@@ -171,8 +172,8 @@ fun UvEditorPane(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(34.dp)
-                .background(StudioPanelCharcoal)
-                .border(0.5.dp, StudioBorderBalancedDark)
+                .background(sc.panelBg)
+                .border(0.5.dp, sc.hairlineBorder)
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +181,7 @@ fun UvEditorPane(
         ) {
             Text(
                 text = displayMap?.name ?: "UV Editor",
-                color = StudioPureWhite,
+                color = sc.textPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(end = 4.dp)
@@ -198,7 +199,7 @@ fun UvEditorPane(
                 val next = if (layoutMode == UvEditorLayoutMode.SPLIT) UvEditorLayoutMode.UV_ONLY else UvEditorLayoutMode.SPLIT
                 onLayoutModeChange(next)
             }
-            Box(Modifier.width(1.dp).height(18.dp).background(StudioBorderBalancedDark))
+            Box(Modifier.width(1.dp).height(18.dp).background(sc.hairlineBorder))
             // Selection Mode: V / E / F / Isl
             listOf(
                 UvSelectionMode.VERTEX to "V",
@@ -217,7 +218,7 @@ fun UvEditorPane(
                 active = additiveMode,
                 tag = "uv_additive_sel_btn"
             ) { additiveMode = !additiveMode }
-            Box(Modifier.width(1.dp).height(18.dp).background(StudioBorderBalancedDark))
+            Box(Modifier.width(1.dp).height(18.dp).background(sc.hairlineBorder))
             // Transform / marquee tool chips
             listOf(
                 UvTransformTool.SELECT to "Tap",
@@ -233,7 +234,7 @@ fun UvEditorPane(
                     tag = "uv_tool_${t.name.lowercase()}"
                 ) { onTransformToolChange(t) }
             }
-            Box(Modifier.width(1.dp).height(18.dp).background(StudioBorderBalancedDark))
+            Box(Modifier.width(1.dp).height(18.dp).background(sc.hairlineBorder))
             UvMiniChip(
                 label = "Map:${overlayMode.label}",
                 active = overlayMode != UvOverlayMode.NONE,
@@ -249,21 +250,21 @@ fun UvEditorPane(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF1F2B38))
-                    .border(0.5.dp, StudioInfo)
+                    .background(sc.info.copy(alpha = 0.16f))
+                    .border(0.5.dp, sc.info)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = "Preview: ${previewSnapshot.label} · ${previewSnapshot.islandCount} isl · ${"%.1f".format(previewSnapshot.coveragePercent)}% cov",
-                    color = StudioPureWhite,
+                    color = sc.textPrimary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     UvMiniChip("Discard", active = false, tag = "uv_preview_discard_btn") { onDiscardPreview() }
-                    UvMiniChip("Apply", active = true, accent = StudioSuccess, tag = "uv_preview_apply_btn") { onConfirmPreview() }
+                    UvMiniChip("Apply", active = true, accent = sc.success, tag = "uv_preview_apply_btn") { onConfirmPreview() }
                 }
             }
         }
@@ -362,18 +363,29 @@ fun UvEditorPane(
                 }
                 .testTag("uv_editor_canvas")
         ) {
+            val canvasBg = if (sc.isDark) Color(0xFF111114) else sc.viewportBg
+            val unitTileBg = if (sc.isDark) Color(0xFF1A1B20) else sc.panelBg
+            val majorGridCol = if (sc.isDark) Color(0x44FFFFFF) else Color(0x33000000)
+            val minorGridCol = if (sc.isDark) Color(0x1CFFFFFF) else Color(0x14000000)
+            val wireIdleCol = if (sc.isDark) Color(0xB8E2E8F0) else Color(0xB8334155)
+            val vertIdleCol = if (sc.isDark) Color(0xCCFFFFFF) else Color(0xCC1E293B)
+            val selPrimary = sc.selectionPrimary
+            val selSecondary = sc.selectionSecondary
+            val dangerCol = sc.danger
+            val udimPrimaryCol = sc.textSecondary
+            val udimSecondaryCol = sc.hairlineBorder
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val px = min(size.width, size.height).coerceAtLeast(100f) * zoom
                 fun uvToX(u: Float) = size.width * 0.5f + (u - panU) * px
                 fun uvToY(v: Float) = size.height * 0.5f - (v - panV) * px
 
-                // 1. Dark editor background
-                drawRect(Color(0xFF111114))
+                // 1. Editor background
+                drawRect(canvasBg)
 
                 // 2. Unit [0,1]^2 tile background & optional checker pattern
                 val x0 = uvToX(0f); val y0 = uvToY(1f)
                 val x1 = uvToX(1f); val y1 = uvToY(0f)
-                drawRect(Color(0xFF1A1B20), topLeft = Offset(x0, y0), size = Size(x1 - x0, y1 - y0))
+                drawRect(unitTileBg, topLeft = Offset(x0, y0), size = Size(x1 - x0, y1 - y0))
 
                 if (overlayMode == UvOverlayMode.CHECKER) {
                     drawDiagnosticChecker(x0, y0, x1 - x0, y1 - y0, tiles = 8)
@@ -383,7 +395,7 @@ fun UvEditorPane(
                 val usedTiles = displayMap?.islands?.map { it.udimTile }?.distinct().orEmpty().ifEmpty { listOf(1001) }
                 val tilesToDraw = (usedTiles + 1001).distinct()
                 val rulerPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.argb(145, 190, 196, 208)
+                    color = if (sc.isDark) android.graphics.Color.argb(145, 190, 196, 208) else android.graphics.Color.argb(175, 55, 65, 81)
                     textSize = 20f
                     isAntiAlias = true
                 }
@@ -393,7 +405,7 @@ fun UvEditorPane(
                     val tx0 = uvToX(uOff.toFloat()); val ty0 = uvToY((vOff + 1).toFloat())
                     val tw = px; val th = px
                     drawRect(
-                        color = if (udim == 1001) Color(0xFF6B7280) else Color(0xFF475569),
+                        color = if (udim == 1001) udimPrimaryCol else udimSecondaryCol,
                         topLeft = Offset(tx0, ty0),
                         size = Size(tw, th),
                         style = Stroke(width = if (udim == 1001) 1.8f else 1.1f)
@@ -406,15 +418,15 @@ fun UvEditorPane(
                 for (i in 1 until subs) {
                     val t = i.toFloat() / subs
                     val isMajor = i % max(1, subs / 4) == 0
-                    val col = if (isMajor) Color(0x44FFFFFF) else Color(0x1CFFFFFF)
+                    val col = if (isMajor) majorGridCol else minorGridCol
                     val gx = uvToX(t); val gy = uvToY(t)
                     drawLine(col, Offset(gx, y0), Offset(gx, y1), strokeWidth = if (isMajor) 1.1f else 0.7f)
                     drawLine(col, Offset(x0, gy), Offset(x1, gy), strokeWidth = if (isMajor) 1.1f else 0.7f)
                 }
 
-                // 5. Coordinate Axes (U = soft red, V = soft green)
-                drawLine(Color(0xAAEF4444), Offset(0f, uvToY(0f)), Offset(size.width, uvToY(0f)), strokeWidth = 1.6f)
-                drawLine(Color(0xAA22C55E), Offset(uvToX(0f), 0f), Offset(uvToX(0f), size.height), strokeWidth = 1.6f)
+                // 5. Coordinate Axes (U = X red, V = Y green)
+                drawLine(AxisXColor.copy(alpha = 0.7f), Offset(0f, uvToY(0f)), Offset(size.width, uvToY(0f)), strokeWidth = 1.6f)
+                drawLine(AxisYColor.copy(alpha = 0.7f), Offset(uvToX(0f), 0f), Offset(uvToX(0f), size.height), strokeWidth = 1.6f)
 
                 // 6. UV Faces (with diagnostic heatmap / selection tint)
                 val map = displayMap
@@ -440,7 +452,7 @@ fun UvEditorPane(
                         path.close()
 
                         val isSel = fi in selectedFaces
-                        val fillColor = computeFaceFillColor(fi, isSel, overlayMode, metrics, avgTd)
+                        val fillColor = computeFaceFillColor(fi, isSel, selPrimary, overlayMode, metrics, avgTd)
                         drawPath(path, color = fillColor)
                     }
 
@@ -460,12 +472,12 @@ fun UvEditorPane(
                             val isEdgeSel = ek in selection.selectedUvEdges || (a in selectedVerts && b in selectedVerts)
                             val isSeamBnd = ek in boundaryEdges
                             val col = when {
-                                isEdgeSel -> Color(0xFFFFB74D)
-                                isSeamBnd -> Color(0xFFFF5252)
-                                else -> Color(0xB8E2E8F0)
+                                isEdgeSel -> selPrimary
+                                isSeamBnd -> dangerCol
+                                else -> wireIdleCol
                             }
                             drawLine(col, p1, p2, strokeWidth = when {
-                                isEdgeSel -> 2.4f
+                                isEdgeSel -> 2.6f
                                 isSeamBnd -> 1.8f
                                 else -> 1.0f
                             })
@@ -482,12 +494,12 @@ fun UvEditorPane(
                         val sx = uvToX(map.uvCoords[ui * 2])
                         val sy = uvToY(map.uvCoords[ui * 2 + 1])
                         if (isPin) {
-                            drawCircle(Color(0xFFEF4444), radius = 6.5f, center = Offset(sx, sy), style = Stroke(2f))
-                            drawCircle(Color(0xFFFFCDD2), radius = 2.6f, center = Offset(sx, sy))
+                            drawCircle(dangerCol, radius = 6.5f, center = Offset(sx, sy), style = Stroke(2f))
+                            drawCircle(dangerCol.copy(alpha = 0.35f), radius = 2.8f, center = Offset(sx, sy))
                         } else if (isSel) {
-                            drawCircle(Color(0xFFFFB74D), radius = 4.2f, center = Offset(sx, sy))
+                            drawCircle(selPrimary, radius = 4.6f, center = Offset(sx, sy))
                         } else {
-                            drawCircle(Color(0xCCFFFFFF), radius = 2.2f, center = Offset(sx, sy))
+                            drawCircle(vertIdleCol, radius = 2.2f, center = Offset(sx, sy))
                         }
                     }
 
@@ -506,15 +518,15 @@ fun UvEditorPane(
                             val bx0 = uvToX(sMinU); val by0 = uvToY(sMaxV)
                             val bx1 = uvToX(sMaxU); val by1 = uvToY(sMinV)
                             drawRect(
-                                color = Color(0xCCFFB74D),
+                                color = selPrimary.copy(alpha = 0.85f),
                                 topLeft = Offset(bx0 - 4f, by0 - 4f),
                                 size = Size((bx1 - bx0) + 8f, (by1 - by0) + 8f),
-                                style = Stroke(1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                                style = Stroke(1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
                             )
                             val cx = (bx0 + bx1) * 0.5f; val cy = (by0 + by1) * 0.5f
-                            drawLine(Color(0xFFEF4444), Offset(cx, cy), Offset(cx + 28f, cy), 2.5f)
-                            drawLine(Color(0xFF22C55E), Offset(cx, cy), Offset(cx, cy - 28f), 2.5f)
-                            drawCircle(Color.White, radius = 4.5f, center = Offset(cx, cy))
+                            drawLine(AxisXColor, Offset(cx, cy), Offset(cx + 28f, cy), 2.5f)
+                            drawLine(AxisYColor, Offset(cx, cy), Offset(cx, cy - 28f), 2.5f)
+                            drawCircle(selPrimary, radius = 4.5f, center = Offset(cx, cy))
                         }
                     }
                 }
@@ -524,21 +536,21 @@ fun UvEditorPane(
                 if (ms != null && me != null) {
                     val left = min(ms.x, me.x); val top = min(ms.y, me.y)
                     val w = abs(me.x - ms.x); val h = abs(me.y - ms.y)
-                    drawRect(Color(0x2860A5FA), topLeft = Offset(left, top), size = Size(w, h))
-                    drawRect(Color(0xFF60A5FA), topLeft = Offset(left, top), size = Size(w, h), style = Stroke(1.6f))
+                    drawRect(selSecondary.copy(alpha = 0.16f), topLeft = Offset(left, top), size = Size(w, h))
+                    drawRect(selSecondary, topLeft = Offset(left, top), size = Size(w, h), style = Stroke(1.6f))
                 }
                 if (lassoPoints.size >= 2) {
                     val lp = Path().apply {
                         moveTo(lassoPoints.first().x, lassoPoints.first().y)
                         for (i in 1 until lassoPoints.size) lineTo(lassoPoints[i].x, lassoPoints[i].y)
                     }
-                    drawPath(lp, color = Color(0xFF60A5FA), style = Stroke(1.8f))
+                    drawPath(lp, color = selSecondary, style = Stroke(1.8f))
                 }
 
                 // 11. Subtle coordinate rulers (0.0, 0.5, 1.0 & pixel resolution)
                 val texW = displayMap?.textureWidth ?: 1024
                 val tickPaint = android.graphics.Paint().apply {
-                    color = android.graphics.Color.argb(175, 180, 186, 198)
+                    color = if (sc.isDark) android.graphics.Color.argb(175, 180, 186, 198) else android.graphics.Color.argb(190, 55, 65, 81)
                     textSize = 18f
                     isAntiAlias = true
                 }
@@ -570,13 +582,13 @@ fun UvEditorPane(
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xBF141417))
-                    .border(0.5.dp, StudioBorderBalancedDark, RoundedCornerShape(6.dp))
+                    .background(sc.panelElevated.copy(alpha = 0.88f))
+                    .border(0.5.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = statsText,
-                    color = StudioTextSecondaryBalanced,
+                    color = sc.textSecondary,
                     fontSize = 9.5.sp,
                     fontFamily = FontFamily.Monospace
                 )
@@ -613,11 +625,12 @@ private fun DrawScope.drawDiagnosticChecker(x0: Float, y0: Float, w: Float, h: F
 private fun computeFaceFillColor(
     fi: Int,
     isSel: Boolean,
+    selPrimary: Color,
     mode: UvOverlayMode,
     metrics: UvDistortionMetrics?,
     avgTd: Float
 ): Color {
-    if (isSel) return Color(0x55FFB74D)
+    if (isSel) return selPrimary.copy(alpha = 0.34f)
     if (metrics == null) {
         return if (mode == UvOverlayMode.CHECKER) Color(0x18FFFFFF) else Color(0x2294A3B8)
     }
@@ -676,12 +689,13 @@ private fun UvMiniChip(
     label: String,
     active: Boolean,
     tag: String,
-    accent: Color = StudioPureWhite,
+    accent: Color = LocalStudioColors.current.activeFill,
     onClick: () -> Unit
 ) {
-    val bg = if (active) accent.copy(alpha = 0.22f) else StudioSecondaryPanelDark
-    val stroke = if (active) accent else StudioBorderBalancedDark
-    val txt = if (active) StudioPureWhite else StudioTextSecondaryBalanced
+    val sc = LocalStudioColors.current
+    val bg = if (active) accent.copy(alpha = 0.22f) else sc.buttonIdleFill
+    val stroke = if (active) accent else sc.buttonIdleBorder
+    val txt = if (active) sc.textPrimary else sc.textSecondary
     Box(
         modifier = Modifier
             .height(24.dp)

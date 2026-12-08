@@ -38,8 +38,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.ui.components.*
-import com.heaven.studio.android.ui.theme.StudioDanger
-import com.heaven.studio.android.ui.theme.StudioInfo
+import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.viewmodel.HomeUiState
 
 @Composable
@@ -77,6 +76,7 @@ fun HomeScreen(
     var detailsTarget by remember { mutableStateOf<ProjectDocument?>(null) }
     var deleteConfirmIds by remember { mutableStateOf<Set<String>?>(null) }
     var dialogNameError by remember { mutableStateOf<String?>(null) }
+    val sc = LocalStudioColors.current
 
     Column(
         modifier = Modifier
@@ -123,12 +123,12 @@ fun HomeScreen(
         if (state.recoveryCandidates.isNotEmpty()) {
             val rec = state.recoveryCandidates.first()
             Surface(
-                color = StudioInfo.copy(alpha = 0.12f),
+                color = sc.info.copy(alpha = 0.12f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioInfo.copy(alpha = 0.65f))
+                border = BorderStroke(1.dp, sc.info.copy(alpha = 0.65f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -140,7 +140,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Outlined.Restore, contentDescription = null, tint = StudioInfo, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Restore, contentDescription = null, tint = sc.info, modifier = Modifier.size(18.dp))
                         Text(
                             "Unsaved local recovery snapshot found for '${rec.metadata.name}'.",
                             style = MaterialTheme.typography.bodySmall,
@@ -420,7 +420,7 @@ fun HomeScreen(
                                     ) { Text("Archive", style = MaterialTheme.typography.labelSmall) }
                                     TextButton(
                                         onClick = { deleteConfirmIds = state.selectedProjectIds },
-                                        colors = ButtonDefaults.textButtonColors(contentColor = StudioDanger),
+                                        colors = ButtonDefaults.textButtonColors(contentColor = sc.danger),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                                     ) { Text("Delete", style = MaterialTheme.typography.labelSmall) }
@@ -975,6 +975,7 @@ private fun ProjectContextMenu(
     onDetails: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val sc = LocalStudioColors.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(text = { Text("Open") }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { onDismiss(); onOpen() })
         DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) }, onClick = { onDismiss(); onRename() })
@@ -984,8 +985,8 @@ private fun ProjectContextMenu(
         DropdownMenuItem(text = { Text("Project Details") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { onDismiss(); onDetails() })
         HorizontalDivider()
         DropdownMenuItem(
-            text = { Text("Delete", color = StudioDanger) },
-            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = StudioDanger) },
+            text = { Text("Delete", color = sc.danger) },
+            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = sc.danger) },
             onClick = { onDismiss(); onDelete() }
         )
     }
@@ -1051,9 +1052,10 @@ private fun ArchiveProjectsDialog(
                                         ) {
                                             Text("Restore")
                                         }
+                                        val scArchive = LocalStudioColors.current
                                         TextButton(
                                             onClick = { onDelete(doc.metadata.id) },
-                                            colors = ButtonDefaults.textButtonColors(contentColor = StudioDanger),
+                                            colors = ButtonDefaults.textButtonColors(contentColor = scArchive.danger),
                                             modifier = Modifier.defaultMinSize(minHeight = 42.dp)
                                         ) {
                                             Text("Delete")

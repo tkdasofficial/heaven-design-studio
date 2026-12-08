@@ -421,13 +421,18 @@ class NativeViewportHost(
                 val showMaterialTextures = displayMode == ViewportDisplayMode.MATERIAL_PREVIEW || displayMode == ViewportDisplayMode.RENDERED_PREVIEW
                 batchSigScratch[outBatchIdx] = meshSig
 
+                val primaryId = curState.primarySelectedObjectId ?: curState.selectedObjectIds.firstOrNull()
+                val isPrimarySelected = isSelected && instances.any { it.objectId == primaryId }
                 val wireR: Float
                 val wireG: Float
                 val wireB: Float
                 val wireA: Float
                 when {
+                    isPrimarySelected -> {
+                        wireR = 1.0f; wireG = 0.62f; wireB = 0.11f; wireA = 1.0f
+                    }
                     isSelected -> {
-                        wireR = 1.0f; wireG = 0.68f; wireB = 0.16f; wireA = 0.96f
+                        wireR = 0.22f; wireG = 0.74f; wireB = 0.97f; wireA = 0.96f
                     }
                     proto.kind == ObjectKind3D.LIGHT -> {
                         wireR = 1.0f; wireG = 0.88f; wireB = 0.38f; wireA = 0.95f

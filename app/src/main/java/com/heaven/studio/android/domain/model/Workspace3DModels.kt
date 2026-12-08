@@ -67,7 +67,7 @@ enum class LeftPanelPage3D(val title: String) {
     TEXTURE_PAINT_STUDIO("Texture & Paint"),
     TEXTURE_BAKE_STUDIO("Bake & Optimize"),
     ANIMATION_STUDIO("Animation Studio"),
-    OBJECT_ORGANIZATION("Organization")
+    OBJECT_ORGANIZATION("Organize")
 }
 
 enum class RightPanelPage3D(val title: String) {

@@ -60,6 +60,7 @@ fun AiCreatePanel(
     onInsertCutoutPlusRelief2D: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val sc = LocalStudioColors.current
     val context = LocalContext.current
     var pendingSlotId by remember { mutableStateOf<String?>(null) }
 
@@ -98,9 +99,9 @@ fun AiCreatePanel(
     ) {
         // Honest Offline Header + Hardware Tier Pill
         Surface(
-            color = StudioSecondaryPanelDark,
+            color = sc.panelElevated,
             shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioBorderBalancedDark)
+            border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
@@ -115,22 +116,22 @@ fun AiCreatePanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Outlined.AutoAwesome, null, tint = StudioPureWhite, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Outlined.AutoAwesome, null, tint = sc.textPrimary, modifier = Modifier.size(14.dp))
                         Text(
                             text = "Offline CV Engine",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = StudioPureWhite
+                            color = sc.textPrimary
                         )
                     }
                     Surface(
-                        color = StudioSelectedTintFill,
+                        color = sc.buttonHoverFill,
                         shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp, StudioBorderBalancedDark)
+                        border = BorderStroke(1.dp, sc.hairlineBorder)
                     ) {
                         Text(
                             text = capabilities.tier.label,
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                            color = StudioTextPrimary,
+                            color = sc.textPrimary,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                         )
                     }
@@ -142,13 +143,13 @@ fun AiCreatePanel(
                         "100% offline foreground cutout & shaded relief synthesis onto 2D layer."
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = StudioTextSecondaryBalanced
+                    color = sc.textSecondary
                 )
             }
         }
 
         // Mode Tabs (Quick / Multi-View / Advanced)
-        Text("Reconstruction Mode", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        StudioSectionLabel("Reconstruction Mode")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             AiReconstructionMode.entries.forEach { mode ->
                 StudioSegmentedTab(
@@ -159,9 +160,9 @@ fun AiCreatePanel(
                 )
             }
         }
-        Text(opts.mode.subtitle, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Text(opts.mode.subtitle, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Reference Views
         Row(
@@ -169,26 +170,16 @@ fun AiCreatePanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "References (${activeSlots.size})",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = StudioPureWhite
-            )
+            StudioSectionLabel("References (${activeSlots.size})")
             if (opts.mode != AiReconstructionMode.QUICK) {
-                OutlinedButton(
+                StudioActionButton(
+                    label = "+ Angles",
+                    icon = Icons.Outlined.AddPhotoAlternate,
                     onClick = {
                         multiAnglePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
-                    shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, StudioButtonIdleBorder),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = StudioButtonIdleFill, contentColor = StudioPureWhite),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.defaultMinSize(minHeight = 32.dp).testTag("ai_add_extra_angles")
-                ) {
-                    Icon(Icons.Outlined.AddPhotoAlternate, null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("+ Angles", style = MaterialTheme.typography.labelSmall)
-                }
+                    testTag = "ai_add_extra_angles"
+                )
             }
         }
 
@@ -211,7 +202,7 @@ fun AiCreatePanel(
                     onRemove = { onRemoveSlot(slot.id) }
                 )
             }
-            Text("Optional Top / Bottom", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Optional Top / Bottom", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             listOf(state.topSlot, state.bottomSlot).forEach { slot ->
                 ReferenceSlotCard(
                     slot = slot,
@@ -222,7 +213,7 @@ fun AiCreatePanel(
                 )
             }
             if (state.extraSlots.isNotEmpty()) {
-                Text("Extra Angles (${state.extraSlots.size})", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                Text("Extra Angles (${state.extraSlots.size})", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                 state.extraSlots.forEach { extra ->
                     ReferenceSlotCard(
                         slot = extra,
@@ -236,10 +227,10 @@ fun AiCreatePanel(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Orientation, Alignment & Symmetry Options
-        Text("Alignment & Symmetry", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = StudioPureWhite)
+        StudioSectionLabel("Alignment & Symmetry")
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSegmentedTab(
@@ -258,7 +249,7 @@ fun AiCreatePanel(
 
         if (opts.autoSymmetry) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Axis:", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                Text("Axis:", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                 SymmetryAxis3D.entries.forEach { axis ->
                     StudioSegmentedTab(
                         label = axis.label,
@@ -287,7 +278,7 @@ fun AiCreatePanel(
 
         // Reconstruction Quality & Advanced Solver Controls
         if (opts.mode == AiReconstructionMode.MULTI_VIEW || opts.mode == AiReconstructionMode.ADVANCED) {
-            Text("Quality Tier", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            StudioSectionLabel("Quality Tier")
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 ReconstructionQuality.entries.forEach { q ->
                     StudioSegmentedTab(
@@ -301,15 +292,12 @@ fun AiCreatePanel(
         }
 
         if (opts.mode == AiReconstructionMode.ADVANCED || opts.mode == AiReconstructionMode.QUICK) {
-            Text(
-                text = "Depth Thickness: ${String.format("%.2fx", opts.depthThickness)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondaryBalanced
-            )
-            Slider(
+            StudioSliderRow(
+                label = "Depth Thickness",
+                valueText = String.format("%.2fx", opts.depthThickness),
                 value = opts.depthThickness,
-                onValueChange = { v -> onUpdateOptions { it.copy(depthThickness = v.coerceIn(0.25f, 1.35f)) } },
-                valueRange = 0.25f..1.35f
+                valueRange = 0.25f..1.35f,
+                onValueChange = { v -> onUpdateOptions { it.copy(depthThickness = v.coerceIn(0.25f, 1.35f)) } }
             )
         }
 
@@ -320,98 +308,78 @@ fun AiCreatePanel(
                 com.heaven.studio.android.domain.model.DevicePerformanceTier.HIGH -> 48
             }
             val currentGrid = (opts.gridResolutionOverride ?: opts.quality.baseGridResolution).coerceIn(20, maxAllowedGrid)
-            Text(
-                text = "Voxel Grid Density: ${currentGrid}³ (cap ${maxAllowedGrid}³)",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondaryBalanced
-            )
-            Slider(
+            StudioSliderRow(
+                label = "Voxel Grid (cap ${maxAllowedGrid}³)",
+                valueText = "${currentGrid}³",
                 value = currentGrid.toFloat(),
-                onValueChange = { v -> onUpdateOptions { it.copy(gridResolutionOverride = v.roundToInt().coerceIn(20, maxAllowedGrid)) } },
-                valueRange = 20f..maxAllowedGrid.toFloat()
+                valueRange = 20f..maxAllowedGrid.toFloat(),
+                onValueChange = { v -> onUpdateOptions { it.copy(gridResolutionOverride = v.roundToInt().coerceIn(20, maxAllowedGrid)) } }
             )
-            Text(
-                text = "Surface Smoothing: ${opts.smoothingIterations} passes",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextSecondaryBalanced
-            )
-            Slider(
+            StudioSliderRow(
+                label = "Surface Smoothing",
+                valueText = "${opts.smoothingIterations} passes",
                 value = opts.smoothingIterations.toFloat(),
-                onValueChange = { v -> onUpdateOptions { it.copy(smoothingIterations = v.roundToInt().coerceIn(0, 4)) } },
-                valueRange = 0f..4f
+                valueRange = 0f..4f,
+                onValueChange = { v -> onUpdateOptions { it.copy(smoothingIterations = v.roundToInt().coerceIn(0, 4)) } }
             )
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
+        HorizontalDivider(color = sc.hairlineBorder)
 
         // Generate / Cancel Actions
         if (state.isGenerating) {
             Surface(
-                color = StudioSecondaryPanelDark,
+                color = sc.panelElevated,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorderBalancedDark)
+                border = BorderStroke(1.dp, sc.hairlineBorder)
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(state.stage.label, style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                    Text(state.stage.label, style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
                     LinearProgressIndicator(
                         progress = { state.progress.coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                        color = StudioPureWhite,
-                        trackColor = StudioPanelCharcoal
+                        color = sc.activeFill,
+                        trackColor = sc.cardBg
                     )
-                    Text(state.stageMessage, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
-                    OutlinedButton(
+                    Text(state.stageMessage, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+                    StudioActionButton(
+                        label = "Cancel",
+                        icon = Icons.Outlined.Close,
                         onClick = onCancel,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, StudioDanger.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioDanger),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 36.dp).testTag("ai_cancel_button")
-                    ) {
-                        Icon(Icons.Outlined.Close, null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Cancel", style = MaterialTheme.typography.labelSmall)
-                    }
+                        tone = BadgeTone.ERROR,
+                        testTag = "ai_cancel_button",
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         } else {
-            Button(
+            StudioPrimaryButton(
+                label = if (state.preview != null) "Regenerate Asset" else "Generate Offline Asset",
+                icon = Icons.Outlined.AutoAwesome,
                 onClick = onGenerate,
                 enabled = activeSlots.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = StudioPureWhite,
-                    contentColor = StudioSelectedOnWhite,
-                    disabledContainerColor = StudioPanelCharcoal,
-                    disabledContentColor = StudioDisabledBalanced
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp).testTag("ai_generate_button")
-            ) {
-                Icon(Icons.Outlined.AutoAwesome, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (state.preview != null) "Regenerate Asset" else "Generate Offline Asset",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                )
-            }
+                testTag = "ai_generate_button",
+                modifier = Modifier.fillMaxWidth()
+            )
             if (activeSlots.isEmpty()) {
                 Text(
                     text = "Select at least 1 reference photo above to run reconstruction.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = StudioTextSecondaryBalanced
+                    color = sc.textSecondary
                 )
             }
         }
 
         state.errorMessage?.let { err ->
             Surface(
-                color = StudioDanger.copy(alpha = 0.14f),
+                color = sc.danger.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioDanger.copy(alpha = 0.55f))
+                border = BorderStroke(1.dp, sc.danger.copy(alpha = 0.55f))
             ) {
                 Text(
                     text = err,
                     style = MaterialTheme.typography.labelSmall,
-                    color = StudioDanger,
+                    color = sc.danger,
                     modifier = Modifier.fillMaxWidth().padding(8.dp)
                 )
             }
@@ -420,9 +388,9 @@ fun AiCreatePanel(
         // Alignment Preview & Insert Result Card
         state.preview?.let { preview ->
             Surface(
-                color = StudioSecondaryPanelDark,
+                color = sc.panelElevated,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorderBalancedDark),
+                border = BorderStroke(1.dp, sc.hairlineBorder),
                 modifier = Modifier.testTag("ai_preview_card")
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -431,15 +399,15 @@ fun AiCreatePanel(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Preview & Diagnostics", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = StudioSuccess)
-                        Text("${preview.processingMs}ms", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = StudioTextSecondaryBalanced)
+                        Text("Preview & Diagnostics", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.success)
+                        Text("${preview.processingMs}ms", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textSecondary)
                     }
 
                     preview.customMesh?.let { mesh ->
                         Text(
                             text = "${mesh.vertexCount} verts • ${mesh.triangleCount} tris • ${preview.effectiveGridResolution}³ grid",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = StudioTextPrimary
+                            color = sc.textPrimary
                         )
                     }
                     Text(
@@ -448,18 +416,18 @@ fun AiCreatePanel(
                             preview.widthMeters, preview.heightMeters, preview.depthMeters
                         ),
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondaryBalanced
+                        color = sc.textSecondary
                     )
 
                     val align = preview.alignmentPreview
                     if (align.coverageSummary.isNotBlank()) {
-                        Text(align.coverageSummary, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                        Text(align.coverageSummary, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     }
                     val symPct = (align.symmetryScore * 100f).roundToInt()
                     Text(
                         text = "Symmetry score: $symPct%${if (align.asymmetricPreserved) " (Asym preserved)" else ""}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioInfo
+                        color = sc.info
                     )
 
                     if (align.viewDiagnostics.isNotEmpty()) {
@@ -468,7 +436,7 @@ fun AiCreatePanel(
                                 Text(
                                     text = "${diag.roleLabel}: ${diag.note} (${(diag.foregroundCoverage * 100f).roundToInt()}% fg)",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    color = StudioTextSecondaryBalanced,
+                                    color = sc.textSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -478,43 +446,34 @@ fun AiCreatePanel(
 
                     preview.warnings.forEach { warn ->
                         Surface(
-                            color = StudioWarning.copy(alpha = 0.14f),
+                            color = sc.warning.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, StudioWarning.copy(alpha = 0.45f))
+                            border = BorderStroke(1.dp, sc.warning.copy(alpha = 0.45f))
                         ) {
                             Text(
                                 text = warn,
                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                color = StudioWarning,
+                                color = sc.warning,
                                 modifier = Modifier.fillMaxWidth().padding(6.dp)
                             )
                         }
                     }
 
-                    Button(
+                    StudioPrimaryButton(
+                        label = if (is3D) "Insert to 3D Scene" else "Insert Cutout to Layer",
+                        icon = Icons.Outlined.Add,
                         onClick = onInsertPrimary,
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).testTag("ai_insert_button")
-                    ) {
-                        Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (is3D) "Insert to 3D Scene" else "Insert Cutout to Layer",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                        )
-                    }
+                        testTag = "ai_insert_button",
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     if (!is3D && onInsertCutoutPlusRelief2D != null && preview.reliefAssetPath != null) {
-                        OutlinedButton(
+                        StudioActionButton(
+                            label = "Insert Cutout + Shaded Relief",
                             onClick = onInsertCutoutPlusRelief2D,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, StudioButtonIdleBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(containerColor = StudioButtonIdleFill, contentColor = StudioPureWhite),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 36.dp).testTag("ai_insert_relief_button")
-                        ) {
-                            Text("Insert Cutout + Shaded Relief", style = MaterialTheme.typography.labelSmall)
-                        }
+                            testTag = "ai_insert_relief_button",
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
@@ -531,6 +490,7 @@ private fun ReferenceSlotCard(
     onRemove: () -> Unit,
     onAzimuthChange: ((Float) -> Unit)? = null
 ) {
+    val sc = LocalStudioColors.current
     val context = LocalContext.current
     var thumbBitmap by remember(slot.uriString, slot.manualRotateDeg, slot.manualFlipH) {
         mutableStateOf<ImageBitmap?>(null)
@@ -548,9 +508,9 @@ private fun ReferenceSlotCard(
     }
 
     Surface(
-        color = StudioSecondaryPanelDark,
+        color = sc.panelElevated,
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, if (slot.hasImage) StudioPureWhite.copy(alpha = 0.45f) else StudioBorderBalancedDark),
+        border = BorderStroke(1.dp, if (slot.hasImage) sc.strongBorder else sc.hairlineBorder),
         modifier = Modifier.fillMaxWidth().testTag("ai_slot_${slot.id}")
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -563,8 +523,8 @@ private fun ReferenceSlotCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(StudioPanelCharcoal)
-                        .border(1.dp, StudioBorderBalancedDark, RoundedCornerShape(6.dp))
+                        .background(sc.cardBg)
+                        .border(1.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
                         .clickable(onClick = onPick),
                     contentAlignment = Alignment.Center
                 ) {
@@ -580,7 +540,7 @@ private fun ReferenceSlotCard(
                         Icon(
                             Icons.Outlined.AddPhotoAlternate,
                             contentDescription = "Pick ${slot.role.label} photo",
-                            tint = StudioTextSecondaryBalanced,
+                            tint = sc.textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -594,7 +554,7 @@ private fun ReferenceSlotCard(
                             slot.role.label
                         },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = StudioPureWhite,
+                        color = sc.textPrimary,
                         maxLines = 1
                     )
                     Text(
@@ -608,7 +568,7 @@ private fun ReferenceSlotCard(
                             "Tap to pick photo"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = StudioTextSecondaryBalanced,
+                        color = sc.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -629,7 +589,12 @@ private fun ReferenceSlotCard(
                     Slider(
                         value = slot.azimuthDeg.coerceIn(-180f, 180f),
                         onValueChange = onAzimuthChange,
-                        valueRange = -180f..180f
+                        valueRange = -180f..180f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = sc.activeFill,
+                            activeTrackColor = sc.activeFill,
+                            inactiveTrackColor = sc.buttonIdleBorder
+                        )
                     )
                 }
             }
@@ -644,11 +609,12 @@ private fun SmallSlotChipButton(
     onClick: () -> Unit,
     active: Boolean = false
 ) {
+    val sc = LocalStudioColors.current
     Surface(
         onClick = onClick,
-        color = if (active) StudioPureWhite else StudioButtonIdleFill,
+        color = if (active) sc.activeFill else sc.buttonIdleFill,
         shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, if (active) StudioPureWhite else StudioButtonIdleBorder),
+        border = BorderStroke(1.dp, if (active) sc.activeFill else sc.buttonIdleBorder),
         modifier = Modifier.defaultMinSize(minHeight = 28.dp)
     ) {
         Row(
@@ -656,11 +622,11 @@ private fun SmallSlotChipButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(icon, null, tint = if (active) StudioSelectedOnWhite else StudioPureWhite, modifier = Modifier.size(12.dp))
+            Icon(icon, null, tint = if (active) sc.onActiveFill else sc.textPrimary, modifier = Modifier.size(12.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = if (active) StudioSelectedOnWhite else StudioPureWhite
+                color = if (active) sc.onActiveFill else sc.textPrimary
             )
         }
     }

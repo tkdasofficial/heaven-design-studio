@@ -26,14 +26,10 @@ import com.heaven.studio.android.engine3d.MeshEditingEngine
 import com.heaven.studio.android.engine3d.ProceduralGeometryEngine
 import com.heaven.studio.android.engine3d.RetopologyEngine
 import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.ui.components.StudioPrimaryButton
+import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
-import com.heaven.studio.android.ui.theme.StudioBorderBalancedDark
-import com.heaven.studio.android.ui.theme.StudioPureWhite
-import com.heaven.studio.android.ui.theme.StudioSecondaryPanelDark
-import com.heaven.studio.android.ui.theme.StudioSelectedOnWhite
-import com.heaven.studio.android.ui.theme.StudioSuccess
-import com.heaven.studio.android.ui.theme.StudioTextSecondaryBalanced
-import com.heaven.studio.android.ui.theme.StudioWarning
+import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
 import kotlin.math.PI
@@ -45,6 +41,7 @@ internal fun LeftProceduralCreatePage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     var gearTeeth by remember { mutableStateOf(16) }
     var revolveSegs by remember { mutableStateOf(24) }
     var arrayCount by remember { mutableStateOf(4) }
@@ -55,8 +52,8 @@ internal fun LeftProceduralCreatePage3D(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Parametric Mechanical & Profiles", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-        Text("Gear Teeth: $gearTeeth", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        StudioSectionLabel("Parametric Mechanical & Profiles")
+        Text("Gear Teeth: $gearTeeth", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = gearTeeth.toFloat(), onValueChange = { gearTeeth = it.toInt() }, valueRange = 8f..36f)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PanelActionButton3D(
@@ -79,9 +76,9 @@ internal fun LeftProceduralCreatePage3D(
             )
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Revolve, Sweep & Extrude Profiles", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-        Text("Lathe Segments: $revolveSegs", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Revolve, Sweep & Extrude Profiles")
+        Text("Lathe Segments: $revolveSegs", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = revolveSegs.toFloat(), onValueChange = { revolveSegs = it.toInt() }, valueRange = 8f..48f)
 
         PanelActionButton3D(
@@ -139,13 +136,13 @@ internal fun LeftProceduralCreatePage3D(
             modifier = Modifier.fillMaxWidth().testTag("proc_sweep_pipe")
         )
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Array / Radial Repeat Selected", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Array / Radial Repeat Selected")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StudioSegmentedTab("Linear", !arrayRadial, { arrayRadial = false }, Modifier.weight(1f))
             StudioSegmentedTab("Radial", arrayRadial, { arrayRadial = true }, Modifier.weight(1f))
         }
-        Text("Count: $arrayCount · Offset: ${String.format("%.1fm", arraySpacing)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Text("Count: $arrayCount · Offset: ${String.format("%.1fm", arraySpacing)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = arrayCount.toFloat(), onValueChange = { arrayCount = it.toInt() }, valueRange = 2f..12f)
         Slider(value = arraySpacing, onValueChange = { arraySpacing = it }, valueRange = 0.5f..5.0f)
 
@@ -177,11 +174,12 @@ internal fun LeftCurveSplinePage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Create Curve / Spline", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Create Curve / Spline")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             CurveSplineType.entries.forEach { st ->
                 PanelActionButton3D(
@@ -197,13 +195,13 @@ internal fun LeftCurveSplinePage3D(
             Text(
                 "Select a Curve object in the scene to edit spline handles, bevel tube profile, or convert to an editable mesh.",
                 style = MaterialTheme.typography.bodySmall,
-                color = StudioTextSecondaryBalanced
+                color = sc.textSecondary
             )
             return
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Spline Type (${curveData.points.size} pts)", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Spline Type (${curveData.points.size} pts)")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             CurveSplineType.entries.forEach { st ->
                 StudioSegmentedTab(
@@ -222,21 +220,21 @@ internal fun LeftCurveSplinePage3D(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Text("Bevel Radius: ${String.format("%.2fm", curveData.bevelRadius)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Bevel Radius: ${String.format("%.2fm", curveData.bevelRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(
             value = curveData.bevelRadius.coerceIn(0f, 0.5f),
             onValueChange = { r -> viewModel.updateSelectedCurve3D("Curve Bevel") { it.copy(bevelRadius = r) } },
             valueRange = 0f..0.5f
         )
 
-        Text("Extrude Depth: ${String.format("%.2fm", curveData.extrudeDepth)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Extrude Depth: ${String.format("%.2fm", curveData.extrudeDepth)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(
             value = curveData.extrudeDepth.coerceIn(0f, 1.5f),
             onValueChange = { d -> viewModel.updateSelectedCurve3D("Curve Extrude") { it.copy(extrudeDepth = d) } },
             valueRange = 0f..1.5f
         )
 
-        Text("Subdivision Resolution: ${curveData.resolution}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Subdivision Resolution: ${curveData.resolution}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(
             value = curveData.resolution.toFloat().coerceIn(4f, 32f),
             onValueChange = { res -> viewModel.updateSelectedCurve3D("Curve Resolution") { it.copy(resolution = res.toInt()) } },
@@ -266,21 +264,19 @@ internal fun LeftCurveSplinePage3D(
             )
         }
 
-        Button(
+        StudioPrimaryButton(
+            label = "Convert to Editable Mesh",
+            icon = Icons.Outlined.Transform,
             onClick = { viewModel.convertSelectedCurveToMesh3D() },
-            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp).testTag("curve_convert_to_mesh")
-        ) {
-            Icon(Icons.Outlined.Transform, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Convert to Editable Mesh", fontWeight = FontWeight.SemiBold)
-        }
+            testTag = "curve_convert_to_mesh",
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Composable
 internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
+    val sc = LocalStudioColors.current
     var scale by remember { mutableStateOf(1.0f) }
     var includeFingers by remember { mutableStateOf(true) }
     var includeClothing by remember { mutableStateOf(true) }
@@ -291,21 +287,21 @@ internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
-            color = StudioSecondaryPanelDark,
+            color = sc.cardBg,
             shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioBorderBalancedDark)
+            border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Multi-Part Human Assembly", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
+                Text("Multi-Part Human Assembly", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
                 Text(
                     "Generates hierarchical Head, Eyes, Hair, Teeth, Torso, Arms, Hands, Individual Fingers, Legs, Feet, and Clothing meshes.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = StudioTextSecondaryBalanced
+                    color = sc.textSecondary
                 )
             }
         }
 
-        Text("Height Scale: ${String.format("%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Height Scale: ${String.format("%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
 
         StudioSegmentedTab(
@@ -328,21 +324,19 @@ internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
         )
 
         Spacer(Modifier.height(4.dp))
-        Button(
+        StudioPrimaryButton(
+            label = "Create Human Character",
+            icon = Icons.Outlined.AccessibilityNew,
             onClick = { viewModel.addHumanCharacter3D(scale, includeFingers, includeClothing, includeHair) },
-            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).testTag("spawn_human_character")
-        ) {
-            Icon(Icons.Outlined.AccessibilityNew, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Create Human Character", fontWeight = FontWeight.SemiBold)
-        }
+            testTag = "spawn_human_character",
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Composable
 internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
+    val sc = LocalStudioColors.current
     var scale by remember { mutableStateOf(1.0f) }
     var includeInterior by remember { mutableStateOf(true) }
     var paintColor by remember { mutableStateOf(0xFFDC2626L) }
@@ -352,21 +346,21 @@ internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Surface(
-            color = StudioSecondaryPanelDark,
+            color = sc.cardBg,
             shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioBorderBalancedDark)
+            border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Sports Hypercar Assembly", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
+                Text("Sports Hypercar Assembly", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
                 Text(
                     "Creates Chassis Body, Bumpers, 4 Wheels (Tires + Rims + Calipers), Doors, Windows, Lights, Mirrors, Spoiler, and Interior.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = StudioTextSecondaryBalanced
+                    color = sc.textSecondary
                 )
             }
         }
 
-        Text("Paint Finish", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Paint Finish")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0xFFDC2626L, 0xFF2563EBL, 0xFFF59E0BL, 0xFFE5E7EBL, 0xFF10B981L, 0xFF334155L).forEach { argb ->
                 Box(
@@ -374,13 +368,13 @@ internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
                         .size(28.dp)
                         .clip(CircleShape)
                         .background(Color(argb))
-                        .border(if (paintColor == argb) 2.5.dp else 1.dp, StudioPureWhite, CircleShape)
+                        .border(if (paintColor == argb) 2.5.dp else 1.dp, if (paintColor == argb) sc.activeFill else sc.hairlineBorder, CircleShape)
                         .clickable { paintColor = argb }
                 )
             }
         }
 
-        Text("Scale: ${String.format("%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Scale: ${String.format("%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
 
         StudioSegmentedTab(
@@ -390,21 +384,19 @@ internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
             modifier = Modifier.fillMaxWidth()
         )
 
-        Button(
+        StudioPrimaryButton(
+            label = "Create Sports Hypercar",
+            icon = Icons.Outlined.DirectionsCar,
             onClick = { viewModel.addHypercarVehicle3D(scale, includeInterior, paintColor) },
-            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).testTag("spawn_sports_hypercar")
-        ) {
-            Icon(Icons.Outlined.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Create Sports Hypercar", fontWeight = FontWeight.SemiBold)
-        }
+            testTag = "spawn_sports_hypercar",
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
 @Composable
 internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
+    val sc = LocalStudioColors.current
     var treeHeight by remember { mutableStateOf(4.2f) }
     var branches by remember { mutableStateOf(5) }
     var terrainRes by remember { mutableStateOf(20) }
@@ -414,8 +406,8 @@ internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Foliage & Trees", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-        Text("Height: ${String.format("%.1fm", treeHeight)} · Branches: $branches", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        StudioSectionLabel("Foliage & Trees")
+        Text("Height: ${String.format("%.1fm", treeHeight)} · Branches: $branches", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = treeHeight, onValueChange = { treeHeight = it }, valueRange = 2.0f..10.0f)
         Slider(value = branches.toFloat(), onValueChange = { branches = it.toInt() }, valueRange = 2f..8f)
         PanelActionButton3D(
@@ -425,15 +417,15 @@ internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
             modifier = Modifier.fillMaxWidth().testTag("env_add_tree")
         )
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Rocks & Terrain", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Rocks & Terrain")
         PanelActionButton3D(
             label = "Add Rock / Boulder",
             icon = Icons.Outlined.Landscape,
             onClick = { viewModel.addProceduralRock3D(radius = 1.0f) },
             modifier = Modifier.fillMaxWidth().testTag("env_add_rock")
         )
-        Text("Terrain Grid: ${terrainRes}×${terrainRes} · Relief: ${String.format("%.1fm", terrainAmp)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Text("Terrain Grid: ${terrainRes}×${terrainRes} · Relief: ${String.format("%.1fm", terrainAmp)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = terrainRes.toFloat(), onValueChange = { terrainRes = it.toInt() }, valueRange = 8f..36f)
         Slider(value = terrainAmp, onValueChange = { terrainAmp = it }, valueRange = 0.2f..5.0f)
         PanelActionButton3D(
@@ -462,6 +454,7 @@ internal fun LeftBooleanHardSurfacePage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val candidates = remember(scene.objects, primarySelected?.id) {
         scene.objects.filter { it.kind == ObjectKind3D.MESH && it.id != primarySelected?.id }
     }
@@ -474,15 +467,15 @@ internal fun LeftBooleanHardSurfacePage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected == null || primarySelected.kind != ObjectKind3D.MESH) {
-            Text("Select a target mesh object first.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
+            Text("Select a target mesh object first.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
         }
 
-        Text("Boolean CSG (Active: ${primarySelected.name})", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        StudioSectionLabel("Boolean CSG (${primarySelected.name})")
         if (candidates.isEmpty()) {
-            Text("Add a second mesh object to cut, union, or intersect.", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Add a second mesh object to cut, union, or intersect.", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         } else {
-            Text("Operand Mesh:", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+            Text("Operand Mesh:", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             candidates.take(6).forEach { cand ->
                 StudioSegmentedTab(
                     label = cand.name,
@@ -502,8 +495,8 @@ internal fun LeftBooleanHardSurfacePage3D(
             }
         }
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Hard-Surface Modeling Tools", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Hard-Surface Modeling Tools")
         PanelActionButton3D(
             label = "Apply Weighted Normals",
             icon = Icons.Outlined.Tune,
@@ -530,6 +523,7 @@ internal fun LeftRetopologyCleanupPage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     var decimateRatio by remember { mutableStateOf(0.5f) }
     var retopoRes by remember { mutableStateOf(16) }
 
@@ -538,36 +532,36 @@ internal fun LeftRetopologyCleanupPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected == null || primarySelected.kind != ObjectKind3D.MESH) {
-            Text("Select a mesh to inspect topology or retopologize.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
+            Text("Select a mesh to inspect topology or retopologize.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
         }
 
         val diag = remember(primarySelected) { viewModel.inspectMeshDiagnostics3D(primarySelected) }
         if (diag != null) {
             Surface(
-                color = StudioSecondaryPanelDark,
+                color = sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorderBalancedDark)
+                border = BorderStroke(1.dp, sc.hairlineBorder)
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Live Topology Diagnostics", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+                    Text("Live Topology Diagnostics", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
                     TelemetryRow("Verts / Edges / Faces", "${diag.vertices} / ${diag.edges} / ${diag.faces}")
                     TelemetryRow("Triangles / Quads", "${diag.triangles} / ${diag.quads}")
                     TelemetryRow(
                         "Non-Manifold Edges",
                         "${diag.nonManifoldEdges}",
-                        if (diag.nonManifoldEdges == 0) StudioSuccess else StudioWarning
+                        if (diag.nonManifoldEdges == 0) sc.success else sc.warning
                     )
                     TelemetryRow(
                         "Boundary / Holes",
                         "${diag.holeBoundaryEdges}",
-                        if (diag.holeBoundaryEdges == 0) StudioSuccess else StudioTextSecondaryBalanced
+                        if (diag.holeBoundaryEdges == 0) sc.success else sc.textSecondary
                     )
                 }
             }
         }
 
-        Text("Retopology & Remesh Resolution: $retopoRes", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Retopology & Remesh Resolution: $retopoRes", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = retopoRes.toFloat(), onValueChange = { retopoRes = it.toInt() }, valueRange = 8f..28f)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PanelActionButton3D(
@@ -594,7 +588,7 @@ internal fun LeftRetopologyCleanupPage3D(
             )
         }
 
-        Text("Edge-Collapse Decimate: ${(decimateRatio * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Edge-Collapse Decimate: ${(decimateRatio * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = decimateRatio, onValueChange = { decimateRatio = it }, valueRange = 0.15f..0.9f)
         PanelActionButton3D(
             label = "Decimate (${(decimateRatio * 100).toInt()}% Keep)",
@@ -609,8 +603,8 @@ internal fun LeftRetopologyCleanupPage3D(
             modifier = Modifier.fillMaxWidth().testTag("retopo_decimate")
         )
 
-        HorizontalDivider(color = StudioBorderBalancedDark)
-        Text("Normals & Topology Repair", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+        HorizontalDivider(color = sc.hairlineBorder)
+        StudioSectionLabel("Normals & Topology Repair")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PanelActionButton3D(
                 label = "Triangulate",

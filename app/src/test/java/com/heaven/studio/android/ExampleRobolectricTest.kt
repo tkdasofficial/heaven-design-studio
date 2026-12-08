@@ -462,8 +462,10 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("right_panel_edge_close").assertIsDisplayed()
         composeTestRule.onNodeWithTag("right_panel_toggle").assertDoesNotExist()
         composeTestRule.onNodeWithText("Properties").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("workspace_mode_label").assertTextEquals("Object Mode")
-        composeTestRule.onNodeWithTag("workspace_selection_label").assertTextEquals("Cube")
+        composeTestRule.onNodeWithTag("workspace_mode_label").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("workspace_selection_label").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("right_group_object").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("right_group_mesh").assertIsDisplayed()
 
         val rightBounds = composeTestRule.onNodeWithTag("right_panel_container").fetchSemanticsNode().boundsInRoot
         val vpWithRight = composeTestRule.onNodeWithTag("viewport_3d_frame").fetchSemanticsNode().boundsInRoot
@@ -515,8 +517,6 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("mode3d_edit").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("workspace_mode_label").assertTextEquals("Edit Mode")
-        composeTestRule.onNodeWithTag("workspace_selection_label").assertTextEquals("Cube")
         composeTestRule.onNodeWithTag("left_panel_edge_close").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bottom_op_extrude").performScrollTo().assertIsDisplayed()

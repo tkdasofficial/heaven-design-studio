@@ -39,6 +39,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.rigging.BoneHierarchySolver
 import com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry
+import com.heaven.studio.android.ui.theme.LocalStudioColors
+import com.heaven.studio.android.ui.theme.StudioColors
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
@@ -83,7 +85,8 @@ data class Viewport3DRenderState(
     val uvRevision: Long = 0L,
     val materialPreviewChannel: MaterialPreviewChannel = MaterialPreviewChannel.COMBINED_PBR,
     val materialRevision: Long = 0L,
-    val texturePaintBrushRadiusPx: Float = 24f
+    val texturePaintBrushRadiusPx: Float = 24f,
+    val primarySelectedObjectId: String? = selectedObjectIds.firstOrNull()
 )
 
 @Composable
@@ -335,6 +338,9 @@ private fun ViewportEditAndOverlayCanvas(
             renderState.activeMode == Mode3D.RIGGING ||
             armatures.any { it.id in renderState.selectedObjectIds || it.armatureData?.xRayBones == true }
         )
+    val sc = LocalStudioColors.current
+    val primarySelectedId = renderState.primarySelectedObjectId ?: renderState.selectedObjectIds.firstOrNull()
+    val showObjectBrackets = renderState.activeMode == Mode3D.OBJECT && renderState.selectedObjectIds.isNotEmpty()
     val showEditOverlay = (renderState.activeMode == Mode3D.EDIT || renderState.activeMode == Mode3D.UV_EDIT) &&
         (renderState.selectedVertices.isNotEmpty() || renderState.selectedEdges.isNotEmpty() || renderState.selectedFaces.isNotEmpty() ||
             renderState.scene.objects.any { it.id in renderState.selectedObjectIds && it.kind == ObjectKind3D.CURVE })
@@ -343,7 +349,7 @@ private fun ViewportEditAndOverlayCanvas(
             it.id in renderState.selectedObjectIds && it.kind == ObjectKind3D.MESH && (it.uvData?.seamEdges?.isNotEmpty() == true)
         }
     } else null
-    val needsOverlay = showEditOverlay || activeUvSeamObj != null || showArmatureOverlay || boxDragStart != null || sculptCursorPos != null || renderState.objectMoveMode
+    val needsOverlay = showObjectBrackets || showEditOverlay || activeUvSeamObj != null || showArmatureOverlay || boxDragStart != null || sculptCursorPos != null || renderState.objectMoveMode
 
     if (!needsOverlay) return
 
@@ -356,7 +362,7 @@ private fun ViewportEditAndOverlayCanvas(
 
         if (renderState.objectMoveMode && renderState.activeMode == Mode3D.OBJECT) {
             drawRect(
-                color = Color(0xFFF59E0B).copy(alpha = 0.55f),
+                color = sc.selectionPrimary.copy(alpha = 0.72f),
                 style = Stroke(width = 4f)
             )
         }
@@ -367,15 +373,21 @@ private fun ViewportEditAndOverlayCanvas(
             val bw = abs(boxDragEnd.x - boxDragStart.x)
             val bh = abs(boxDragEnd.y - boxDragStart.y)
             drawRect(
-                color = Color(0xFF38BDF8).copy(alpha = 0.18f),
+                color = sc.selectionSecondary.copy(alpha = 0.16f),
                 topLeft = Offset(lx, ly),
                 size = Size(bw, bh)
             )
             drawRect(
-                color = Color(0xFF38BDF8).copy(alpha = 0.9f),
+                color = sc.selectionContrast.copy(alpha = 0.6f),
                 topLeft = Offset(lx, ly),
                 size = Size(bw, bh),
-                style = Stroke(width = 2.2f)
+                style = Stroke(width = 3.6f)
+            )
+            drawRect(
+                color = sc.selectionSecondary.copy(alpha = 0.95f),
+                topLeft = Offset(lx, ly),
+                size = Size(bw, bh),
+                style = Stroke(width = 2.0f)
             )
         }
 
@@ -388,15 +400,21 @@ private fun ViewportEditAndOverlayCanvas(
                 else -> (renderState.sculptBrushRadius * 64f).coerceIn(20f, 180f)
             }
             val reticleColor = when {
-                isTexPaint -> Color(0xFFEC4899).copy(alpha = 0.9f)
-                isWeightBrush -> Color(0xFF22D3EE).copy(alpha = 0.9f)
-                else -> Color(0xFFF97316).copy(alpha = 0.85f)
+                isTexPaint -> Color(0xFFEC4899).copy(alpha = 0.92f)
+                isWeightBrush -> sc.selectionSecondary.copy(alpha = 0.92f)
+                else -> sc.selectionPrimary.copy(alpha = 0.92f)
             }
+            drawCircle(
+                color = sc.selectionContrast.copy(alpha = 0.65f),
+                radius = pxR,
+                center = sculptCursorPos,
+                style = Stroke(width = 4.2f)
+            )
             drawCircle(
                 color = reticleColor,
                 radius = pxR,
                 center = sculptCursorPos,
-                style = Stroke(width = 2.6f)
+                style = Stroke(width = 2.2f)
             )
         }
 
@@ -415,8 +433,86 @@ private fun ViewportEditAndOverlayCanvas(
         }
         val vpM = Math3D.multiply(projM, viewM)
 
+        if (showObjectBrackets) {
+            val worldMap = HierarchyTransformResolver.resolveAll(renderState.scene.objects)
+            val modelM = FloatArray(16)
+            val zeroOrigin = Vec3d(0.0, 0.0, 0.0)
+            for (obj in renderState.scene.objects) {
+                if (obj.id !in renderState.selectedObjectIds || !obj.isVisible) continue
+                if (renderState.isolatedObjectIds.isNotEmpty() && obj.id !in renderState.isolatedObjectIds) continue
+                val wt = worldMap[obj.id]
+                if (wt != null) {
+                    wt.writeRelativeMatrix(modelM, zeroOrigin)
+                } else {
+                    Math3D.trsMatrixInto(
+                        modelM,
+                        obj.transform.locX.toFloat(), obj.transform.locY.toFloat(), obj.transform.locZ.toFloat(),
+                        obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ,
+                        obj.transform.scaleX.toFloat(), obj.transform.scaleY.toFloat(), obj.transform.scaleZ.toFloat()
+                    )
+                }
+                val mvp = Math3D.multiply(vpM, modelM)
+                val isPrimary = obj.id == primarySelectedId
+                val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
+                val strokeW = if (isPrimary) 2.5f else 1.9f
+                val contrastW = strokeW + 2.2f
+                val (hx, hy, hz) = estimateLocalHalfExtents(obj)
+
+                var minX = Float.POSITIVE_INFINITY
+                var minY = Float.POSITIVE_INFINITY
+                var maxX = Float.NEGATIVE_INFINITY
+                var maxY = Float.NEGATIVE_INFINITY
+                var projCount = 0
+                for (sxSign in -1..1 step 2) {
+                    for (sySign in -1..1 step 2) {
+                        for (szSign in -1..1 step 2) {
+                            val pt = Math3D.projectPoint(Vec3(hx * sxSign, hy * sySign, hz * szSign), mvp, w, h)
+                            if (pt != null) {
+                                projCount++
+                                if (pt.first < minX) minX = pt.first
+                                if (pt.second < minY) minY = pt.second
+                                if (pt.first > maxX) maxX = pt.first
+                                if (pt.second > maxY) maxY = pt.second
+                            }
+                        }
+                    }
+                }
+                if (projCount >= 2 && maxX >= -24f && minX <= w + 24f && maxY >= -24f && minY <= h + 24f) {
+                    val pad = 5f
+                    val bx0 = (minX - pad).coerceIn(4f, w - 16f)
+                    val by0 = (minY - pad).coerceIn(4f, h - 16f)
+                    val bx1 = (maxX + pad).coerceIn(bx0 + 14f, w - 4f)
+                    val by1 = (maxY + pad).coerceIn(by0 + 14f, h - 4f)
+                    val arm = minOf((bx1 - bx0) * 0.28f, (by1 - by0) * 0.28f, 16f).coerceAtLeast(7f)
+
+                    drawSelectionCornerBrackets(
+                        x0 = bx0,
+                        y0 = by0,
+                        x1 = bx1,
+                        y1 = by1,
+                        armLen = arm,
+                        contrastColor = sc.selectionContrast.copy(alpha = 0.85f),
+                        accentColor = accent,
+                        contrastWidth = contrastW,
+                        accentWidth = strokeW
+                    )
+                    if (isPrimary) {
+                        Math3D.projectPoint(Vec3(0f, 0f, 0f), mvp, w, h)?.let { pivotScr ->
+                            if (pivotScr.first in 0f..w && pivotScr.second in 0f..h) {
+                                val pOff = Offset(pivotScr.first, pivotScr.second)
+                                drawCircle(sc.selectionContrast.copy(alpha = 0.85f), radius = 5.2f, center = pOff)
+                                drawCircle(accent, radius = 3.2f, center = pOff)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (showEditOverlay || activeUvSeamObj != null) {
-            val activeObj = renderState.scene.objects.firstOrNull { it.id in renderState.selectedObjectIds } ?: activeUvSeamObj
+            val activeObj = renderState.scene.objects.firstOrNull { it.id == primarySelectedId }
+                ?: renderState.scene.objects.firstOrNull { it.id in renderState.selectedObjectIds }
+                ?: activeUvSeamObj
             if (activeObj != null) {
                 val worldMap = HierarchyTransformResolver.resolveAll(renderState.scene.objects)
                 val wt = worldMap[activeObj.id]
@@ -444,7 +540,10 @@ private fun ViewportEditAndOverlayCanvas(
                             val pa = Math3D.projectPoint(editable.vertices[a], mvp, w, h)
                             val pb = Math3D.projectPoint(editable.vertices[b], mvp, w, h)
                             if (pa != null && pb != null) {
-                                drawLine(Color(0xFFFF3D57), Offset(pa.first, pa.second), Offset(pb.first, pb.second), 3.6f)
+                                val pStart = Offset(pa.first, pa.second)
+                                val pEnd = Offset(pb.first, pb.second)
+                                drawLine(sc.selectionContrast.copy(alpha = 0.65f), pStart, pEnd, 5.2f)
+                                drawLine(sc.danger, pStart, pEnd, 3.2f)
                             }
                         }
                     }
@@ -455,7 +554,10 @@ private fun ViewportEditAndOverlayCanvas(
                         val pa = Math3D.projectPoint(editable.vertices[a], mvp, w, h)
                         val pb = Math3D.projectPoint(editable.vertices[b], mvp, w, h)
                         if (pa != null && pb != null) {
-                            drawLine(Color(0xFFF59E0B), Offset(pa.first, pa.second), Offset(pb.first, pb.second), 4.0f)
+                            val pStart = Offset(pa.first, pa.second)
+                            val pEnd = Offset(pb.first, pb.second)
+                            drawLine(sc.selectionContrast.copy(alpha = 0.78f), pStart, pEnd, 6.2f, cap = StrokeCap.Round)
+                            drawLine(sc.selectionPrimary, pStart, pEnd, 3.8f, cap = StrokeCap.Round)
                         }
                     }
                 }
@@ -463,7 +565,10 @@ private fun ViewportEditAndOverlayCanvas(
                     if (fi in editable.faces.indices) {
                         val pc = Math3D.projectPoint(editable.faceCentroid(fi), mvp, w, h)
                         if (pc != null) {
-                            drawCircle(Color(0xFFFBBF24), radius = 6.5f, center = Offset(pc.first, pc.second))
+                            val c = Offset(pc.first, pc.second)
+                            drawCircle(sc.selectionContrast.copy(alpha = 0.85f), radius = 8.0f, center = c)
+                            drawCircle(sc.selectionPrimary, radius = 5.6f, center = c)
+                            drawCircle(Color.White, radius = 2.0f, center = c)
                         }
                     }
                 }
@@ -471,8 +576,10 @@ private fun ViewportEditAndOverlayCanvas(
                     if (vi in editable.vertices.indices) {
                         val pv = Math3D.projectPoint(editable.vertices[vi], mvp, w, h)
                         if (pv != null) {
-                            drawCircle(Color(0xFFFF6D00), radius = 6.5f, center = Offset(pv.first, pv.second))
-                            drawCircle(Color.White, radius = 3.0f, center = Offset(pv.first, pv.second))
+                            val c = Offset(pv.first, pv.second)
+                            drawCircle(sc.selectionContrast.copy(alpha = 0.88f), radius = 8.2f, center = c)
+                            drawCircle(sc.selectionPrimary, radius = 5.8f, center = c)
+                            drawCircle(Color.White, radius = 2.4f, center = c)
                         }
                     }
                 }
@@ -482,11 +589,20 @@ private fun ViewportEditAndOverlayCanvas(
                         val pScreen = Math3D.projectPoint(Vec3(cp.x, cp.y, cp.z), mvp, w, h)
                         if (pScreen != null) {
                             val isActivePt = idx == renderState.selectedCurvePointIndex
+                            val center = Offset(pScreen.first, pScreen.second)
                             drawCircle(
-                                color = if (isActivePt) Color(0xFFEC4899) else Color(0xFF38BDF8),
-                                radius = if (isActivePt) 9f else 6.5f,
-                                center = Offset(pScreen.first, pScreen.second)
+                                color = sc.selectionContrast.copy(alpha = 0.88f),
+                                radius = if (isActivePt) 10.5f else 8.0f,
+                                center = center
                             )
+                            drawCircle(
+                                color = if (isActivePt) sc.selectionPrimary else sc.selectionSecondary,
+                                radius = if (isActivePt) 8.2f else 5.8f,
+                                center = center
+                            )
+                            if (isActivePt) {
+                                drawCircle(Color.White, radius = 2.8f, center = center)
+                            }
                         }
                     }
                 }
@@ -528,9 +644,9 @@ private fun ViewportEditAndOverlayCanvas(
                     val isFlagged = bone.id in flaggedIds
 
                     val baseColor = when {
-                        isFlagged -> Color(0xFFEF4444)
-                        isActive || isWeightActive -> Color(0xFFF59E0B)
-                        isSelected -> Color(0xFF38BDF8)
+                        isFlagged -> sc.danger
+                        isActive || isWeightActive -> sc.selectionPrimary
+                        isSelected -> sc.selectionSecondary
                         bone.isControlBone -> Color(0xFFC084FC)
                         else -> Color(bone.colorArgb)
                     }
@@ -634,9 +750,16 @@ private fun ViewportEditAndOverlayCanvas(
                     }
 
                     // Head & Tail joint spheres
+                    if (isActive || isSelected) {
+                        drawCircle(
+                            color = sc.selectionContrast.copy(alpha = 0.85f),
+                            radius = if (isActive) 7.4f else 5.6f,
+                            center = pa
+                        )
+                    }
                     drawCircle(
                         color = if (isActive) Color.White else baseColor,
-                        radius = if (isActive) 5.5f else 3.8f,
+                        radius = if (isActive) 5.2f else 3.8f,
                         center = pa
                     )
                     drawCircle(
@@ -683,7 +806,8 @@ private fun ViewportEditAndOverlayCanvas(
                             measurer = textMeasurer,
                             text = bone.name,
                             pos = Offset(pa.x + 8f, pa.y - 14f),
-                            isHighlighted = isActive || isWeightActive
+                            isHighlighted = isActive || isWeightActive,
+                            sc = sc
                         )
                     }
                 }
@@ -692,11 +816,71 @@ private fun ViewportEditAndOverlayCanvas(
     }
 }
 
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSelectionCornerBrackets(
+    x0: Float,
+    y0: Float,
+    x1: Float,
+    y1: Float,
+    armLen: Float,
+    contrastColor: Color,
+    accentColor: Color,
+    contrastWidth: Float,
+    accentWidth: Float
+) {
+    val corners = listOf(
+        Triple(Offset(x0, y0), Offset(x0 + armLen, y0), Offset(x0, y0 + armLen)),
+        Triple(Offset(x1, y0), Offset(x1 - armLen, y0), Offset(x1, y0 + armLen)),
+        Triple(Offset(x0, y1), Offset(x0 + armLen, y1), Offset(x0, y1 - armLen)),
+        Triple(Offset(x1, y1), Offset(x1 - armLen, y1), Offset(x1, y1 - armLen))
+    )
+    for ((corner, hEnd, vEnd) in corners) {
+        drawLine(contrastColor, corner, hEnd, strokeWidth = contrastWidth, cap = StrokeCap.Round)
+        drawLine(contrastColor, corner, vEnd, strokeWidth = contrastWidth, cap = StrokeCap.Round)
+    }
+    for ((corner, hEnd, vEnd) in corners) {
+        drawLine(accentColor, corner, hEnd, strokeWidth = accentWidth, cap = StrokeCap.Round)
+        drawLine(accentColor, corner, vEnd, strokeWidth = accentWidth, cap = StrokeCap.Round)
+    }
+}
+
+private fun estimateLocalHalfExtents(obj: SceneObject3D): Triple<Float, Float, Float> {
+    val cm = obj.customMesh
+    if (cm != null && cm.vertices.size >= 3) {
+        var maxX = 0.25f
+        var maxY = 0.25f
+        var maxZ = 0.25f
+        var i = 0
+        while (i + 2 < cm.vertices.size) {
+            maxX = max(maxX, abs(cm.vertices[i]))
+            maxY = max(maxY, abs(cm.vertices[i + 1]))
+            maxZ = max(maxZ, abs(cm.vertices[i + 2]))
+            i += 3
+        }
+        return Triple(maxX, maxY, maxZ)
+    }
+    val pp = obj.primitiveParams
+    val r = (pp?.radius ?: obj.paramA).coerceAtLeast(0.35f)
+    return when (obj.primitiveType) {
+        PrimitiveType.CUBE, PrimitiveType.PLANE, PrimitiveType.GRID -> Triple(
+            (pp?.width ?: obj.paramA).coerceAtLeast(0.35f) * 0.5f,
+            (pp?.height ?: obj.paramA).coerceAtLeast(0.25f) * 0.5f,
+            (pp?.depth ?: obj.paramA).coerceAtLeast(0.35f) * 0.5f
+        )
+        PrimitiveType.CYLINDER, PrimitiveType.CONE, PrimitiveType.CAPSULE, PrimitiveType.PYRAMID, PrimitiveType.TUBE -> Triple(
+            r,
+            (pp?.height ?: obj.paramA * 2f).coerceAtLeast(0.4f) * 0.5f,
+            r
+        )
+        else -> Triple(r, r, r)
+    }
+}
+
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoneNameLabel(
     measurer: TextMeasurer,
     text: String,
     pos: Offset,
-    isHighlighted: Boolean
+    isHighlighted: Boolean,
+    sc: StudioColors
 ) {
     val result = measurer.measure(
         text = text,
@@ -704,13 +888,13 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBoneNameLabel(
             fontFamily = FontFamily.Monospace,
             fontSize = if (isHighlighted) 10.sp else 9.sp,
             fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
-            color = if (isHighlighted) Color(0xFFFEF08A) else Color(0xFFE2E8F0)
+            color = if (isHighlighted) sc.selectionPrimary else sc.textPrimary
         )
     )
     drawRect(
-        color = Color(0xFF0F172A).copy(alpha = if (isHighlighted) 0.85f else 0.55f),
-        topLeft = Offset(pos.x - 2f, pos.y - 1f),
-        size = Size(result.size.width + 4f, result.size.height + 2f)
+        color = sc.panelElevated.copy(alpha = if (isHighlighted) 0.90f else 0.72f),
+        topLeft = Offset(pos.x - 3f, pos.y - 1f),
+        size = Size(result.size.width + 6f, result.size.height + 2f)
     )
     drawText(result, topLeft = pos)
 }
@@ -807,6 +991,8 @@ private fun Fallback3DViewportCanvas(
     onTelemetryUpdate: (WorldRenderTelemetry) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val sc = LocalStudioColors.current
+    val primarySelectedId = renderState.primarySelectedObjectId ?: renderState.selectedObjectIds.firstOrNull()
     val engine = remember { LargeWorldEngine() }
     val liveCam = liveCameraFlow?.collectAsState()?.value ?: renderState.scene.camera
     val baseScene = remember(renderState.scene, liveCam, renderState.isolatedObjectIds) {
@@ -885,8 +1071,17 @@ private fun Fallback3DViewportCanvas(
             val mesh = PrimitiveMeshGenerator.generateForObject(batch.prototypeObj, renderState.maxSegmentsCap, batch.lodTier, sceneLookup = lookup)
             for (inst in batch.instances) {
                 Math3D.multiplyInto(mvpScratch, vp, inst.modelMatrix)
-                val strokeColor = if (inst.isSelected) Color.White else Color(0xFFB4B4B4)
-                val strokeWidth = if (inst.isSelected) 2.5f else 1.2f
+                val isPrimary = inst.isSelected && inst.objectId == primarySelectedId
+                val strokeColor = when {
+                    isPrimary -> sc.selectionPrimary
+                    inst.isSelected -> sc.selectionSecondary
+                    else -> Color(0xFFB4B4B4)
+                }
+                val strokeWidth = when {
+                    isPrimary -> 2.8f
+                    inst.isSelected -> 2.2f
+                    else -> 1.2f
+                }
                 var i = 0
                 while (i + 1 < mesh.wireIndices.size) {
                     val ia = mesh.wireIndices[i].toInt() * 3

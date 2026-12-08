@@ -27,7 +27,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
+import com.heaven.studio.android.ui.components.StudioPrimaryButton
+import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
+import com.heaven.studio.android.ui.components.StudioSliderRow
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
 
@@ -43,6 +46,7 @@ internal fun RightMaterialPage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     var expandAdvancedPbr by remember { mutableStateOf(false) }
     var expandChannels by remember { mutableStateOf(true) }
     var expandUvTransform by remember { mutableStateOf(false) }
@@ -56,16 +60,15 @@ internal fun RightMaterialPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (scene.materials.isEmpty()) {
-            Text("No Material Slots", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
-            Text("Create a PBR material or choose from 22 presets in Material Studio.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
-            Button(
+            Text("No Material Slots", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
+            Text("Create a PBR material or choose from 22 presets in Material Studio.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
+            StudioPrimaryButton(
+                label = "Create PBR Material",
+                icon = Icons.Outlined.Add,
                 onClick = { viewModel.createMaterialAndAssign() },
-                colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("create_material_button")
-            ) {
-                Text("Create PBR Material")
-            }
+                testTag = "create_material_button",
+                modifier = Modifier.fillMaxWidth()
+            )
             PanelActionButton3D(
                 label = "Open Material Studio Presets",
                 icon = Icons.Outlined.Palette,
@@ -85,7 +88,7 @@ internal fun RightMaterialPage3D(
 
         // Material Selector Strip
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Material Slots", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
+            Text("Material Slots", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 OpStepButton("+ New", "right_mat_new") { viewModel.createMaterialAndAssign() }
                 OpStepButton("Nodes", "right_mat_open_nodes") { viewModel.openShaderNodeEditor(activeMat.id) }
@@ -108,22 +111,22 @@ internal fun RightMaterialPage3D(
             Bitmap.createBitmap(px, 80, 80, Bitmap.Config.ARGB_8888).asImageBitmap()
         }
         Surface(
-            color = StudioSecondaryPanelDark,
+            color = sc.cardBg,
             shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioBorderBalancedDark)
+            border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Row(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Image(
                     bitmap = previewBitmap,
                     contentDescription = "PBR Material Sphere Preview",
-                    modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, StudioHairlineBorder, RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, sc.hairlineBorder, RoundedCornerShape(8.dp))
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(activeMat.name, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = StudioPureWhite, maxLines = 1)
+                    Text(activeMat.name, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary, maxLines = 1)
                     Text(
                         if (activeMat.useShaderGraph) "Shader Graph Mode" else activeMat.workflow.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = StudioInfo
+                        color = sc.info
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OpStepButton("Convert Spec/Metal", "right_mat_toggle_workflow") {
@@ -134,7 +137,7 @@ internal fun RightMaterialPage3D(
             }
         }
 
-        Phase5SectionLabel("VIEWPORT SHADING DIAGNOSTIC")
+        StudioSectionLabel("VIEWPORT SHADING DIAGNOSTIC")
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             MaterialPreviewChannel.entries.forEach { ch ->
                 StudioSegmentedTab(
@@ -147,7 +150,7 @@ internal fun RightMaterialPage3D(
         }
 
         // Base Color + Swatches
-        Phase5SectionLabel("BASE COLOR & ALBEDO")
+        StudioSectionLabel("BASE COLOR & ALBEDO")
         ColorSwatchStrip(
             selectedArgb = activeMat.baseColorArgb,
             testTagPrefix = "mat_base_color",
@@ -208,7 +211,7 @@ internal fun RightMaterialPage3D(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Double-Sided Rendering", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                Text("Double-Sided Rendering", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                 Switch(checked = activeMat.doubleSided, onCheckedChange = { ds ->
                     viewModel.updateMaterial(activeMat.id) { it.copy(doubleSided = ds) }
                     viewModel.bumpMaterialRevision()
@@ -238,7 +241,7 @@ internal fun RightMaterialPage3D(
                 viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(displacementStrength = v) }
                 viewModel.bumpMaterialRevision()
             }) { viewModel.finishInteractiveEdit3D() }
-            Phase5SectionLabel("EMISSIVE TINT")
+            StudioSectionLabel("EMISSIVE TINT")
             ColorSwatchStrip(activeMat.emissionArgb, "mat_emissive_color") { argb ->
                 viewModel.updateMaterial(activeMat.id) { it.copy(emissionArgb = argb) }
                 viewModel.bumpMaterialRevision()
@@ -260,9 +263,9 @@ internal fun RightMaterialPage3D(
                 val binding = activeMat.bindingFor(channel)
                 val boundTex = binding?.textureId?.let { texturesById[it] }
                 Surface(
-                    color = StudioSecondaryPanelDark,
+                    color = sc.cardBg,
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, StudioBorderBalancedDark)
+                    border = BorderStroke(1.dp, sc.hairlineBorder)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
@@ -270,8 +273,8 @@ internal fun RightMaterialPage3D(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(channel.shortLabel, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = StudioPureWhite)
-                            Text(boundTex?.name ?: "Unassigned", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(channel.shortLabel, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
+                            Text(boundTex?.name ?: "Unassigned", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         val nextCandidate = scene.textures.firstOrNull { it.channelHint == channel && it.id != binding?.textureId }
                             ?: scene.textures.firstOrNull { it.id != binding?.textureId }
@@ -292,7 +295,7 @@ internal fun RightMaterialPage3D(
                             Icon(
                                 Icons.Outlined.Close,
                                 contentDescription = "Clear Channel",
-                                tint = StudioDanger,
+                                tint = sc.danger,
                                 modifier = Modifier.size(16.dp).clickable {
                                     viewModel.bindTextureToMaterialChannel(activeMat.id, channel, null)
                                 }
@@ -342,16 +345,16 @@ internal fun RightMaterialPage3D(
                 }
             }
             activeMat.materialLayers.forEach { layer ->
-                Surface(color = StudioSecondaryPanelDark, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, StudioBorderBalancedDark)) {
+                Surface(color = sc.cardBg, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
                     Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text(layer.name, style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                            Text(layer.name, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                             Row {
                                 IconButton(onClick = { viewModel.updateMaterialLayer(activeMat.id, layer.id) { it.copy(enabled = !it.enabled) } }, modifier = Modifier.size(24.dp)) {
-                                    Icon(if (layer.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, "Toggle Layer", modifier = Modifier.size(14.dp))
+                                    Icon(if (layer.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, "Toggle Layer", tint = sc.buttonIdleLabel, modifier = Modifier.size(14.dp))
                                 }
                                 IconButton(onClick = { viewModel.deleteMaterialLayer(activeMat.id, layer.id) }, modifier = Modifier.size(24.dp)) {
-                                    Icon(Icons.Outlined.Close, "Delete Layer", modifier = Modifier.size(14.dp), tint = StudioDanger)
+                                    Icon(Icons.Outlined.Close, "Delete Layer", modifier = Modifier.size(14.dp), tint = sc.danger)
                                 }
                             }
                         }
@@ -371,28 +374,26 @@ internal fun RightShaderNodesSummaryPage3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel
 ) {
+    val sc = LocalStudioColors.current
     val activeMat = viewModel.resolvePhase5ActiveMaterial(scene)
     val graph = activeMat?.shaderGraph
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Shader Node System", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
+        Text("Shader Node System", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
         Text(
             "Build procedural PBR shaders visually with 25 node types (Noise, Voronoi, ColorRamp, Math, Normal/Bump, Principled BSDF).",
             style = MaterialTheme.typography.bodySmall,
-            color = StudioTextSecondaryBalanced
+            color = sc.textSecondary
         )
-        Button(
+        StudioPrimaryButton(
+            label = "Open Interactive Node Graph",
+            icon = Icons.Outlined.Hub,
             onClick = { viewModel.openShaderNodeEditor(activeMat?.id) },
-            colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("open_full_shader_node_editor_btn")
-        ) {
-            Icon(Icons.Outlined.Hub, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Open Interactive Node Graph")
-        }
+            testTag = "open_full_shader_node_editor_btn",
+            modifier = Modifier.fillMaxWidth()
+        )
         if (activeMat != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Use Shader Graph", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+                Text("Use Shader Graph", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                 Switch(checked = activeMat.useShaderGraph, onCheckedChange = { viewModel.toggleUseShaderGraph(activeMat.id, it) })
             }
             if (graph != null) {
@@ -416,6 +417,7 @@ internal fun ColorSwatchStrip(
     testTagPrefix: String,
     onSelect: (Long) -> Unit
 ) {
+    val sc = LocalStudioColors.current
     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Phase5QuickColorSwatches.forEachIndexed { idx, argb ->
             Box(
@@ -423,7 +425,7 @@ internal fun ColorSwatchStrip(
                     .size(26.dp)
                     .clip(CircleShape)
                     .background(Color(argb))
-                    .border(if (selectedArgb == argb) 2.5.dp else 1.dp, StudioPureWhite, CircleShape)
+                    .border(if (selectedArgb == argb) 2.5.dp else 1.dp, if (selectedArgb == argb) sc.activeFill else sc.hairlineBorder, CircleShape)
                     .clickable { onSelect(argb) }
                     .testTag("${testTagPrefix}_$idx")
             )
@@ -440,17 +442,13 @@ internal fun PbrSliderRow(
     onValueChange: (Float) -> Unit,
     onFinished: () -> Unit = {}
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
-            Text("%.2f".format(value), style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            onValueChangeFinished = onFinished,
-            valueRange = range,
-            modifier = Modifier.height(26.dp).testTag(testTag)
-        )
-    }
+    StudioSliderRow(
+        label = label,
+        valueText = "%.2f".format(value),
+        value = value,
+        valueRange = range,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onFinished,
+        sliderTestTag = testTag
+    )
 }
