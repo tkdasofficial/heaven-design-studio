@@ -24,6 +24,21 @@ enum class IoSupportTier(val label: String) {
     UNSUPPORTED("Unsupported")
 }
 
+data class FormatCapabilities(
+    val geometry: Boolean = false,
+    val hierarchy: Boolean = false,
+    val materials: Boolean = false,
+    val textures: Boolean = false,
+    val uvs: Boolean = false,
+    val skeletons: Boolean = false,
+    val skinning: Boolean = false,
+    val animation: Boolean = false,
+    val morphTargets: Boolean = false,
+    val importSupported: Boolean = true,
+    val exportSupported: Boolean = false,
+    val variantNotes: String = ""
+)
+
 enum class FileFormatId(
     val id: String,
     val label: String,
@@ -195,6 +210,89 @@ enum class FileFormatId(
     ZIP("zip", "ZIP Archive", "zip", setOf("zip"), IoAssetCategory.ARCHIVE, true, true, IoSupportTier.FULL, "Safe ZIP inspection and extraction with strict zip-slip path traversal rejection and batch asset packaging."),
 
     UNKNOWN("unknown", "Unknown", "", emptySet(), IoAssetCategory.UNSUPPORTED, false, false, IoSupportTier.UNSUPPORTED, "Unrecognized file format.");
+
+    val capabilities: FormatCapabilities
+        get() = when (this) {
+            HSTUDIO -> FormatCapabilities(
+                geometry = true, hierarchy = true, materials = true, textures = true,
+                uvs = true, skeletons = true, skinning = true, animation = true, morphTargets = true,
+                importSupported = true, exportSupported = true, variantNotes = "Native lossless project schema"
+            )
+            GLB, GLTF, VRM -> FormatCapabilities(
+                geometry = true, hierarchy = true, materials = true, textures = true,
+                uvs = true, skeletons = true, skinning = true, animation = true, morphTargets = true,
+                importSupported = true, exportSupported = true,
+                variantNotes = if (this == GLB || this == VRM) "Binary container" else "JSON + companion buffers/textures"
+            )
+            FBX -> FormatCapabilities(
+                geometry = true, hierarchy = true, materials = true, textures = true,
+                uvs = true, skeletons = true, skinning = true, animation = true, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Exports ASCII 7.4 (full materials, textures, hierarchy, skinning, curves). Imports ASCII 7.x fully; Binary FBX 7100-7700 imports geometry, normals, UVs, and Model transforms only."
+            )
+            OBJ -> FormatCapabilities(
+                geometry = true, hierarchy = false, materials = true, textures = true,
+                uvs = true, skeletons = false, skinning = false, animation = false, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Wavefront OBJ + paired .mtl & textures"
+            )
+            STL -> FormatCapabilities(
+                geometry = true, hierarchy = false, materials = false, textures = false,
+                uvs = false, skeletons = false, skinning = false, animation = false, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Binary or ASCII triangle geometry only"
+            )
+            PLY -> FormatCapabilities(
+                geometry = true, hierarchy = false, materials = false, textures = false,
+                uvs = true, skeletons = false, skinning = false, animation = false, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Binary or ASCII mesh with normals, UVs, and vertex colors"
+            )
+            DAE -> FormatCapabilities(
+                geometry = true, hierarchy = true, materials = true, textures = true,
+                uvs = true, skeletons = true, skinning = true, animation = true, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Collada 1.4.1 XML with materials, effects, images, hierarchy, skinning, and keyframe animations"
+            )
+            FMT_3DS -> FormatCapabilities(
+                geometry = true, hierarchy = false, materials = true, textures = true,
+                uvs = true, skeletons = false, skinning = false, animation = false, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Binary 3DS chunks with UVs, diffuse/specular materials, texture map filenames, and face material groups (65,535 verts/mesh cap)"
+            )
+            USD, USDA, USDZ -> FormatCapabilities(
+                geometry = true, hierarchy = true, materials = true, textures = true,
+                uvs = true, skeletons = true, skinning = true, animation = true, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = when (this) {
+                    USDZ -> "64-byte aligned STORED USDZ archive with USDA stage and bundled textures"
+                    USD -> "ASCII USDA stage read/write; binary PXR-USDC .usd is structural inspect-only"
+                    else -> "ASCII USDA stage with UsdPreviewSurface, Xform hierarchy, UsdSkel, and timeSamples"
+                }
+            )
+            FMT_3MF, AMF, X3D -> FormatCapabilities(
+                geometry = true, hierarchy = false, materials = false, textures = false,
+                uvs = (this == X3D), skeletons = false, skinning = false, animation = false, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Geometry exchange format (materials/textures are not emitted by current ${label} writer)"
+            )
+            BVH -> FormatCapabilities(
+                geometry = false, hierarchy = true, materials = false, textures = false,
+                uvs = false, skeletons = true, skinning = false, animation = true, morphTargets = false,
+                importSupported = true, exportSupported = true,
+                variantNotes = "Skeleton hierarchy and motion curves only"
+            )
+            USDC, STEP, IGES, BLEND -> FormatCapabilities(
+                geometry = false, hierarchy = false, materials = false, textures = false,
+                uvs = false, skeletons = false, skinning = false, animation = false, morphTargets = false,
+                importSupported = true, exportSupported = false,
+                variantNotes = "Structural header inspection & bounding-proxy preview only"
+            )
+            else -> FormatCapabilities(
+                importSupported = canImport, exportSupported = canExport,
+                variantNotes = capabilitySummary
+            )
+        }
 
     companion object {
         fun fromExtension(ext: String): FileFormatId {
@@ -482,7 +580,10 @@ data class ExportOptions3D(
     val includeTextures: Boolean = true,
     val includeAnimation: Boolean = true,
     val binaryVariant: Boolean = true,
-    val selectedObjectIdsOnly: Set<String>? = null
+    val selectedObjectIdsOnly: Set<String>? = null,
+    val includeRigging: Boolean = true,
+    val axisConversion: String = "Y-Up / Right-Handed",
+    val polygonReductionPct: Int = 0
 )
 
 data class ExportOptions2D(

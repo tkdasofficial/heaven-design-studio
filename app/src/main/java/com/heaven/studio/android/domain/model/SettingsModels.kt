@@ -92,6 +92,13 @@ data class AppSettings(
     val defaultExportFormatId: String = "hstudio",
     val defaultExportTextureSize: String = "1K",
     val defaultExportAxisPreset: String = "Y-Up / Right-Handed",
+    val defaultExportIncludeTextures: Boolean = true,
+    val defaultExportIncludeMaterials: Boolean = true,
+    val defaultExportIncludeRigging: Boolean = true,
+    val defaultExportIncludeAnimation: Boolean = true,
+    val defaultExportPolygonReductionPct: Int = 0,
+    val defaultExportScaleFactor: Float = 1.0f,
+    val defaultExportTriangulate: Boolean = false,
 
     // Keyboard & Shortcuts
     val externalKeyboardEnabled: Boolean = true,

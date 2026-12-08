@@ -271,4 +271,69 @@ class Phase2GeometryAndTopologyTest {
         val (lod0, lod1, lod2) = RetopologyEngine.generateLodVariants(sphere)
         assertTrue(lod0.faces.size >= lod1.faces.size && lod1.faces.size >= lod2.faces.size)
     }
+
+    @Test
+    fun `multi-segment rounded bevel generates curved profiles manifold topology and modifier integration`() {
+        val cube = testCube(subdiv = 1)
+        // Populate UVs on cube to verify UV interpolation across beveled vertices
+        while (cube.uvs.size < cube.vertices.size) {
+            val v = cube.vertices[cube.uvs.size]
+            cube.uvs.add((v.x + 1f) * 0.5f to (v.y + 1f) * 0.5f)
+        }
+        val firstEdge = cube.uniqueEdges().first()
+
+        // 1. 1-segment chamfer vs 4-segment circular bevel on a single edge
+        val flat = MeshEditingEngine.bevelEdges(cube, setOf(firstEdge), width = 0.25f, segments = 1, profile = 0.5f)
+        val roundFlat = MeshEditingEngine.bevelEdges(cube, setOf(firstEdge), width = 0.25f, segments = 4, profile = 0.15f)
+        val roundCirc = MeshEditingEngine.bevelEdges(cube, setOf(firstEdge), width = 0.25f, segments = 4, profile = 0.5f)
+        val roundTight = MeshEditingEngine.bevelEdges(cube, setOf(firstEdge), width = 0.25f, segments = 4, profile = 0.9f)
+
+        assertTrue("4-segment bevel produces more faces than 1-segment chamfer", roundCirc.faces.size > flat.faces.size)
+        assertEquals("UV count matches vertex count after bevel", roundCirc.vertices.size, roundCirc.uvs.size)
+
+        val diag1Edge = roundCirc.diagnostics()
+        assertEquals("Single-edge 4-seg cube bevel must have 0 non-manifold edges", 0, diag1Edge.nonManifoldEdges)
+        assertEquals("Single-edge 4-seg cube bevel must stay watertight (0 holes)", 0, diag1Edge.holeBoundaryEdges)
+        assertEquals("Zero degenerate faces allowed", 0, diag1Edge.degenerateFaces)
+
+        // Compare max radial distance on newly created arc vertices for different profiles
+        fun maxNewRadius(em: EditableMesh): Float =
+            em.vertices.drop(cube.vertices.size).maxOf { v -> kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+        val rFlat = maxNewRadius(roundFlat)
+        val rCirc = maxNewRadius(roundCirc)
+        val rTight = maxNewRadius(roundTight)
+        assertTrue("Circular profile (0.5) must bulge out further than flat profile (0.15): $rCirc > $rFlat", rCirc > rFlat)
+        assertTrue("Sharp profile (0.9) hugs closer to original corner than circular (0.5): $rTight > $rCirc", rTight > rCirc)
+
+        // 2. Full 12-edge cube bevel (3-edge corners + multi-segment rounded patches)
+        val allEdges = cube.uniqueEdges().toSet()
+        val fullRound = MeshEditingEngine.bevelEdges(cube, allEdges, width = 0.2f, segments = 3, profile = 0.5f)
+        val fullDiag = fullRound.diagnostics()
+        assertEquals("Full 12-edge cube bevel must have 0 non-manifold edges", 0, fullDiag.nonManifoldEdges)
+        assertEquals("Full 12-edge cube bevel must have 0 boundary hole edges", 0, fullDiag.holeBoundaryEdges)
+        assertEquals(0, fullDiag.degenerateFaces)
+        assertTrue(fullRound.faces.size >= cube.faces.size + 12 * 3)
+
+        // 3. Boundary edge bevel on single open quad
+        val quad = EditableMesh(
+            vertices = mutableListOf(Vec3(-1f, 0f, -1f), Vec3(1f, 0f, -1f), Vec3(1f, 0f, 1f), Vec3(-1f, 0f, 1f)),
+            faces = mutableListOf(intArrayOf(0, 1, 2, 3))
+        ).also { it.recomputeNormals() }
+        val boundaryBevel = MeshEditingEngine.bevelEdges(quad, setOf(quad.uniqueEdges().first()), width = 0.2f, segments = 3, profile = 0.5f)
+        assertEquals(0, boundaryBevel.diagnostics().degenerateFaces)
+        assertEquals(4, boundaryBevel.faces.size) // 1 inner quad + 3 boundary bevel quads
+
+        // 4. ModifierEngine.BEVEL wires segments=4 & profile=0.5f cleanly
+        val obj = SceneObject3D(
+            id = "b_cube",
+            name = "BevelCube",
+            kind = ObjectKind3D.MESH,
+            primitiveType = PrimitiveType.CUBE,
+            modifiers = listOf(Modifier3D("m_bev", ModifierType.BEVEL, paramInt = 4, paramFloat = 0.18f, paramFloat2 = 0.5f))
+        )
+        val modApplied = ModifierEngine.applyStack(testCube(1), obj)
+        assertTrue("BEVEL modifier with 4 segments generates rounded multi-segment mesh", modApplied.faces.size > 40)
+        assertEquals(0, modApplied.diagnostics().nonManifoldEdges)
+    }
 }
+

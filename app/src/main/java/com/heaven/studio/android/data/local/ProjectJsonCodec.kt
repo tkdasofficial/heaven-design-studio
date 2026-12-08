@@ -183,6 +183,12 @@ object ProjectJsonCodec {
                                             put("gradientEndArgb", sh.gradientEndArgb)
                                             put("gradientType", sh.gradientType.name)
                                             put("gradientAngleDeg", sh.gradientAngleDeg.toDouble())
+                                            put("innerRadiusRatio", sh.innerRadiusRatio.toDouble())
+                                            if (sh.gradientStopsArgb.isNotEmpty()) {
+                                                put("gradientStopsArgb", JSONArray().apply {
+                                                    sh.gradientStopsArgb.forEach { stop -> put(stop) }
+                                                })
+                                            }
                                         })
                                     }
                                 })
@@ -278,6 +284,10 @@ object ProjectJsonCodec {
                     val shArr = lObj.optJSONArray("shapes") ?: JSONArray()
                     for (k in 0 until shArr.length()) {
                         val shObj = shArr.getJSONObject(k)
+                        val stopsArr = shObj.optJSONArray("gradientStopsArgb")
+                        val stops = if (stopsArr != null) {
+                            List(stopsArr.length()) { idx -> stopsArr.optLong(idx, 0xFF38BDF8) }
+                        } else emptyList()
                         shapes += ShapeElement2D(
                             id = shObj.getString("id"),
                             kind = enumOrDefault(shObj.optString("kind"), ShapeKind2D.RECTANGLE),
@@ -295,7 +305,9 @@ object ProjectJsonCodec {
                             useGradient = shObj.optBoolean("useGradient", false),
                             gradientEndArgb = shObj.optLong("gradientEndArgb", 0xFF818CF8),
                             gradientType = enumOrDefault(shObj.optString("gradientType"), GradientType2D.LINEAR),
-                            gradientAngleDeg = shObj.optDouble("gradientAngleDeg", 45.0).toFloat()
+                            gradientAngleDeg = shObj.optDouble("gradientAngleDeg", 45.0).toFloat(),
+                            innerRadiusRatio = shObj.optDouble("innerRadiusRatio", 0.45).toFloat(),
+                            gradientStopsArgb = stops
                         )
                     }
                     val texts = mutableListOf<TextElement2D>()

@@ -453,10 +453,10 @@ fun ProjectContentThumbnail(
                         if (!layer.isVisible) return@forEach
                         layer.shapes.forEach { sh ->
                             val c = Color(sh.fillArgb)
-                            if (sh.kind == ShapeKind2D.ELLIPSE) {
-                                drawOval(c, topLeft = Offset(sh.x * sx, sh.y * sy), size = Size(sh.width * sx, sh.height * sy))
-                            } else {
-                                drawRect(c, topLeft = Offset(sh.x * sx, sh.y * sy), size = Size(sh.width * sx, sh.height * sy))
+                            when (sh.kind) {
+                                ShapeKind2D.ELLIPSE -> drawOval(c, topLeft = Offset(sh.x * sx, sh.y * sy), size = Size(sh.width * sx, sh.height * sy))
+                                ShapeKind2D.LINE, ShapeKind2D.ARROW -> drawLine(c, Offset(sh.x * sx, sh.y * sy), Offset((sh.x + sh.width) * sx, (sh.y + sh.height) * sy), strokeWidth = 2f)
+                                else -> drawRect(c, topLeft = Offset(sh.x * sx, sh.y * sy), size = Size(sh.width * sx, sh.height * sy))
                             }
                         }
                         layer.strokes.forEach { st ->

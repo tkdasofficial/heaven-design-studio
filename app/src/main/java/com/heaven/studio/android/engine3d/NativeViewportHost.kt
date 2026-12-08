@@ -21,8 +21,8 @@ class NativeViewportHost(
     private val onTelemetry: (WorldRenderTelemetry) -> Unit
 ) {
     companion object {
-        private const val INT_STRIDE = 13
-        private const val FLOAT_STRIDE = 28
+        internal const val INT_STRIDE = NativePbrBatchPacker.INT_STRIDE
+        internal const val FLOAT_STRIDE = NativePbrBatchPacker.FLOAT_STRIDE
         private const val FLAG_DRAW_TRIS = 1 shl 0
         private const val FLAG_TRANSPARENT = 1 shl 1
         private const val FLAG_DOUBLE_SIDED = 1 shl 2
@@ -418,57 +418,8 @@ class NativeViewportHost(
                 if (drawNormals) flags = flags or FLAG_DRAW_NORMALS
 
                 val iBase = outBatchIdx * INT_STRIDE
-                batchSigScratch[outBatchIdx] = meshSig
-                batchIntScratch[iBase] = instCount
-                batchIntScratch[iBase + 1] = matOffset
-                batchIntScratch[iBase + 2] = flags
-                batchIntScratch[iBase + 3] = subRange?.triStartIndex ?: 0
-                batchIntScratch[iBase + 4] = subRange?.triDrawCount ?: -1
-                batchIntScratch[iBase + 5] = if (isXRay) 2 else alphaModeCode
-
                 val showMaterialTextures = displayMode == ViewportDisplayMode.MATERIAL_PREVIEW || displayMode == ViewportDisplayMode.RENDERED_PREVIEW
-                fun texKeyFor(channel: TextureMapChannel): Int {
-                    if (!showMaterialTextures || matSlot == null) return 0
-                    val binding = matSlot.textureBindings[channel] ?: return 0
-                    return uploadedTextures[binding.textureId]?.texKey ?: 0
-                }
-                batchIntScratch[iBase + 6] = texKeyFor(TextureMapChannel.BASE_COLOR)
-                batchIntScratch[iBase + 7] = texKeyFor(TextureMapChannel.NORMAL)
-                batchIntScratch[iBase + 8] = texKeyFor(TextureMapChannel.ROUGHNESS)
-                batchIntScratch[iBase + 9] = texKeyFor(TextureMapChannel.METALLIC)
-                batchIntScratch[iBase + 10] = texKeyFor(TextureMapChannel.AMBIENT_OCCLUSION)
-                batchIntScratch[iBase + 11] = texKeyFor(TextureMapChannel.EMISSIVE)
-                batchIntScratch[iBase + 12] = texKeyFor(TextureMapChannel.OPACITY)
-
-                val argb = when {
-                    displayMode == ViewportDisplayMode.SOLID -> matSlot?.baseColorArgb ?: 0xFFC2C6CE
-                    else -> matSlot?.baseColorArgb ?: 0xFFB8BEC8
-                }
-                val baseR = ((argb shr 16) and 0xFF) / 255.0f
-                val baseG = ((argb shr 8) and 0xFF) / 255.0f
-                val baseB = (argb and 0xFF) / 255.0f
-                val alphaOut = if (isXRay) 0.36f else matAlpha
-
-                val metallicOut: Float
-                val roughnessOut: Float
-                val emR: Float
-                val emG: Float
-                val emB: Float
-                if (showMaterialTextures) {
-                    metallicOut = (matSlot?.metallic ?: 0.08f).coerceIn(0f, 1f)
-                    roughnessOut = (matSlot?.roughness ?: 0.48f).coerceIn(0.06f, 1f)
-                    val eStrength = (matSlot?.emissionStrength ?: 0f).coerceAtLeast(0f)
-                    val eArgb = matSlot?.emissionArgb ?: 0xFF000000
-                    emR = (((eArgb shr 16) and 0xFF) / 255.0f) * eStrength
-                    emG = (((eArgb shr 8) and 0xFF) / 255.0f) * eStrength
-                    emB = ((eArgb and 0xFF) / 255.0f) * eStrength
-                } else {
-                    metallicOut = 0.05f
-                    roughnessOut = 0.56f
-                    emR = 0f
-                    emG = 0f
-                    emB = 0f
-                }
+                batchSigScratch[outBatchIdx] = meshSig
 
                 val wireR: Float
                 val wireG: Float
@@ -492,36 +443,28 @@ class NativeViewportHost(
                     }
                 }
 
-                val uvTr = matSlot?.uvTransform ?: TextureUvTransform()
-                val fBase = outBatchIdx * FLOAT_STRIDE
-                batchFloatScratch[fBase + 0] = baseR
-                batchFloatScratch[fBase + 1] = baseG
-                batchFloatScratch[fBase + 2] = baseB
-                batchFloatScratch[fBase + 3] = alphaOut
-                batchFloatScratch[fBase + 4] = metallicOut
-                batchFloatScratch[fBase + 5] = roughnessOut
-                batchFloatScratch[fBase + 6] = emR
-                batchFloatScratch[fBase + 7] = emG
-                batchFloatScratch[fBase + 8] = emB
-                batchFloatScratch[fBase + 9] = if (hasVertexColors && displayMode != ViewportDisplayMode.SOLID) 1.0f else 0.0f
-                batchFloatScratch[fBase + 10] = wireR
-                batchFloatScratch[fBase + 11] = wireG
-                batchFloatScratch[fBase + 12] = wireB
-                batchFloatScratch[fBase + 13] = wireA
-                batchFloatScratch[fBase + 14] = matSlot?.alphaCutoff ?: 0.5f
-                batchFloatScratch[fBase + 15] = matSlot?.normalScale ?: 1f
-                batchFloatScratch[fBase + 16] = matSlot?.aoStrength ?: 1f
-                batchFloatScratch[fBase + 17] = if (showMaterialTextures) (matSlot?.clearcoat ?: 0f) else 0f
-                batchFloatScratch[fBase + 18] = matSlot?.clearcoatRoughness ?: 0.1f
-                batchFloatScratch[fBase + 19] = if (showMaterialTextures) (matSlot?.sheen ?: 0f) else 0f
-                batchFloatScratch[fBase + 20] = matSlot?.ior ?: 1.5f
-                batchFloatScratch[fBase + 21] = if (showMaterialTextures) (matSlot?.transmission ?: 0f) else 0f
-                batchFloatScratch[fBase + 22] = uvTr.scaleU
-                batchFloatScratch[fBase + 23] = uvTr.scaleV
-                batchFloatScratch[fBase + 24] = uvTr.offsetU
-                batchFloatScratch[fBase + 25] = uvTr.offsetV
-                batchFloatScratch[fBase + 26] = Math.toRadians(uvTr.rotationDeg.toDouble()).toFloat()
-                batchFloatScratch[fBase + 27] = 1f
+                NativePbrBatchPacker.packBatchParams(
+                    outInts = batchIntScratch,
+                    iBase = iBase,
+                    outFloats = batchFloatScratch,
+                    fBase = outBatchIdx * FLOAT_STRIDE,
+                    instCount = instCount,
+                    matOffset = matOffset,
+                    flags = flags,
+                    triStartIndex = subRange?.triStartIndex ?: 0,
+                    triDrawCount = subRange?.triDrawCount ?: -1,
+                    alphaModeCode = if (isXRay) 2 else alphaModeCode,
+                    matSlot = matSlot,
+                    displayMode = displayMode,
+                    isXRay = isXRay,
+                    showMaterialTextures = showMaterialTextures,
+                    hasVertexColors = hasVertexColors && displayMode != ViewportDisplayMode.SOLID,
+                    wireR = wireR,
+                    wireG = wireG,
+                    wireB = wireB,
+                    wireA = wireA,
+                    resolveTexKey = { textureId -> uploadedTextures[textureId]?.texKey ?: 0 }
+                )
 
                 outBatchIdx++
             }
@@ -908,3 +851,143 @@ class NativeViewportHost(
         )
     }
 }
+
+/**
+ * Pure-Kotlin helper that packs all 11 PBR texture channels, workflow mode, and scalar parameters
+ * into the flat JNI arrays consumed by `native_bridge.cpp`.
+ */
+internal object NativePbrBatchPacker {
+    const val INT_STRIDE = 18
+    const val FLOAT_STRIDE = 34
+
+    fun workflowModeCode(workflow: PbrWorkflowMode): Int = when (workflow) {
+        PbrWorkflowMode.METALLIC_ROUGHNESS -> 0
+        PbrWorkflowMode.SPECULAR_GLOSSINESS -> 1
+    }
+
+    fun packBatchParams(
+        outInts: IntArray,
+        iBase: Int,
+        outFloats: FloatArray,
+        fBase: Int,
+        instCount: Int,
+        matOffset: Int,
+        flags: Int,
+        triStartIndex: Int,
+        triDrawCount: Int,
+        alphaModeCode: Int,
+        matSlot: MaterialSlot3D?,
+        displayMode: ViewportDisplayMode,
+        isXRay: Boolean,
+        showMaterialTextures: Boolean,
+        hasVertexColors: Boolean,
+        wireR: Float,
+        wireG: Float,
+        wireB: Float,
+        wireA: Float,
+        resolveTexKey: (String) -> Int
+    ) {
+        outInts[iBase + 0] = instCount
+        outInts[iBase + 1] = matOffset
+        outInts[iBase + 2] = flags
+        outInts[iBase + 3] = triStartIndex
+        outInts[iBase + 4] = triDrawCount
+        outInts[iBase + 5] = alphaModeCode
+
+        fun texKeyFor(channel: TextureMapChannel): Int {
+            if (!showMaterialTextures || matSlot == null) return 0
+            val binding = matSlot.textureBindings[channel] ?: return 0
+            return resolveTexKey(binding.textureId)
+        }
+
+        outInts[iBase + 6] = texKeyFor(TextureMapChannel.BASE_COLOR)
+        outInts[iBase + 7] = texKeyFor(TextureMapChannel.NORMAL)
+        outInts[iBase + 8] = texKeyFor(TextureMapChannel.ROUGHNESS)
+        outInts[iBase + 9] = texKeyFor(TextureMapChannel.METALLIC)
+        outInts[iBase + 10] = texKeyFor(TextureMapChannel.AMBIENT_OCCLUSION)
+        outInts[iBase + 11] = texKeyFor(TextureMapChannel.EMISSIVE)
+        outInts[iBase + 12] = texKeyFor(TextureMapChannel.OPACITY)
+        outInts[iBase + 13] = texKeyFor(TextureMapChannel.HEIGHT)
+        outInts[iBase + 14] = texKeyFor(TextureMapChannel.DISPLACEMENT)
+        outInts[iBase + 15] = texKeyFor(TextureMapChannel.SPECULAR)
+        outInts[iBase + 16] = texKeyFor(TextureMapChannel.CLEARCOAT)
+        outInts[iBase + 17] = if (showMaterialTextures && matSlot != null) {
+            workflowModeCode(matSlot.workflow)
+        } else {
+            0
+        }
+
+        val matAlpha = (matSlot?.alpha ?: 1.0f).coerceIn(0.05f, 1.0f)
+        val argb = when {
+            displayMode == ViewportDisplayMode.SOLID -> matSlot?.baseColorArgb ?: 0xFFC2C6CE
+            else -> matSlot?.baseColorArgb ?: 0xFFB8BEC8
+        }
+        val baseR = ((argb shr 16) and 0xFF) / 255.0f
+        val baseG = ((argb shr 8) and 0xFF) / 255.0f
+        val baseB = (argb and 0xFF) / 255.0f
+        val alphaOut = if (isXRay) 0.36f else matAlpha
+
+        val metallicOut: Float
+        val roughnessOut: Float
+        val emR: Float
+        val emG: Float
+        val emB: Float
+        if (showMaterialTextures) {
+            metallicOut = (matSlot?.metallic ?: 0.08f).coerceIn(0f, 1f)
+            roughnessOut = (matSlot?.roughness ?: 0.48f).coerceIn(0.06f, 1f)
+            val eStrength = (matSlot?.emissionStrength ?: 0f).coerceAtLeast(0f)
+            val eArgb = matSlot?.emissionArgb ?: 0xFF000000
+            emR = (((eArgb shr 16) and 0xFF) / 255.0f) * eStrength
+            emG = (((eArgb shr 8) and 0xFF) / 255.0f) * eStrength
+            emB = ((eArgb and 0xFF) / 255.0f) * eStrength
+        } else {
+            metallicOut = 0.05f
+            roughnessOut = 0.56f
+            emR = 0f
+            emG = 0f
+            emB = 0f
+        }
+
+        val specTintArgb = matSlot?.specularTintArgb ?: 0xFFFFFFFFL
+        val specTintR = ((specTintArgb shr 16) and 0xFF) / 255.0f
+        val specTintG = ((specTintArgb shr 8) and 0xFF) / 255.0f
+        val specTintB = (specTintArgb and 0xFF) / 255.0f
+
+        val uvTr = matSlot?.uvTransform ?: TextureUvTransform()
+        outFloats[fBase + 0] = baseR
+        outFloats[fBase + 1] = baseG
+        outFloats[fBase + 2] = baseB
+        outFloats[fBase + 3] = alphaOut
+        outFloats[fBase + 4] = metallicOut
+        outFloats[fBase + 5] = roughnessOut
+        outFloats[fBase + 6] = emR
+        outFloats[fBase + 7] = emG
+        outFloats[fBase + 8] = emB
+        outFloats[fBase + 9] = if (hasVertexColors) 1.0f else 0.0f
+        outFloats[fBase + 10] = wireR
+        outFloats[fBase + 11] = wireG
+        outFloats[fBase + 12] = wireB
+        outFloats[fBase + 13] = wireA
+        outFloats[fBase + 14] = matSlot?.alphaCutoff ?: 0.5f
+        outFloats[fBase + 15] = matSlot?.normalScale ?: 1f
+        outFloats[fBase + 16] = matSlot?.aoStrength ?: 1f
+        outFloats[fBase + 17] = if (showMaterialTextures) (matSlot?.clearcoat ?: 0f) else 0f
+        outFloats[fBase + 18] = matSlot?.clearcoatRoughness ?: 0.1f
+        outFloats[fBase + 19] = if (showMaterialTextures) (matSlot?.sheen ?: 0f) else 0f
+        outFloats[fBase + 20] = matSlot?.ior ?: 1.5f
+        outFloats[fBase + 21] = if (showMaterialTextures) (matSlot?.transmission ?: 0f) else 0f
+        outFloats[fBase + 22] = uvTr.scaleU
+        outFloats[fBase + 23] = uvTr.scaleV
+        outFloats[fBase + 24] = uvTr.offsetU
+        outFloats[fBase + 25] = uvTr.offsetV
+        outFloats[fBase + 26] = Math.toRadians(uvTr.rotationDeg.toDouble()).toFloat()
+        outFloats[fBase + 27] = if (showMaterialTextures) (matSlot?.specular ?: 0.5f) else 0.5f
+        outFloats[fBase + 28] = if (showMaterialTextures) specTintR else 1f
+        outFloats[fBase + 29] = if (showMaterialTextures) specTintG else 1f
+        outFloats[fBase + 30] = if (showMaterialTextures) specTintB else 1f
+        outFloats[fBase + 31] = if (showMaterialTextures) (matSlot?.glossiness ?: 0.45f) else 0.45f
+        outFloats[fBase + 32] = if (showMaterialTextures) (matSlot?.heightScale ?: 0.05f) else 0f
+        outFloats[fBase + 33] = if (showMaterialTextures) (matSlot?.displacementStrength ?: 0f) else 0f
+    }
+}
+

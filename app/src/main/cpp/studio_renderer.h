@@ -62,6 +62,15 @@ struct RenderBatchCommand {
     float uvOffsetV = 0.0f;
     float uvRotationRad = 0.0f;
 
+    int32_t workflowMode = 0; // 0=METALLIC_ROUGHNESS, 1=SPECULAR_GLOSSINESS
+    float specularFactor = 0.5f;
+    float specularTintR = 1.0f;
+    float specularTintG = 1.0f;
+    float specularTintB = 1.0f;
+    float glossiness = 0.45f;
+    float heightScale = 0.05f;
+    float displacementStrength = 0.0f;
+
     int32_t albedoTexKey = 0;
     int32_t normalTexKey = 0;
     int32_t roughnessTexKey = 0;
@@ -69,6 +78,10 @@ struct RenderBatchCommand {
     int32_t aoTexKey = 0;
     int32_t emissiveTexKey = 0;
     int32_t opacityTexKey = 0;
+    int32_t heightTexKey = 0;
+    int32_t displacementTexKey = 0;
+    int32_t specularTexKey = 0;
+    int32_t clearcoatTexKey = 0;
 
     bool drawTriangles = true;
     bool isTransparent = false;
@@ -245,6 +258,21 @@ private:
     GLint pbrEmissiveTexLoc_ = -1;
     GLint pbrHasOpacityLoc_ = -1;
     GLint pbrOpacityTexLoc_ = -1;
+    GLint pbrWorkflowModeLoc_ = -1;
+    GLint pbrSpecularFactorLoc_ = -1;
+    GLint pbrSpecularTintLoc_ = -1;
+    GLint pbrGlossinessLoc_ = -1;
+    GLint pbrHeightScaleLoc_ = -1;
+    GLint pbrDispScaleLoc_ = -1;
+    GLint pbrHasHeightLoc_ = -1;
+    GLint pbrHeightTexLoc_ = -1;
+    GLint pbrHasDispLoc_ = -1;
+    GLint pbrDispTexLoc_ = -1;
+    GLint pbrHasSpecularLoc_ = -1;
+    GLint pbrSpecularTexLoc_ = -1;
+    GLint pbrHasClearcoatLoc_ = -1;
+    GLint pbrClearcoatTexLoc_ = -1;
+    GLint maxVertTexUnits_ = 0;
 
     // Cached Uniform Locations - Shadow
     GLint shadowLightSpaceLoc_ = -1;

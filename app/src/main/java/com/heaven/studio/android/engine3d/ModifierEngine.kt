@@ -70,9 +70,10 @@ object ModifierEngine {
             }
             ModifierType.BEVEL -> {
                 val w = mod.paramFloat.coerceIn(0.01f, 0.45f)
-                val segs = mod.paramInt.coerceIn(1, 2)
+                val segs = mod.paramInt.coerceIn(1, 8)
+                val prof = if (mod.paramFloat2 > 0.01f) mod.paramFloat2.coerceIn(0.05f, 1.0f) else 0.5f
                 if (mesh.vertices.size > 4000) mesh
-                else MeshEditingEngine.bevelEdges(mesh, mesh.uniqueEdges().toSet(), width = w, segments = segs)
+                else MeshEditingEngine.bevelEdges(mesh, mesh.uniqueEdges().toSet(), width = w, segments = segs, profile = prof)
             }
             ModifierType.SOLIDIFY -> {
                 buildSolidifyShell(mesh, thickness = mod.paramFloat.coerceIn(0.01f, 1.5f), offsetBias = mod.paramFloat2)

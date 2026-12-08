@@ -459,7 +459,13 @@ object Workspace3DPhase2Controller {
                 if (ui3D.editSelectionMode == EditSelectionMode.VERTEX) {
                     MeshEditingEngine.bevelVertices(mesh, fallbackVerts, width = amt.coerceIn(0.03f, 0.4f))
                 } else {
-                    MeshEditingEngine.bevelEdges(mesh, fallbackEdges, width = amt.coerceIn(0.03f, 0.4f), segments = segs.coerceIn(1, 2))
+                    MeshEditingEngine.bevelEdges(
+                        mesh,
+                        fallbackEdges,
+                        width = amt.coerceIn(0.03f, 0.4f),
+                        segments = ui3D.editSegments.coerceIn(1, 8),
+                        profile = ui3D.bevelProfile
+                    )
                 }
             }
             EditTool3D.SUBDIVIDE -> {

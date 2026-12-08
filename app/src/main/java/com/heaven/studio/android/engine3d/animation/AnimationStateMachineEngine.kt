@@ -74,9 +74,13 @@ object AnimationStateMachineEngine {
                     if (p.id in consumedTriggerIds) p.copy(triggerPending = false) else p
                 }
                 val blendDur = matchedTransition.blendDurationSec.coerceAtLeast(0.05f)
-                val alpha = ((elapsedTimeSec % blendDur) / blendDur).coerceIn(0f, 1f)
+                val alpha = if (elapsedTimeSec >= blendDur) {
+                    1.0f
+                } else {
+                    (elapsedTimeSec / blendDur).coerceIn(0f, 1f)
+                }
                 val updatedSm = sm.copy(
-                    activeStateId = if (alpha >= 0.99f) targetState.id else activeState.id,
+                    activeStateId = if (consumedTriggerIds.isNotEmpty() || alpha >= 0.99f) targetState.id else activeState.id,
                     parameters = updatedParams
                 )
                 return StateMachineEvalSnapshot(

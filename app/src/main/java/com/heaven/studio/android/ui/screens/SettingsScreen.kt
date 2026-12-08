@@ -120,7 +120,18 @@ fun SettingsScreen(
                                         SettingsCategory.PERFORMANCE -> cur.copy(viewportQuality = capabilities.recommendedQuality, adaptiveResolution = def.adaptiveResolution, texturePreviewLimit = def.texturePreviewLimit, fpsCap = def.fpsCap)
                                         SettingsCategory.AUTOSAVE -> cur.copy(autosaveEnabled = def.autosaveEnabled, autosaveIntervalSec = def.autosaveIntervalSec, recoveryPromptEnabled = def.recoveryPromptEnabled, localRecoveryHistoryLimit = def.localRecoveryHistoryLimit)
                                         SettingsCategory.PROJECT_DEFAULTS -> cur.copy(default2DWidth = def.default2DWidth, default2DHeight = def.default2DHeight, default3DUnits = def.default3DUnits, defaultNamingTemplate = def.defaultNamingTemplate)
-                                        SettingsCategory.EXPORT_DEFAULTS -> cur.copy(defaultExportFormatId = def.defaultExportFormatId, defaultExportTextureSize = def.defaultExportTextureSize, defaultExportAxisPreset = def.defaultExportAxisPreset)
+                                        SettingsCategory.EXPORT_DEFAULTS -> cur.copy(
+                                            defaultExportFormatId = def.defaultExportFormatId,
+                                            defaultExportTextureSize = def.defaultExportTextureSize,
+                                            defaultExportAxisPreset = def.defaultExportAxisPreset,
+                                            defaultExportIncludeTextures = def.defaultExportIncludeTextures,
+                                            defaultExportIncludeMaterials = def.defaultExportIncludeMaterials,
+                                            defaultExportIncludeRigging = def.defaultExportIncludeRigging,
+                                            defaultExportIncludeAnimation = def.defaultExportIncludeAnimation,
+                                            defaultExportPolygonReductionPct = def.defaultExportPolygonReductionPct,
+                                            defaultExportScaleFactor = def.defaultExportScaleFactor,
+                                            defaultExportTriangulate = def.defaultExportTriangulate
+                                        )
                                         SettingsCategory.KEYBOARD_SHORTCUTS -> cur.copy(externalKeyboardEnabled = def.externalKeyboardEnabled, swapUndoShortcuts = def.swapUndoShortcuts)
                                         SettingsCategory.ACCESSIBILITY -> cur.copy(highContrast = def.highContrast, largerTouchTargets = def.largerTouchTargets, reducedMotion = def.reducedMotion)
                                         else -> cur
@@ -335,10 +346,19 @@ fun SettingsScreen(
                         }
                         SettingSection("Default 3D Axis Preset") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("Y-Up / Right-Handed", "Z-Up / Blender-Style").forEach { ax ->
+                                listOf("Y-Up / Right-Handed", "Z-Up / Blender-Style", "Y-Up / Left-Handed").forEach { ax ->
                                     FilterChip(selected = settings.defaultExportAxisPreset == ax, onClick = { onUpdate { it.copy(defaultExportAxisPreset = ax) } }, label = { Text(ax) })
                                 }
                             }
+                        }
+                        SettingToggle("Include Rigging / Skin Weights by Default", settings.defaultExportIncludeRigging) { v ->
+                            onUpdate { it.copy(defaultExportIncludeRigging = v) }
+                        }
+                        SettingToggle("Include Animation by Default", settings.defaultExportIncludeAnimation) { v ->
+                            onUpdate { it.copy(defaultExportIncludeAnimation = v) }
+                        }
+                        SettingToggle("Triangulate Geometry by Default", settings.defaultExportTriangulate) { v ->
+                            onUpdate { it.copy(defaultExportTriangulate = v) }
                         }
                     }
 

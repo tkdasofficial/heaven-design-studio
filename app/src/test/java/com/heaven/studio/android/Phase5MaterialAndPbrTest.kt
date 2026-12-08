@@ -2,6 +2,7 @@ package com.heaven.studio.android
 
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.EditableMesh
+import com.heaven.studio.android.engine3d.NativePbrBatchPacker
 import com.heaven.studio.android.engine3d.materials.MaterialPresetsAndWorkflows
 import com.heaven.studio.android.engine3d.textures.TextureAssetManager
 import org.junit.Assert.*
@@ -103,5 +104,97 @@ class Phase5MaterialAndPbrTest {
         val samplePx = orm.flattenedArgb[0]
         val rChannel = (samplePx ushr 16) and 0xFF
         assertTrue("AO channel in R should be 255", rChannel >= 250)
+    }
+
+    @Test
+    fun `nativePbrBatchPacker packs all 11 texture channels, workflow mode, and extended scalars`() {
+        val bindings = TextureMapChannel.entries.mapIndexed { idx, ch ->
+            ch to TextureMapSlotBinding(channel = ch, textureId = "tex_${ch.name}", strength = 1f)
+        }.toMap()
+        val keyById = TextureMapChannel.entries.mapIndexed { idx, ch ->
+            "tex_${ch.name}" to (101 + idx)
+        }.toMap()
+
+        val mat = MaterialSlot3D(
+            id = "mat_full_11",
+            name = "Full 11 Channel PBR",
+            workflow = PbrWorkflowMode.SPECULAR_GLOSSINESS,
+            baseColorArgb = 0xFF80C0FF,
+            specular = 0.72f,
+            specularTintArgb = 0xFFCC8844,
+            glossiness = 0.84f,
+            heightScale = 0.08f,
+            displacementStrength = 0.22f,
+            textureBindings = bindings
+        )
+
+        val ints = IntArray(NativePbrBatchPacker.INT_STRIDE)
+        val floats = FloatArray(NativePbrBatchPacker.FLOAT_STRIDE)
+
+        NativePbrBatchPacker.packBatchParams(
+            outInts = ints,
+            iBase = 0,
+            outFloats = floats,
+            fBase = 0,
+            instCount = 2,
+            matOffset = 0,
+            flags = 1,
+            triStartIndex = 0,
+            triDrawCount = -1,
+            alphaModeCode = 0,
+            matSlot = mat,
+            displayMode = ViewportDisplayMode.RENDERED_PREVIEW,
+            isXRay = false,
+            showMaterialTextures = true,
+            hasVertexColors = true,
+            wireR = 1f, wireG = 1f, wireB = 1f, wireA = 1f,
+            resolveTexKey = { id -> keyById[id] ?: 0 }
+        )
+
+        // All 11 texture channel slots populated in slots 6..16
+        assertEquals(101 + TextureMapChannel.BASE_COLOR.ordinal, ints[6])
+        assertEquals(101 + TextureMapChannel.NORMAL.ordinal, ints[7])
+        assertEquals(101 + TextureMapChannel.ROUGHNESS.ordinal, ints[8])
+        assertEquals(101 + TextureMapChannel.METALLIC.ordinal, ints[9])
+        assertEquals(101 + TextureMapChannel.AMBIENT_OCCLUSION.ordinal, ints[10])
+        assertEquals(101 + TextureMapChannel.EMISSIVE.ordinal, ints[11])
+        assertEquals(101 + TextureMapChannel.OPACITY.ordinal, ints[12])
+        assertEquals(101 + TextureMapChannel.HEIGHT.ordinal, ints[13])
+        assertEquals(101 + TextureMapChannel.DISPLACEMENT.ordinal, ints[14])
+        assertEquals(101 + TextureMapChannel.SPECULAR.ordinal, ints[15])
+        assertEquals(101 + TextureMapChannel.CLEARCOAT.ordinal, ints[16])
+        assertEquals(1, ints[17]) // SPECULAR_GLOSSINESS workflow code
+
+        assertEquals(0.72f, floats[27], 1e-4f)
+        assertEquals(0xCC / 255f, floats[28], 1e-3f)
+        assertEquals(0x88 / 255f, floats[29], 1e-3f)
+        assertEquals(0x44 / 255f, floats[30], 1e-3f)
+        assertEquals(0.84f, floats[31], 1e-4f)
+        assertEquals(0.08f, floats[32], 1e-4f)
+        assertEquals(0.22f, floats[33], 1e-4f)
+
+        // Solid mode suppresses texture channels & resets workflow mode safely
+        NativePbrBatchPacker.packBatchParams(
+            outInts = ints,
+            iBase = 0,
+            outFloats = floats,
+            fBase = 0,
+            instCount = 1,
+            matOffset = 0,
+            flags = 1,
+            triStartIndex = 0,
+            triDrawCount = -1,
+            alphaModeCode = 0,
+            matSlot = mat,
+            displayMode = ViewportDisplayMode.SOLID,
+            isXRay = false,
+            showMaterialTextures = false,
+            hasVertexColors = false,
+            wireR = 1f, wireG = 1f, wireB = 1f, wireA = 1f,
+            resolveTexKey = { id -> keyById[id] ?: 0 }
+        )
+        for (slot in 6..17) assertEquals(0, ints[slot])
+        assertEquals(0f, floats[32], 1e-5f)
+        assertEquals(0f, floats[33], 1e-5f)
     }
 }

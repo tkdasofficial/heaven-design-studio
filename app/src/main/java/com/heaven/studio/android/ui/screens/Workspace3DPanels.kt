@@ -818,9 +818,16 @@ private fun LeftMeshEditingPage3D(
         if (ui3D.mode != Mode3D.EDIT) {
             PanelActionButton3D("Enter Edit Mode", Icons.Outlined.Edit, { viewModel.set3DMode(Mode3D.EDIT) }, Modifier.fillMaxWidth())
         }
-        Text("Tool Amount: ${String.format("%.2f", ui3D.editAmount)} · Cuts: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
+        Text("Tool Amount: ${String.format("%.2f", ui3D.editAmount)} · Cuts / Segments: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall, color = StudioPureWhite)
         Slider(value = ui3D.editAmount.coerceIn(-1f, 1.5f), onValueChange = { viewModel.updateEditToolParams(amount = it) }, valueRange = -1f..1.5f)
-        Slider(value = ui3D.editSegments.toFloat(), onValueChange = { viewModel.updateEditToolParams(segments = it.toInt()) }, valueRange = 1f..6f)
+        Slider(value = ui3D.editSegments.toFloat().coerceIn(1f, 8f), onValueChange = { viewModel.updateEditToolParams(segments = it.toInt()) }, valueRange = 1f..8f)
+        Text("Bevel Profile Convexity: ${String.format("%.2f", ui3D.bevelProfile)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+        Slider(
+            value = ui3D.bevelProfile.coerceIn(0.05f, 1.0f),
+            onValueChange = { viewModel.updateEditToolParams(bevelProfile = it) },
+            valueRange = 0.05f..1.0f,
+            modifier = Modifier.testTag("edit_bevel_profile_slider")
+        )
 
         Text("Mesh & Topology Operations", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
         EditTool3D.entries.chunked(2).forEach { pair ->
@@ -1954,6 +1961,16 @@ internal fun ModifierStackList3D(
                     val range = if (mod.type == ModifierType.DECIMATE) 0.1f..0.95f else 0.02f..1.5f
                     Text("Strength / Factor: ${String.format("%.2f", mod.paramFloat)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
                     Slider(value = mod.paramFloat.coerceIn(range.start, range.endInclusive), onValueChange = { v -> viewModel.updateModifier3D(mod.id) { it.copy(paramFloat = v) } }, valueRange = range)
+                }
+                if (mod.type == ModifierType.BEVEL) {
+                    val profVal = if (mod.paramFloat2 > 0.01f) mod.paramFloat2.coerceIn(0.05f, 1f) else 0.5f
+                    Text("Bevel Profile: ${String.format("%.2f", profVal)}", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                    Slider(
+                        value = profVal,
+                        onValueChange = { v -> viewModel.updateModifier3D(mod.id) { it.copy(paramFloat2 = v) } },
+                        valueRange = 0.05f..1.0f,
+                        modifier = Modifier.testTag("mod_bevel_profile_slider")
+                    )
                 }
                 if (mod.type == ModifierType.BOOLEAN) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

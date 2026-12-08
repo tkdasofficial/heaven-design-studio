@@ -86,7 +86,7 @@ data class ExportFlowUiState(
     val selectedObjectIds: Set<String> = emptySet(),
     val includeTextures: Boolean = true,
     val includeMaterials: Boolean = true,
-    val includeRigging: Boolean = false,
+    val includeRigging: Boolean = true,
     val includeAnimation: Boolean = true,
     val includeCamerasLights: Boolean = true,
     val includeMetadata: Boolean = true,
@@ -658,6 +658,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             sourceProject = doc,
             selectedFormat = defaultFmt,
             selectedObjectIds = selectedIds,
+            includeTextures = s.defaultExportIncludeTextures,
+            includeMaterials = s.defaultExportIncludeMaterials,
+            includeRigging = s.defaultExportIncludeRigging,
+            includeAnimation = s.defaultExportIncludeAnimation,
+            polygonReductionPct = s.defaultExportPolygonReductionPct,
+            scaleFactor = s.defaultExportScaleFactor,
+            triangulate = s.defaultExportTriangulate,
             textureResolution = s.defaultExportTextureSize,
             axisConversion = s.defaultExportAxisPreset,
             transparentBackground = doc.canvas2D.backgroundMode == CanvasBackgroundMode.TRANSPARENT_CHECKER
@@ -677,7 +684,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         defaultExportFormatId = cur.selectedFormat.id,
                         defaultExportTextureSize = cur.textureResolution,
-                        defaultExportAxisPreset = cur.axisConversion
+                        defaultExportAxisPreset = cur.axisConversion,
+                        defaultExportIncludeTextures = cur.includeTextures,
+                        defaultExportIncludeMaterials = cur.includeMaterials,
+                        defaultExportIncludeRigging = cur.includeRigging,
+                        defaultExportIncludeAnimation = cur.includeAnimation,
+                        defaultExportPolygonReductionPct = cur.polygonReductionPct,
+                        defaultExportScaleFactor = cur.scaleFactor,
+                        defaultExportTriangulate = cur.triangulate
                     )
                 }
             )
@@ -735,11 +749,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             scaleFactor = cur.scaleFactor,
                             triangulate = cur.triangulate,
                             applyModifiers = cur.applyModifiers,
-                            includeMaterials = cur.includeMaterials,
-                            includeTextures = cur.includeTextures,
-                            includeAnimation = cur.includeAnimation,
+                            includeMaterials = cur.includeMaterials && cur.selectedFormat.supportsMaterials,
+                            includeTextures = cur.includeTextures && cur.selectedFormat.supportsTextures,
+                            includeAnimation = cur.includeAnimation && cur.selectedFormat.supportsAnimation,
                             binaryVariant = cur.binaryVariant,
-                            selectedObjectIdsOnly = scopeIds
+                            selectedObjectIdsOnly = scopeIds,
+                            includeRigging = cur.includeRigging && cur.selectedFormat.supportsRigging,
+                            axisConversion = cur.axisConversion,
+                            polygonReductionPct = if (cur.selectedFormat.supportsGeometry) cur.polygonReductionPct else 0
                         )
                         val opts2D = ExportOptions2D(
                             scalePercent = cur.imageResolutionScale,

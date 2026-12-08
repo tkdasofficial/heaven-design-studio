@@ -4,6 +4,7 @@ import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
+import com.heaven.studio.android.engine3d.RetopologyEngine
 import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.materials.MaterialPresetsAndWorkflows
 import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
@@ -56,9 +57,9 @@ object Universal3DEngine {
             FileFormatId.X3D -> ColladaX3dAmf3mfCodec.importX3d(bytes, fileName)
             FileFormatId.AMF -> ColladaX3dAmf3mfCodec.importAmf(bytes, fileName)
             FileFormatId.FMT_3MF -> ColladaX3dAmf3mfCodec.import3mf(bytes, fileName)
-            FileFormatId.FMT_3DS -> Fbx3dsCodec.import3ds(bytes, fileName)
-            FileFormatId.FBX -> Fbx3dsCodec.importFbx(bytes, fileName)
-            FileFormatId.USD, FileFormatId.USDA -> UsdAndCadInspector.importUsda(bytes, fileName)
+            FileFormatId.FMT_3DS -> Fbx3dsCodec.import3ds(bytes, fileName, options.siblingFiles)
+            FileFormatId.FBX -> Fbx3dsCodec.importFbx(bytes, fileName, options.siblingFiles)
+            FileFormatId.USD, FileFormatId.USDA -> UsdAndCadInspector.importUsda(bytes, fileName, options.siblingFiles)
             FileFormatId.USDC -> UsdAndCadInspector.inspectUsdc(bytes, fileName)
             FileFormatId.USDZ -> UsdAndCadInspector.importUsdz(bytes, fileName)
             FileFormatId.STEP -> UsdAndCadInspector.inspectStep(bytes, fileName)
@@ -81,31 +82,32 @@ object Universal3DEngine {
         if (!format.canExport || format.category != IoAssetCategory.MODEL_3D) {
             throw IllegalArgumentException("Export to ${format.label} is not supported (${format.capabilitySummary}).")
         }
+        val effectiveScene = applyExportFiltersAndAxis(scene, options)
         val rawOut = when (format) {
-            FileFormatId.GLB -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.GLB, options)
-            FileFormatId.GLTF -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.GLTF, options)
-            FileFormatId.VRM -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.VRM, options)
-            FileFormatId.BVH -> BvhCodec.exportBvh(scene, baseName, options)
-            FileFormatId.OBJ -> ObjMtlCodec.exportObj(scene, baseName, options)
-            FileFormatId.STL -> StlPlyCodec.exportStl(scene, baseName, options)
-            FileFormatId.PLY -> StlPlyCodec.exportPly(scene, baseName, options)
-            FileFormatId.DAE -> ColladaX3dAmf3mfCodec.exportDae(scene, baseName, options)
-            FileFormatId.X3D -> ColladaX3dAmf3mfCodec.exportX3d(scene, baseName, options)
-            FileFormatId.AMF -> ColladaX3dAmf3mfCodec.exportAmf(scene, baseName, options)
-            FileFormatId.FMT_3MF -> ColladaX3dAmf3mfCodec.export3mf(scene, baseName, options)
-            FileFormatId.FMT_3DS -> Fbx3dsCodec.export3ds(scene, baseName, options)
-            FileFormatId.FBX -> Fbx3dsCodec.exportFbx(scene, baseName, options)
-            FileFormatId.USD, FileFormatId.USDA -> UsdAndCadInspector.exportUsda(scene, baseName, options)
-            FileFormatId.USDZ -> UsdAndCadInspector.exportUsdz(scene, baseName, options)
+            FileFormatId.GLB -> GltfGlbCodec.exportGltfOrGlb(effectiveScene, baseName, FileFormatId.GLB, options)
+            FileFormatId.GLTF -> GltfGlbCodec.exportGltfOrGlb(effectiveScene, baseName, FileFormatId.GLTF, options)
+            FileFormatId.VRM -> GltfGlbCodec.exportGltfOrGlb(effectiveScene, baseName, FileFormatId.VRM, options)
+            FileFormatId.BVH -> BvhCodec.exportBvh(effectiveScene, baseName, options)
+            FileFormatId.OBJ -> ObjMtlCodec.exportObj(effectiveScene, baseName, options)
+            FileFormatId.STL -> StlPlyCodec.exportStl(effectiveScene, baseName, options)
+            FileFormatId.PLY -> StlPlyCodec.exportPly(effectiveScene, baseName, options)
+            FileFormatId.DAE -> ColladaX3dAmf3mfCodec.exportDae(effectiveScene, baseName, options)
+            FileFormatId.X3D -> ColladaX3dAmf3mfCodec.exportX3d(effectiveScene, baseName, options)
+            FileFormatId.AMF -> ColladaX3dAmf3mfCodec.exportAmf(effectiveScene, baseName, options)
+            FileFormatId.FMT_3MF -> ColladaX3dAmf3mfCodec.export3mf(effectiveScene, baseName, options)
+            FileFormatId.FMT_3DS -> Fbx3dsCodec.export3ds(effectiveScene, baseName, options)
+            FileFormatId.FBX -> Fbx3dsCodec.exportFbx(effectiveScene, baseName, options)
+            FileFormatId.USD, FileFormatId.USDA -> UsdAndCadInspector.exportUsda(effectiveScene, baseName, options)
+            FileFormatId.USDZ -> UsdAndCadInspector.exportUsdz(effectiveScene, baseName, options)
             else -> throw IllegalArgumentException("Export to ${format.label} is unsupported.")
         }
-        val hasRig = scene.skins.isNotEmpty() || scene.meshes.any { it.jointWeights != null }
-        val hasConstraints = scene.skins.any { it.constraintsSummary.isNotEmpty() }
-        val compat = inspectRigExportCompatibility(hasRig, scene.meshes.any { it.jointWeights != null }, hasConstraints, format)
-        val hasAnyUv = scene.meshes.any { it.uvs != null || it.extraUvChannels.isNotEmpty() }
-        val uvCompat = UVImportExportAdapter.inspectUvExportCompatibility(format, scene)
-        val matCompat = inspectMaterialExportCompatibility(format, scene)
-        val animCompat = inspectAnimationExportCompatibility(format, scene)
+        val hasRig = effectiveScene.skins.isNotEmpty() || effectiveScene.meshes.any { it.jointWeights != null }
+        val hasConstraints = effectiveScene.skins.any { it.constraintsSummary.isNotEmpty() }
+        val compat = inspectRigExportCompatibility(hasRig, effectiveScene.meshes.any { it.jointWeights != null }, hasConstraints, format)
+        val hasAnyUv = effectiveScene.meshes.any { it.uvs != null || it.extraUvChannels.isNotEmpty() }
+        val uvCompat = UVImportExportAdapter.inspectUvExportCompatibility(format, effectiveScene)
+        val matCompat = inspectMaterialExportCompatibility(format, effectiveScene)
+        val animCompat = inspectAnimationExportCompatibility(format, effectiveScene)
         return rawOut.copy(
             warnings = (rawOut.warnings +
                 (if (hasRig) compat.warnings else emptyList()) +
@@ -185,15 +187,45 @@ object Universal3DEngine {
                 supportsClips = true,
                 supportsSkeletonAnimation = true,
                 supportsMorphTargetAnimation = false,
-                supportsCustomInterpolation = false,
+                supportsCustomInterpolation = true,
                 clipCountExported = clipCount,
                 trackCountExported = trackCount,
-                preservedFeatures = listOf("ASCII FBX AnimationStack, AnimationLayer & per-axis AnimationCurve keyframes for objects and LimbNode bones"),
+                preservedFeatures = listOf("ASCII FBX AnimationStack, AnimationLayer, AnimationCurve keyframes, and KeyAttrFlags interpolation (STEP/LINEAR/CUBIC) for objects and LimbNode bones"),
                 lostOrSampledFeatures = buildList {
                     if (hasMorphs) add("Morph target shapes/weights are omitted in ASCII FBX 7.4 (use GLB/GLTF/VRM)")
-                    add("Custom Bezier handles convert to sampled linear keys")
                 },
                 warnings = if (hasMorphs) listOf("ASCII FBX does not export morph target curves; use GLB/GLTF to keep facial blendshapes.") else emptyList()
+            )
+            FileFormatId.DAE -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = true,
+                supportsSkeletonAnimation = true,
+                supportsMorphTargetAnimation = false,
+                supportsCustomInterpolation = true,
+                clipCountExported = clipCount.coerceAtMost(1),
+                trackCountExported = trackCount,
+                preservedFeatures = listOf("COLLADA <library_animations> transform/rotation/scale/joint channels with LINEAR/STEP/BEZIER interpolation"),
+                lostOrSampledFeatures = buildList {
+                    if (clipCount > 1) add("Multiple clips merge into the active COLLADA timeline")
+                    if (hasMorphs) add("Morph target blendshapes are omitted in COLLADA export")
+                },
+                warnings = if (hasMorphs) listOf("COLLADA DAE preserves node and joint animations; morph blendshapes require GLB/GLTF.") else emptyList()
+            )
+            FileFormatId.USD, FileFormatId.USDA, FileFormatId.USDZ -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = true,
+                supportsSkeletonAnimation = true,
+                supportsMorphTargetAnimation = false,
+                supportsCustomInterpolation = false,
+                clipCountExported = clipCount.coerceAtMost(1),
+                trackCountExported = trackCount,
+                preservedFeatures = listOf("USD timeSamples on Xform transforms and UsdSkel SkelAnimation joint channels"),
+                lostOrSampledFeatures = buildList {
+                    if (hasMorphs) add("Morph target blendshapes are not exported as UsdSkel BlendShapes")
+                },
+                warnings = if (hasMorphs) listOf("${format.label} exports node/skeleton timeSamples; morph blendshapes require GLB/GLTF.") else emptyList()
             )
             FileFormatId.BVH -> AnimationExportCompatibilityReport(
                 formatId = format.id,
@@ -219,7 +251,7 @@ object Universal3DEngine {
                 trackCountExported = 0,
                 preservedFeatures = listOf("Static evaluated frame pose mesh geometry"),
                 lostOrSampledFeatures = if (hasAnim) listOf("Animation clips, skeleton curves, and morph keyframes are NOT supported by ${format.label}") else emptyList(),
-                warnings = if (hasAnim) listOf("${format.label} is a static format and does not store animation timelines. Export GLB, GLTF, VRM, FBX, or BVH to preserve animation.") else emptyList()
+                warnings = if (hasAnim) listOf("${format.label} is a static format and does not store animation timelines. Export GLB, GLTF, VRM, FBX, DAE, USDA, USDZ, or BVH to preserve animation.") else emptyList()
             )
         }
     }
@@ -296,11 +328,21 @@ object Universal3DEngine {
                 formatId = format.id,
                 supportsPbrMetallicRoughness = true,
                 supportsEmbeddedTextures = format == FileFormatId.USDZ,
-                supportsCompanionTextures = format == FileFormatId.DAE,
-                supportsClearcoatTransmission = false,
+                supportsCompanionTextures = format != FileFormatId.USDZ,
+                supportsClearcoatTransmission = format in setOf(FileFormatId.USDA, FileFormatId.USDZ, FileFormatId.USD),
                 supportsPerFaceMaterials = true,
-                warnings = if (hasTex && format == FileFormatId.FBX) listOf("ASCII FBX preserves material slots cleanly; use GLB, GLTF, or OBJ for full embedded texture map export.") else emptyList(),
-                summary = "${format.label} preserves material definitions and core surface parameters."
+                warnings = if (hasTex && format != FileFormatId.USDZ) listOf("${format.label} writes referenced textures as companion PNG files packaged alongside the scene.") else emptyList(),
+                summary = "${format.label} preserves material definitions, surface parameters, and texture bindings."
+            )
+            FileFormatId.FMT_3DS -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = false,
+                supportsEmbeddedTextures = false,
+                supportsCompanionTextures = true,
+                supportsClearcoatTransmission = false,
+                supportsPerFaceMaterials = false,
+                warnings = if (hasTex) listOf("3DS exports legacy diffuse/specular materials with DOS-short companion map filenames (one primary material per mesh chunk).") else emptyList(),
+                summary = "3DS exports diffuse/specular material chunks, face material assignments, and companion texture files."
             )
             else -> MaterialExportCompatibilityReport(
                 formatId = format.id,
@@ -309,7 +351,7 @@ object Universal3DEngine {
                 supportsCompanionTextures = false,
                 supportsClearcoatTransmission = false,
                 supportsPerFaceMaterials = false,
-                warnings = if (hasPbr || hasTex || hasPerFace) listOf("${format.label} is geometry-only and does not store PBR materials or textures; export GLB, GLTF, or OBJ to keep materials.") else emptyList(),
+                warnings = if (hasPbr || hasTex || hasPerFace) listOf("${format.label} is geometry-only and does not store PBR materials or textures; export GLB, GLTF, FBX, DAE, USDA, USDZ, or OBJ to keep materials.") else emptyList(),
                 summary = "${format.label} exports mesh geometry without PBR material or texture maps."
             )
         }
@@ -980,15 +1022,18 @@ object Universal3DEngine {
             state.objects.filter { it.kind == ObjectKind3D.MESH }
         } else meshObjects
 
-        val armObjects = state.objects.filter { it.kind == ObjectKind3D.ARMATURE && it.armatureData != null }
+        val armObjects = if (options.includeRigging) {
+            state.objects.filter { it.kind == ObjectKind3D.ARMATURE && it.armatureData != null }
+        } else emptyList()
         val armSkinIndexByArmId = armObjects.withIndex().associate { (i, a) -> a.id to i }
         val armJointIndexByArmId = armObjects.associate { a ->
             val bones = a.armatureData!!.bones
             a.id to bones.withIndex().associate { (bi, b) -> b.id to bi }
         }
+        val exportedMeshIds = objectsToBake.map { it.id }.toSet()
 
         objectsToBake.forEach { obj ->
-            val rb = obj.rigBinding
+            val rb = if (options.includeRigging) obj.rigBinding else null
             val jointIndexMap = rb?.armatureObjectId?.let { armJointIndexByArmId[it] }
             val meshWorld = BoneHierarchySolver.objectWorldMatrix(obj, state.objects)
             val assignedMatIds = obj.allAssignedMaterialIds()
@@ -1010,7 +1055,7 @@ object Universal3DEngine {
             nodes += UniversalNode3D(
                 id = obj.id,
                 name = obj.name,
-                parentId = null,
+                parentId = obj.parentId?.takeIf { it in exportedMeshIds },
                 meshIndices = emittedIndices,
                 translation = doubleArrayOf(0.0, 0.0, 0.0),
                 rotationEulerDeg = floatArrayOf(0f, 0f, 0f),
@@ -1754,5 +1799,143 @@ object Universal3DEngine {
             doubleSided = doubleSided,
             sourceSummary = sourceSummary
         )
+    }
+
+    private fun applyExportFiltersAndAxis(scene: UniversalScene3D, options: ExportOptions3D): UniversalScene3D {
+        var working = scene
+
+        // 1. Honor includeRigging == false by stripping skin/bone data cleanly
+        if (!options.includeRigging && (working.skins.isNotEmpty() || working.meshes.any { it.jointIndices != null })) {
+            val jointIds = working.nodes.filter { it.extraAttributes["isJoint"] == "true" }.map { it.id }.toSet()
+            working = working.copy(
+                meshes = working.meshes.map { it.copy(jointIndices = null, jointWeights = null) },
+                nodes = working.nodes.filterNot { it.id in jointIds }.map { it.copy(skinIndex = null) },
+                skins = emptyList(),
+                animations = working.animations.map { clip ->
+                    clip.copy(tracks = clip.tracks.filterNot { it.targetNodeId in jointIds })
+                }.filter { it.tracks.isNotEmpty() }
+            )
+        }
+
+        // 2. Honor polygonReductionPct > 0 via grid-clustering decimation
+        val redPct = options.polygonReductionPct.coerceIn(0, 90)
+        if (redPct > 0) {
+            val keepRatio = ((100 - redPct) / 100f).coerceIn(0.1f, 0.95f)
+            working = working.copy(
+                meshes = working.meshes.map { um -> decimateUniversalMesh(um, keepRatio) }
+            )
+        }
+
+        // 3. Honor axisConversion when non-default
+        val axis = options.axisConversion.trim()
+        if (axis.isNotEmpty() && !axis.equals("Y-Up / Right-Handed", ignoreCase = true)) {
+            working = convertSceneAxes(working, axis)
+        }
+
+        return working
+    }
+
+    private fun decimateUniversalMesh(um: UniversalMesh, targetRatio: Float): UniversalMesh {
+        if (um.vertexCount <= 12 || um.triangleCount <= 4) return um
+        val em = EditableMesh(doubleSided = um.doubleSided, sourceSummary = um.name)
+        for (i in 0 until um.vertexCount) {
+            val pos = Vec3(um.positions[i * 3], um.positions[i * 3 + 1], um.positions[i * 3 + 2])
+            val uv = um.uvs?.takeIf { it.size >= (i + 1) * 2 }?.let { Pair(it[i * 2], it[i * 2 + 1]) }
+            val col = um.colors?.takeIf { it.size >= (i + 1) * 3 }?.let { Vec3(it[i * 3], it[i * 3 + 1], it[i * 3 + 2]) }
+            em.addVertex(pos, uv, col)
+        }
+        var t = 0
+        while (t + 2 < um.indices.size) {
+            val a = um.indices[t]; val b = um.indices[t + 1]; val c = um.indices[t + 2]
+            if (a in 0 until um.vertexCount && b in 0 until um.vertexCount && c in 0 until um.vertexCount) {
+                em.faces.add(intArrayOf(a, b, c))
+            }
+            t += 3
+        }
+        val dec = RetopologyEngine.decimateByClustering(em, targetRatio)
+        if (dec.vertices.isEmpty() || dec.faces.isEmpty()) return um
+        val newPos = FloatArray(dec.vertices.size * 3)
+        dec.vertices.forEachIndexed { vi, v -> newPos[vi * 3] = v.x; newPos[vi * 3 + 1] = v.y; newPos[vi * 3 + 2] = v.z }
+        val newIdxList = ArrayList<Int>(dec.faces.size * 3)
+        for (f in dec.faces) {
+            if (f.size >= 3) {
+                for (k in 1 until f.size - 1) {
+                    newIdxList.add(f[0]); newIdxList.add(f[k]); newIdxList.add(f[k + 1])
+                }
+            }
+        }
+        if (newIdxList.size < 3) return um
+        val newIdx = newIdxList.toIntArray()
+        val finalized = finalizeMeshPure(newPos, newIdx, null, um.id, um.doubleSided, um.name)
+        val newUvs = if (dec.uvs.size == dec.vertices.size) FloatArray(dec.vertices.size * 2) { i ->
+            val uv = dec.uvs[i / 2]; if (i % 2 == 0) uv.first else uv.second
+        } else null
+        return um.copy(
+            positions = newPos,
+            normals = finalized.normals,
+            uvs = newUvs,
+            indices = newIdx,
+            jointIndices = null,
+            jointWeights = null,
+            morphTargets = emptyList(),
+            morphWeights = null
+        )
+    }
+
+    private fun convertSceneAxes(scene: UniversalScene3D, axisSpec: String): UniversalScene3D {
+        val zUp = axisSpec.contains("Z-Up", ignoreCase = true)
+        val leftHanded = axisSpec.contains("Left-Handed", ignoreCase = true)
+        if (!zUp && !leftHanded) return scene
+
+        fun xformVec(x: Float, y: Float, z: Float): Triple<Float, Float, Float> {
+            // Apply Z-Up then optional Left-Handed Z-flip
+            var rx = x
+            var ry = y
+            var rz = z
+            if (zUp) {
+                // Y-up (x,y,z) -> Z-up RH (x, -z, y)
+                val ny = -z
+                val nz = y
+                ry = ny; rz = nz
+            }
+            if (leftHanded) {
+                rz = -rz
+            }
+            return Triple(rx, ry, rz)
+        }
+
+        val flipWinding = leftHanded
+        val convMeshes = scene.meshes.map { m ->
+            val np = FloatArray(m.positions.size)
+            for (i in 0 until m.vertexCount) {
+                val (nx, ny, nz) = xformVec(m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2])
+                np[i * 3] = nx; np[i * 3 + 1] = ny; np[i * 3 + 2] = nz
+            }
+            val nn = m.normals?.let { src ->
+                FloatArray(src.size).also { out ->
+                    var i = 0
+                    while (i + 2 < src.size) {
+                        val (nx, ny, nz) = xformVec(src[i], src[i + 1], src[i + 2])
+                        out[i] = nx; out[i + 1] = ny; out[i + 2] = nz
+                        i += 3
+                    }
+                }
+            }
+            val ni = if (flipWinding) {
+                IntArray(m.indices.size) { k -> m.indices[k] }.also { arr ->
+                    var t = 0
+                    while (t + 2 < arr.size) {
+                        val tmp = arr[t + 1]; arr[t + 1] = arr[t + 2]; arr[t + 2] = tmp
+                        t += 3
+                    }
+                }
+            } else m.indices
+            m.copy(positions = np, normals = nn, indices = ni)
+        }
+        val convNodes = scene.nodes.map { n ->
+            val (tx, ty, tz) = xformVec(n.translation[0].toFloat(), n.translation[1].toFloat(), n.translation[2].toFloat())
+            n.copy(translation = doubleArrayOf(tx.toDouble(), ty.toDouble(), tz.toDouble()))
+        }
+        return scene.copy(meshes = convMeshes, nodes = convNodes)
     }
 }

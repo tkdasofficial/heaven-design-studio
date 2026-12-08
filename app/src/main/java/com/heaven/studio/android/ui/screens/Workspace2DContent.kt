@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -195,10 +197,10 @@ fun Workspace2DScreen(
                                                 .defaultMinSize(minHeight = 44.dp)
                                                 .clickable {
                                                     when (tool) {
-                                                        Tool2D.ROTATE_CANVAS -> viewModel.update2DCanvasConfig("Rotated canvas 90°") {
-                                                            it.copy(widthPx = it.heightPx, heightPx = it.widthPx)
+                                                        Tool2D.ROTATE_CANVAS -> {
+                                                            viewModel.select2DTool(tool)
+                                                            viewModel.rotate2DCanvas(clockwise = true)
                                                         }
-                                                        Tool2D.FLIP_CANVAS -> viewModel.select2DTool(tool)
                                                         else -> viewModel.select2DTool(tool)
                                                     }
                                                 }
@@ -447,7 +449,7 @@ fun Workspace2DScreen(
                                 SliderRow("Hardness", s.hardness, 0.1f..1f, "${(s.hardness * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(hardness = v) } }
                                 SliderRow("Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
                             }
-                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW -> {
+                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_STAR, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     FilterChip(selected = s.useFill, onClick = { viewModel.update2DToolSettings { it.copy(useFill = !it.useFill) } }, label = { Text("Fill") })
                                     FilterChip(selected = s.useStroke, onClick = { viewModel.update2DToolSettings { it.copy(useStroke = !it.useStroke) } }, label = { Text("Stroke") })
@@ -455,8 +457,15 @@ fun Workspace2DScreen(
                                 }
                                 SliderRow("Stroke Width", s.strokeWidth, 0f..24f, "${s.strokeWidth.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } }
                                 SliderRow("Corner Radius", s.shapeCornerRadius, 0f..48f, "${s.shapeCornerRadius.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(shapeCornerRadius = v) } }
-                                if (ui2D.activeTool == Tool2D.SHAPE_POLYGON) {
-                                    SliderRow("Polygon Sides", s.polygonSides.toFloat(), 3f..12f, "${s.polygonSides}") { v -> viewModel.update2DToolSettings { it.copy(polygonSides = v.toInt()) } }
+                                if (ui2D.activeTool == Tool2D.SHAPE_POLYGON || ui2D.activeTool == Tool2D.SHAPE_STAR) {
+                                    SliderRow(if (ui2D.activeTool == Tool2D.SHAPE_STAR) "Star Points" else "Polygon Sides", s.polygonSides.toFloat(), 3f..12f, "${s.polygonSides}") { v ->
+                                        viewModel.update2DToolSettings { it.copy(polygonSides = v.toInt()) }
+                                    }
+                                }
+                                if (ui2D.activeTool == Tool2D.SHAPE_STAR) {
+                                    SliderRow("Inner Radius", s.starInnerRatio, 0.15f..0.85f, "${(s.starInnerRatio * 100).toInt()}%") { v ->
+                                        viewModel.update2DToolSettings { it.copy(starInnerRatio = v) }
+                                    }
                                 }
                             }
                             Tool2D.TEXT_TOOL -> {
@@ -475,21 +484,237 @@ fun Workspace2DScreen(
                                         FilterChip(selected = s.bezierNodeType == nt, onClick = { viewModel.update2DToolSettings { it.copy(bezierNodeType = nt) } }, label = { Text(nt.label) })
                                     }
                                 }
-                                FilterChip(selected = s.closeBezierPath, onClick = { viewModel.update2DToolSettings { it.copy(closeBezierPath = !it.closeBezierPath) } }, label = { Text("Close Path") })
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(selected = s.closeBezierPath, onClick = { viewModel.update2DToolSettings { it.copy(closeBezierPath = !it.closeBezierPath) } }, label = { Text("Close Path") })
+                                    if (ui2D.selectedElementId != null) {
+                                        OutlinedButton(onClick = { viewModel.toggleSelectedBezierClosed2D() }, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
+                                            Text("Toggle Selected", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
                                 SliderRow("Stroke Width", s.strokeWidth, 1f..20f, "${s.strokeWidth.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } }
+                                Text(
+                                    if (ui2D.activeTool == Tool2D.NODE_SELECT) "Tap & drag any path node handle to reposition it." else "Tap canvas to append vector path nodes.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Tool2D.EYEDROPPER -> {
+                                val swatchArgb = ui2D.eyedropperSampledArgb ?: s.foregroundArgb
+                                val hexLabel = String.format("#%06X", (swatchArgb.toInt() and 0x00FFFFFF))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(swatchArgb))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                    )
+                                    Column {
+                                        Text("Sampled Color", style = MaterialTheme.typography.labelSmall)
+                                        Text(hexLabel, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace)
+                                    }
+                                }
+                                Text("Tap or drag anywhere on the artboard to pick composite pixel color.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Tool2D.SOLID_FILL -> {
+                                val hexLabel = String.format("#%06X", (s.foregroundArgb.toInt() and 0x00FFFFFF))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(s.foregroundArgb))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                    )
+                                    Text("Fill: $hexLabel", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                                }
+                                SliderRow("Fill Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
+                                Text("Tap any shape/path or empty region to apply solid fill.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Tool2D.GRADIENT_FILL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     GradientType2D.entries.forEach { gt ->
-                                        FilterChip(selected = s.gradientType == gt, onClick = { viewModel.update2DToolSettings { it.copy(gradientType = gt) } }, label = { Text(gt.label) })
+                                        FilterChip(selected = s.gradientType == gt, onClick = { viewModel.syncGradientSettingsToSelected2D { it.copy(gradientType = gt) } }, label = { Text(gt.label) })
                                     }
                                 }
-                                SliderRow("Angle", s.gradientAngleDeg, 0f..360f, "${s.gradientAngleDeg.toInt()}°") { v -> viewModel.update2DToolSettings { it.copy(gradientAngleDeg = v) } }
+                                SliderRow("Angle", s.gradientAngleDeg, 0f..360f, "${s.gradientAngleDeg.toInt()}°") { v -> viewModel.syncGradientSettingsToSelected2D { it.copy(gradientAngleDeg = v) } }
                                 SliderRow("Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
+                                Text("Stops (tap to set to FG color)", style = MaterialTheme.typography.labelSmall)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    s.gradientStopsArgb.forEachIndexed { idx, col ->
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(col))
+                                                .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    val updated = s.gradientStopsArgb.toMutableList()
+                                                    updated[idx] = s.foregroundArgb
+                                                    viewModel.syncGradientSettingsToSelected2D { it.copy(gradientStopsArgb = updated) }
+                                                }
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (s.gradientStopsArgb.size < 6) {
+                                                viewModel.syncGradientSettingsToSelected2D {
+                                                    it.copy(gradientStopsArgb = it.gradientStopsArgb + it.foregroundArgb)
+                                                }
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                    ) { Text("+ Stop", style = MaterialTheme.typography.labelSmall) }
+                                    if (s.gradientStopsArgb.size > 2) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                viewModel.syncGradientSettingsToSelected2D {
+                                                    it.copy(gradientStopsArgb = it.gradientStopsArgb.dropLast(1))
+                                                }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                        ) { Text("- Stop", style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                                Text("Drag across canvas or shape to set gradient direction.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Tool2D.CROP -> {
+                                val cw = doc.canvas2D.widthPx.toFloat().coerceAtLeast(16f)
+                                val ch = doc.canvas2D.heightPx.toFloat().coerceAtLeast(16f)
+                                val crop = ui2D.cropRect ?: Rect2D(0f, 0f, cw, ch)
+                                Text("Crop Region: ${crop.width.toInt()}×${crop.height.toInt()} px at (${crop.x.toInt()}, ${crop.y.toInt()})", style = MaterialTheme.typography.labelSmall)
+                                SliderRow("Inset X", crop.x, 0f..(cw - 16f).coerceAtLeast(1f), "${crop.x.toInt()} px") { nx ->
+                                    val nw = crop.width.coerceAtMost(cw - nx).coerceAtLeast(16f)
+                                    viewModel.set2DCropRect(crop.copy(x = nx, width = nw))
+                                }
+                                SliderRow("Inset Y", crop.y, 0f..(ch - 16f).coerceAtLeast(1f), "${crop.y.toInt()} px") { ny ->
+                                    val nh = crop.height.coerceAtMost(ch - ny).coerceAtLeast(16f)
+                                    viewModel.set2DCropRect(crop.copy(y = ny, height = nh))
+                                }
+                                SliderRow("Crop Width", crop.width, 16f..(cw - crop.x).coerceAtLeast(16f), "${crop.width.toInt()} px") { nw ->
+                                    viewModel.set2DCropRect(crop.copy(width = nw))
+                                }
+                                SliderRow("Crop Height", crop.height, 16f..(ch - crop.y).coerceAtLeast(16f), "${crop.height.toInt()} px") { nh ->
+                                    viewModel.set2DCropRect(crop.copy(height = nh))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        onClick = { viewModel.apply2DCrop(crop) },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("apply_crop_button")
+                                    ) { Text("Apply Crop") }
+                                    OutlinedButton(
+                                        onClick = { viewModel.cancel2DCrop() },
+                                        modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("cancel_crop_button")
+                                    ) { Text("Cancel") }
+                                }
+                            }
+                            Tool2D.RESIZE_CANVAS -> {
+                                var wText by remember(doc.canvas2D.widthPx) { mutableStateOf(doc.canvas2D.widthPx.toString()) }
+                                var hText by remember(doc.canvas2D.heightPx) { mutableStateOf(doc.canvas2D.heightPx.toString()) }
+                                var scaleContents by remember { mutableStateOf(true) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = wText,
+                                        onValueChange = { v -> wText = v.filter { it.isDigit() }.take(4) },
+                                        label = { Text("Width") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("resize_width_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = hText,
+                                        onValueChange = { v -> hText = v.filter { it.isDigit() }.take(4) },
+                                        label = { Text("Height") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("resize_height_input")
+                                    )
+                                }
+                                FilterChip(selected = scaleContents, onClick = { scaleContents = !scaleContents }, label = { Text("Scale Elements") })
+                                Button(
+                                    onClick = {
+                                        val nw = wText.toIntOrNull() ?: doc.canvas2D.widthPx
+                                        val nh = hText.toIntOrNull() ?: doc.canvas2D.heightPx
+                                        viewModel.resize2DCanvas(nw, nh, scaleContents)
+                                    },
+                                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).testTag("apply_resize_button")
+                                ) { Text("Apply Resize") }
+                            }
+                            Tool2D.ROTATE_CANVAS -> {
+                                Text("Canvas Orientation", style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        onClick = { viewModel.rotate2DCanvas(clockwise = true) },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("rotate_cw_button")
+                                    ) { Text("90° CW") }
+                                    OutlinedButton(
+                                        onClick = { viewModel.rotate2DCanvas(clockwise = false) },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("rotate_ccw_button")
+                                    ) { Text("90° CCW") }
+                                }
+                            }
+                            Tool2D.FLIP_CANVAS -> {
+                                Text("Flip All Layers & Coordinates", style = MaterialTheme.typography.labelMedium)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Button(
+                                        onClick = { viewModel.flip2DCanvas(horizontal = true) },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("flip_h_button")
+                                    ) { Text("Flip H") }
+                                    OutlinedButton(
+                                        onClick = { viewModel.flip2DCanvas(horizontal = false) },
+                                        modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("flip_v_button")
+                                    ) { Text("Flip V") }
+                                }
+                            }
+                            Tool2D.SELECT_MOVE, Tool2D.TRANSFORM -> {
+                                val selCount = ui2D.selectedElementIds.size.coerceAtLeast(if (ui2D.selectedElementId != null) 1 else 0)
+                                Text("Selected: $selCount item(s)", style = MaterialTheme.typography.labelSmall)
+                                val selShape = currentFrame?.layers?.asSequence()?.flatMap { it.shapes.asSequence() }?.firstOrNull { it.id == ui2D.selectedElementId }
+                                if (selShape != null) {
+                                    SliderRow("Rotation", selShape.rotationDeg, 0f..360f, "${selShape.rotationDeg.toInt()}°") { deg ->
+                                        viewModel.setSelected2DRotation(deg)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(onClick = { viewModel.resizeSelected2DElement(-20f, -20f, isContinuous = false) }, modifier = Modifier.weight(1f)) {
+                                            Text("- Size", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(onClick = { viewModel.resizeSelected2DElement(20f, 20f, isContinuous = false) }, modifier = Modifier.weight(1f)) {
+                                            Text("+ Size", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                if (selCount > 0) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(onClick = { viewModel.duplicateSelected2DElement() }, modifier = Modifier.weight(1f)) { Text("Duplicate", style = MaterialTheme.typography.labelSmall) }
+                                        OutlinedButton(onClick = { viewModel.clear2DSelection() }, modifier = Modifier.weight(1f)) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
+                                Text("Use Transform to drag corner scale or top rotation handles.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             else -> {
+                                if (ui2D.activeTool == Tool2D.MAGIC_WAND) {
+                                    SliderRow("Tolerance", s.magicWandTolerance, 0f..128f, "${s.magicWandTolerance.toInt()}") { v ->
+                                        viewModel.update2DToolSettings { it.copy(magicWandTolerance = v) }
+                                    }
+                                }
                                 SliderRow("Feather", s.feather, 0f..40f, "${s.feather.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(feather = v) } }
                                 SliderRow("Expand / Contract", s.expandContract, -20f..20f, "${s.expandContract.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(expandContract = v) } }
+                                if (ui2D.selectionRect != null || ui2D.selectedElementIds.isNotEmpty()) {
+                                    val count = ui2D.selectedElementIds.size
+                                    Text("Active Selection ($count element(s))", style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(onClick = {
+                                            val r = ui2D.selectionRect
+                                            if (r != null) viewModel.solidFill2DAt(r.x + r.width * 0.5f, r.y + r.height * 0.5f)
+                                        }, modifier = Modifier.weight(1f)) { Text("Fill", style = MaterialTheme.typography.labelSmall) }
+                                        OutlinedButton(onClick = { viewModel.clear2DSelection() }, modifier = Modifier.weight(1f)) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -499,6 +724,11 @@ fun Workspace2DScreen(
                             SliderRow("Layer Opacity", activeLayer.opacity, 0f..1f, "${(activeLayer.opacity * 100).toInt()}%") { v ->
                                 viewModel.updateLayerProps2D(activeLayer.id) { it.copy(opacity = v) }
                             }
+                            FilterChip(
+                                selected = activeLayer.isClippingMask,
+                                onClick = { viewModel.updateLayerProps2D(activeLayer.id) { it.copy(isClippingMask = !it.isClippingMask) } },
+                                label = { Text("Clipping Mask to Base Layer") }
+                            )
                             Text("Blend Mode", style = MaterialTheme.typography.labelMedium)
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 BlendMode2D.entries.forEach { bm ->
@@ -707,16 +937,19 @@ private fun Canvas2DViewport(
     var viewSize by remember { mutableStateOf(IntSize(1, 1)) }
     val activeStrokePoints = remember { ArrayList<Point2D>(128) }
     val activeStrokePath = remember { Path() }
+    val activeLassoPoints = remember { ArrayList<Point2D>(128) }
     var activeStrokeVersion by remember { mutableIntStateOf(0) }
     var dragStartCanvas by remember { mutableStateOf<Offset?>(null) }
     var dragCurrentCanvas by remember { mutableStateOf<Offset?>(null) }
     var lastTouchCanvas by remember { mutableStateOf<Offset?>(null) }
+    var transformDragMode by remember { mutableStateOf(0) } // 0=move, 1=scaleBR, 2=rotate
 
     val canvasW = doc.canvas2D.widthPx.toFloat().coerceAtLeast(1f)
     val canvasH = doc.canvas2D.heightPx.toFloat().coerceAtLeast(1f)
 
     // Live state holders so pointerInput(Unit) never captures stale zoom/pan/size
     val latestUi2D by rememberUpdatedState(ui2D)
+    val latestDoc by rememberUpdatedState(doc)
     val latestViewSize by rememberUpdatedState(viewSize)
     val latestCanvasW by rememberUpdatedState(canvasW)
     val latestCanvasH by rememberUpdatedState(canvasH)
@@ -759,8 +992,9 @@ private fun Canvas2DViewport(
                         val pressed = event.changes.count { it.pressed }
                         if (pressed >= 2) {
                             // Cancel any active 1-finger stroke when second finger touches down
-                            if (activeStrokePoints.isNotEmpty()) {
+                            if (activeStrokePoints.isNotEmpty() || activeLassoPoints.isNotEmpty()) {
                                 activeStrokePoints.clear()
+                                activeLassoPoints.clear()
                                 activeStrokePath.rewind()
                                 activeStrokeVersion = 0
                             }
@@ -787,19 +1021,19 @@ private fun Canvas2DViewport(
                     val cp = screenToCanvas(pos)
                     lastTouchCanvas = cp
                     when (latestTool) {
-                        Tool2D.SELECT_MOVE, Tool2D.TRANSFORM, Tool2D.NODE_SELECT -> {
-                            viewModel.select2DElementAt(cp.x, cp.y)
-                        }
-                        Tool2D.TEXT_TOOL -> {
-                            onRequestTextInsert(cp)
-                        }
-                        Tool2D.PEN_BEZIER, Tool2D.PATH_EDIT -> {
-                            viewModel.add2DBezierNode(Point2D(cp.x, cp.y))
-                        }
+                        Tool2D.SELECT_MOVE, Tool2D.TRANSFORM -> viewModel.select2DElementAt(cp.x, cp.y)
+                        Tool2D.NODE_SELECT -> viewModel.selectNearest2DBezierNode(cp.x, cp.y)
+                        Tool2D.TEXT_TOOL -> onRequestTextInsert(cp)
+                        Tool2D.PEN_BEZIER, Tool2D.PATH_EDIT -> viewModel.add2DBezierNode(Point2D(cp.x, cp.y))
+                        Tool2D.EYEDROPPER -> viewModel.sample2DColorAt(cp.x, cp.y)
+                        Tool2D.MAGIC_WAND -> viewModel.magicWandSelect2D(cp.x, cp.y)
+                        Tool2D.SOLID_FILL -> viewModel.solidFill2DAt(cp.x, cp.y)
+                        Tool2D.GRADIENT_FILL -> viewModel.applyGradientFill2D(Point2D(cp.x, cp.y), Point2D(cp.x + 1f, cp.y + 1f))
                         Tool2D.SHAPE_CIRCLE -> viewModel.add2DShape(ShapeKind2D.ELLIPSE, cp.x - 90f, cp.y - 90f, 180f, 180f)
                         Tool2D.SHAPE_RECT -> viewModel.add2DShape(ShapeKind2D.RECTANGLE, cp.x - 100f, cp.y - 75f, 200f, 150f)
                         Tool2D.SHAPE_TRIANGLE -> viewModel.add2DShape(ShapeKind2D.TRIANGLE, cp.x - 90f, cp.y - 80f, 180f, 160f)
                         Tool2D.SHAPE_POLYGON -> viewModel.add2DShape(ShapeKind2D.POLYGON, cp.x - 90f, cp.y - 90f, 180f, 180f)
+                        Tool2D.SHAPE_STAR -> viewModel.add2DShape(ShapeKind2D.STAR, cp.x - 90f, cp.y - 90f, 180f, 180f)
                         Tool2D.SHAPE_LINE -> viewModel.add2DShape(ShapeKind2D.LINE, cp.x - 100f, cp.y, 200f, 20f)
                         Tool2D.SHAPE_ARROW -> viewModel.add2DShape(ShapeKind2D.ARROW, cp.x - 100f, cp.y - 40f, 200f, 80f)
                         else -> Unit
@@ -811,6 +1045,7 @@ private fun Canvas2DViewport(
                     onDragStart = { start ->
                         val cp = screenToCanvas(start)
                         lastTouchCanvas = cp
+                        transformDragMode = 0
                         when (latestTool) {
                             Tool2D.BRUSH, Tool2D.PENCIL, Tool2D.ERASER, Tool2D.FREEHAND_PATH, Tool2D.LINE_DRAW -> {
                                 activeStrokePoints.clear()
@@ -819,7 +1054,43 @@ private fun Canvas2DViewport(
                                 activeStrokePath.moveTo(cp.x, cp.y)
                                 activeStrokeVersion++
                             }
-                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW, Tool2D.GRADIENT_FILL -> {
+                            Tool2D.LASSO_SELECT -> {
+                                activeLassoPoints.clear()
+                                activeLassoPoints.add(Point2D(cp.x, cp.y))
+                                activeStrokeVersion++
+                            }
+                            Tool2D.NODE_SELECT -> {
+                                viewModel.selectNearest2DBezierNode(cp.x, cp.y)
+                            }
+                            Tool2D.EYEDROPPER -> {
+                                viewModel.sample2DColorAt(cp.x, cp.y)
+                            }
+                            Tool2D.TRANSFORM -> {
+                                val selId = latestUi2D.selectedElementId
+                                val curFrame = latestDoc.state2D.frames.getOrNull(latestDoc.state2D.currentFrameIndex)
+                                val hitThreshold = (28f / currentBaseScale()).coerceIn(16f, 64f)
+                                if (selId != null && curFrame != null) {
+                                    val sh = curFrame.layers.asSequence().flatMap { it.shapes.asSequence() }.firstOrNull { it.id == selId }
+                                    val im = curFrame.layers.asSequence().flatMap { it.images.asSequence() }.firstOrNull { it.id == selId }
+                                    val box = when {
+                                        sh != null -> Rect2D(sh.x, sh.y, sh.width, sh.height)
+                                        im != null -> Rect2D(im.x, im.y, im.width, im.height)
+                                        else -> null
+                                    }
+                                    if (box != null) {
+                                        val rotKnobX = box.x + box.width * 0.5f
+                                        val rotKnobY = box.y - (32f / currentBaseScale()).coerceIn(16f, 60f)
+                                        val dRot = kotlin.math.hypot((cp.x - rotKnobX).toDouble(), (cp.y - rotKnobY).toDouble()).toFloat()
+                                        val dBr = kotlin.math.hypot((cp.x - box.right).toDouble(), (cp.y - box.bottom).toDouble()).toFloat()
+                                        transformDragMode = when {
+                                            dRot <= hitThreshold -> 2
+                                            dBr <= hitThreshold -> 1
+                                            else -> 0
+                                        }
+                                    }
+                                }
+                            }
+                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_STAR, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW, Tool2D.GRADIENT_FILL, Tool2D.RECT_SELECT, Tool2D.CROP -> {
                                 dragStartCanvas = cp
                                 dragCurrentCanvas = cp
                             }
@@ -851,11 +1122,49 @@ private fun Canvas2DViewport(
                                 }
                                 activeStrokeVersion++
                             }
-                            Tool2D.SELECT_MOVE, Tool2D.TRANSFORM -> {
+                            Tool2D.LASSO_SELECT -> {
+                                activeLassoPoints.add(Point2D(cp.x, cp.y))
+                                activeStrokeVersion++
+                            }
+                            Tool2D.NODE_SELECT -> {
+                                val baseScale = currentBaseScale()
+                                viewModel.moveActive2DBezierNode(dragAmount.x / baseScale, dragAmount.y / baseScale)
+                            }
+                            Tool2D.EYEDROPPER -> {
+                                viewModel.sample2DColorAt(cp.x, cp.y)
+                            }
+                            Tool2D.SELECT_MOVE -> {
                                 val baseScale = currentBaseScale()
                                 viewModel.moveSelected2DElement(dragAmount.x / baseScale, dragAmount.y / baseScale)
                             }
-                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW, Tool2D.GRADIENT_FILL -> {
+                            Tool2D.TRANSFORM -> {
+                                val baseScale = currentBaseScale()
+                                val dx = dragAmount.x / baseScale
+                                val dy = dragAmount.y / baseScale
+                                when (transformDragMode) {
+                                    1 -> viewModel.resizeSelected2DElement(dx, dy)
+                                    2 -> {
+                                        val selId = latestUi2D.selectedElementId
+                                        val curFrame = latestDoc.state2D.frames.getOrNull(latestDoc.state2D.currentFrameIndex)
+                                        val sh = curFrame?.layers?.asSequence()?.flatMap { it.shapes.asSequence() }?.firstOrNull { it.id == selId }
+                                        val im = curFrame?.layers?.asSequence()?.flatMap { it.images.asSequence() }?.firstOrNull { it.id == selId }
+                                        val cx = when {
+                                            sh != null -> sh.x + sh.width * 0.5f
+                                            im != null -> im.x + im.width * 0.5f
+                                            else -> cp.x
+                                        }
+                                        val cy = when {
+                                            sh != null -> sh.y + sh.height * 0.5f
+                                            im != null -> im.y + im.height * 0.5f
+                                            else -> cp.y
+                                        }
+                                        val ang = Math.toDegrees(kotlin.math.atan2((cp.y - cy).toDouble(), (cp.x - cx).toDouble())).toFloat() + 90f
+                                        viewModel.setSelected2DRotation(ang)
+                                    }
+                                    else -> viewModel.moveSelected2DElement(dx, dy)
+                                }
+                            }
+                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_STAR, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW, Tool2D.GRADIENT_FILL, Tool2D.RECT_SELECT, Tool2D.CROP -> {
                                 dragCurrentCanvas = cp
                             }
                             else -> viewModel.pan2D(dragAmount.x, dragAmount.y)
@@ -869,23 +1178,74 @@ private fun Canvas2DViewport(
                                 activeStrokePath.rewind()
                                 activeStrokeVersion = 0
                             }
-                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW, Tool2D.GRADIENT_FILL -> {
+                            Tool2D.LASSO_SELECT -> {
+                                if (activeLassoPoints.size >= 3) {
+                                    viewModel.select2DElementsInPolygon(activeLassoPoints.toList())
+                                }
+                                activeLassoPoints.clear()
+                                activeStrokeVersion = 0
+                            }
+                            Tool2D.RECT_SELECT -> {
                                 val s = dragStartCanvas
                                 val e = dragCurrentCanvas
                                 if (s != null && e != null) {
-                                    val x = minOf(s.x, e.x)
-                                    val y = minOf(s.y, e.y)
-                                    val w = abs(e.x - s.x).coerceAtLeast(48f)
-                                    val h = abs(e.y - s.y).coerceAtLeast(48f)
+                                    val rect = Rect2D(
+                                        minOf(s.x, e.x),
+                                        minOf(s.y, e.y),
+                                        abs(e.x - s.x).coerceAtLeast(8f),
+                                        abs(e.y - s.y).coerceAtLeast(8f)
+                                    )
+                                    viewModel.select2DElementsInRect(rect)
+                                }
+                                dragStartCanvas = null
+                                dragCurrentCanvas = null
+                            }
+                            Tool2D.CROP -> {
+                                val s = dragStartCanvas
+                                val e = dragCurrentCanvas
+                                if (s != null && e != null) {
+                                    val cw = latestCanvasW
+                                    val ch = latestCanvasH
+                                    val rx = minOf(s.x, e.x).coerceIn(0f, (cw - 16f).coerceAtLeast(0f))
+                                    val ry = minOf(s.y, e.y).coerceIn(0f, (ch - 16f).coerceAtLeast(0f))
+                                    val rw = abs(e.x - s.x).coerceIn(16f, (cw - rx).coerceAtLeast(16f))
+                                    val rh = abs(e.y - s.y).coerceIn(16f, (ch - ry).coerceAtLeast(16f))
+                                    viewModel.set2DCropRect(Rect2D(rx, ry, rw, rh))
+                                }
+                                dragStartCanvas = null
+                                dragCurrentCanvas = null
+                            }
+                            Tool2D.GRADIENT_FILL -> {
+                                val s = dragStartCanvas
+                                val e = dragCurrentCanvas
+                                if (s != null && e != null) {
+                                    viewModel.applyGradientFill2D(Point2D(s.x, s.y), Point2D(e.x, e.y))
+                                }
+                                dragStartCanvas = null
+                                dragCurrentCanvas = null
+                            }
+                            Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_STAR, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW -> {
+                                val s = dragStartCanvas
+                                val e = dragCurrentCanvas
+                                if (s != null && e != null) {
                                     val kind = when (latestTool) {
                                         Tool2D.SHAPE_CIRCLE -> ShapeKind2D.ELLIPSE
                                         Tool2D.SHAPE_TRIANGLE -> ShapeKind2D.TRIANGLE
                                         Tool2D.SHAPE_POLYGON -> ShapeKind2D.POLYGON
+                                        Tool2D.SHAPE_STAR -> ShapeKind2D.STAR
                                         Tool2D.SHAPE_LINE -> ShapeKind2D.LINE
                                         Tool2D.SHAPE_ARROW -> ShapeKind2D.ARROW
                                         else -> ShapeKind2D.RECTANGLE
                                     }
-                                    viewModel.add2DShape(kind, x, y, w, h)
+                                    if (kind == ShapeKind2D.LINE) {
+                                        viewModel.add2DShape(kind, s.x, s.y, e.x - s.x, e.y - s.y)
+                                    } else {
+                                        val x = minOf(s.x, e.x)
+                                        val y = minOf(s.y, e.y)
+                                        val w = abs(e.x - s.x).coerceAtLeast(48f)
+                                        val h = abs(e.y - s.y).coerceAtLeast(48f)
+                                        viewModel.add2DShape(kind, x, y, w, h)
+                                    }
                                 }
                                 dragStartCanvas = null
                                 dragCurrentCanvas = null
@@ -894,14 +1254,17 @@ private fun Canvas2DViewport(
                                 viewModel.finishInteractiveEdit2D()
                             }
                         }
+                        transformDragMode = 0
                     },
                     onDragCancel = {
                         viewModel.finishInteractiveEdit2D()
                         activeStrokePoints.clear()
+                        activeLassoPoints.clear()
                         activeStrokePath.rewind()
                         activeStrokeVersion = 0
                         dragStartCanvas = null
                         dragCurrentCanvas = null
+                        transformDragMode = 0
                     }
                 )
             }
@@ -941,7 +1304,6 @@ private fun Canvas2DViewport(
                     }
                 }
 
-                // Offscreen layer only when an eraser stroke is present so BlendMode.Clear reveals canvas cleanly without wasting fill-rate on normal frames
                 @Suppress("UNUSED_EXPRESSION")
                 imageCacheVersion
                 val curIdx = state2D.currentFrameIndex
@@ -951,9 +1313,9 @@ private fun Canvas2DViewport(
 
                 val hasActiveStroke = activeStrokeVersion > 0 && activeStrokePoints.size >= 2
                 val needsOffscreenLayer = (hasActiveStroke && ui2D.activeTool == Tool2D.ERASER) ||
-                    frameContainsEraserStroke(curFrame) ||
-                    frameContainsEraserStroke(prevFrame) ||
-                    frameContainsEraserStroke(nextFrame)
+                    frameRequiresLayerIsolation(curFrame) ||
+                    frameRequiresLayerIsolation(prevFrame) ||
+                    frameRequiresLayerIsolation(nextFrame)
 
                 if (needsOffscreenLayer) {
                     drawContext.canvas.saveLayer(
@@ -963,13 +1325,13 @@ private fun Canvas2DViewport(
                 }
                 try {
                     if (prevFrame != null) {
-                        draw2DFrame(prevFrame, left, top, baseScale, state2D.onionSkinOpacity * 0.45f, ui2D.selectedElementId, textMeasurer, pathCache, imageCache)
+                        draw2DFrame(prevFrame, left, top, cw, ch, baseScale, state2D.onionSkinOpacity * 0.45f, ui2D.selectedElementId, textMeasurer, pathCache, imageCache)
                     }
                     if (nextFrame != null) {
-                        draw2DFrame(nextFrame, left, top, baseScale, state2D.onionSkinOpacity * 0.35f, ui2D.selectedElementId, textMeasurer, pathCache, imageCache)
+                        draw2DFrame(nextFrame, left, top, cw, ch, baseScale, state2D.onionSkinOpacity * 0.35f, ui2D.selectedElementId, textMeasurer, pathCache, imageCache)
                     }
                     if (curFrame != null) {
-                        draw2DFrame(curFrame, left, top, baseScale, 1f, ui2D.selectedElementId, textMeasurer, pathCache, imageCache)
+                        draw2DFrame(curFrame, left, top, cw, ch, baseScale, 1f, ui2D.selectedElementId, textMeasurer, pathCache, imageCache)
                     }
 
                     // Live Active Stroke (O(1) incremental path in canvas space)
@@ -1022,19 +1384,82 @@ private fun Canvas2DViewport(
                 }
             }
 
-            // 3. Selection Outlines & Live Drag Preview (Unclipped so corner handles remain visible)
+            // 3. Selection Outlines, Transform Rotation Handle, Crop & Lasso Overlays
             state2D.frames.getOrNull(state2D.currentFrameIndex)?.let { cur ->
-                draw2DSelectionHandles(cur, left, top, baseScale, ui2D.selectedElementId, textMeasurer, pathCache)
+                draw2DSelectionHandles(
+                    frame = cur,
+                    left = left,
+                    top = top,
+                    scale = baseScale,
+                    selectedId = ui2D.selectedElementId,
+                    selectedIds = ui2D.selectedElementIds,
+                    showRotateHandle = ui2D.activeTool == Tool2D.TRANSFORM,
+                    textMeasurer = textMeasurer,
+                    pathCache = pathCache
+                )
+            }
+
+            ui2D.selectionRect?.let { sel ->
+                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                drawRect(
+                    color = Color(0xFF38BDF8),
+                    topLeft = Offset(left + sel.x * baseScale, top + sel.y * baseScale),
+                    size = Size(sel.width * baseScale, sel.height * baseScale),
+                    style = Stroke(width = 2f, pathEffect = dash)
+                )
+            }
+
+            val lassoToDraw = if (activeStrokeVersion >= 0 && activeLassoPoints.size >= 2) activeLassoPoints else ui2D.lassoPolygon
+            if (lassoToDraw.size >= 2) {
+                val lassoPath = pathCache.scratchPath.apply {
+                    rewind()
+                    moveTo(left + lassoToDraw.first().x * baseScale, top + lassoToDraw.first().y * baseScale)
+                    for (i in 1 until lassoToDraw.size) {
+                        lineTo(left + lassoToDraw[i].x * baseScale, top + lassoToDraw[i].y * baseScale)
+                    }
+                    if (activeLassoPoints.isEmpty() && lassoToDraw.size >= 3) close()
+                }
+                drawPath(
+                    path = lassoPath,
+                    color = Color(0xFF38BDF8),
+                    style = Stroke(width = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f))
+                )
+            }
+
+            if (ui2D.activeTool == Tool2D.CROP && ui2D.cropRect != null) {
+                val cr = ui2D.cropRect
+                val cx = left + cr.x * baseScale
+                val cy = top + cr.y * baseScale
+                val crW = cr.width * baseScale
+                val crH = cr.height * baseScale
+                drawRect(Color(0xFFF59E0B), Offset(cx, cy), Size(crW, crH), style = Stroke(2.5f))
+                listOf(
+                    Offset(cx, cy),
+                    Offset(cx + crW, cy),
+                    Offset(cx, cy + crH),
+                    Offset(cx + crW, cy + crH)
+                ).forEach { corner ->
+                    drawCircle(Color.White, 6f, corner)
+                    drawCircle(Color(0xFFF59E0B), 6f, corner, style = Stroke(2f))
+                }
             }
 
             val ds = dragStartCanvas
             val dc = dragCurrentCanvas
             if (ds != null && dc != null) {
-                val sx = left + minOf(ds.x, dc.x) * baseScale
-                val sy = top + minOf(ds.y, dc.y) * baseScale
-                val sw = abs(dc.x - ds.x) * baseScale
-                val sh = abs(dc.y - ds.y) * baseScale
-                drawRect(Color(0xFF38BDF8), Offset(sx, sy), Size(sw, sh), style = Stroke(2f))
+                if (ui2D.activeTool == Tool2D.GRADIENT_FILL) {
+                    val p0 = Offset(left + ds.x * baseScale, top + ds.y * baseScale)
+                    val p1 = Offset(left + dc.x * baseScale, top + dc.y * baseScale)
+                    drawLine(Color(0xFF38BDF8), p0, p1, strokeWidth = 2.5f)
+                    drawCircle(Color(0xFF38BDF8), 5f, p0)
+                    drawCircle(Color.White, 5f, p1)
+                } else {
+                    val sx = left + minOf(ds.x, dc.x) * baseScale
+                    val sy = top + minOf(ds.y, dc.y) * baseScale
+                    val sw = abs(dc.x - ds.x) * baseScale
+                    val sh = abs(dc.y - ds.y) * baseScale
+                    drawRect(Color(0xFF38BDF8), Offset(sx, sy), Size(sw, sh), style = Stroke(2f))
+                }
             }
 
             // Crisp Artboard Hairline Frame
@@ -1198,18 +1623,21 @@ private fun DrawScope.draw2DSelectionHandles(
     top: Float,
     scale: Float,
     selectedId: String?,
+    selectedIds: Set<String>,
+    showRotateHandle: Boolean,
     textMeasurer: TextMeasurer,
     pathCache: Cached2DPathPool
 ) {
-    if (selectedId == null) return
+    val activeSet = if (selectedIds.isNotEmpty()) selectedIds else setOfNotNull(selectedId)
+    if (activeSet.isEmpty()) return
     frame.layers.asReversed().forEach { layer ->
         if (!layer.isVisible) return@forEach
         layer.shapes.forEach { sh ->
-            if (sh.id == selectedId) {
-                val sx = left + sh.x * scale
-                val sy = top + sh.y * scale
-                val sw = sh.width * scale
-                val shPx = sh.height * scale
+            if (sh.id in activeSet) {
+                val sx = left + minOf(sh.x, sh.x + sh.width) * scale
+                val sy = top + minOf(sh.y, sh.y + sh.height) * scale
+                val sw = abs(sh.width) * scale
+                val shPx = abs(sh.height) * scale
                 drawRect(Color(0xFF38BDF8), Offset(sx - 4f, sy - 4f), Size(sw + 8f, shPx + 8f), style = Stroke(2f))
                 listOf(
                     Offset(sx - 4f, sy - 4f),
@@ -1220,10 +1648,17 @@ private fun DrawScope.draw2DSelectionHandles(
                     drawCircle(Color.White, 6f, h)
                     drawCircle(Color(0xFF38BDF8), 6f, h, style = Stroke(2f))
                 }
+                if (showRotateHandle && sh.id == selectedId) {
+                    val topMid = Offset(sx + sw * 0.5f, sy - 4f)
+                    val knob = Offset(sx + sw * 0.5f, sy - 32f)
+                    drawLine(Color(0xFF38BDF8), topMid, knob, 2f)
+                    drawCircle(Color.White, 6f, knob)
+                    drawCircle(Color(0xFF38BDF8), 6f, knob, style = Stroke(2f))
+                }
             }
         }
         layer.texts.forEach { tx ->
-            if (tx.id == selectedId) {
+            if (tx.id in activeSet) {
                 val measured = pathCache.elementTextLayout(tx, scale, 1f, textMeasurer)
                 val txPos = Offset(left + tx.x * scale, top + tx.y * scale)
                 drawRect(
@@ -1235,7 +1670,7 @@ private fun DrawScope.draw2DSelectionHandles(
             }
         }
         layer.images.forEach { img ->
-            if (img.id == selectedId) {
+            if (img.id in activeSet) {
                 val ix = left + img.x * scale
                 val iy = top + img.y * scale
                 val iw = img.width * scale
@@ -1250,15 +1685,23 @@ private fun DrawScope.draw2DSelectionHandles(
                     drawCircle(Color.White, 6f, h)
                     drawCircle(Color(0xFF38BDF8), 6f, h, style = Stroke(2f))
                 }
+                if (showRotateHandle && img.id == selectedId) {
+                    val topMid = Offset(ix + iw * 0.5f, iy - 4f)
+                    val knob = Offset(ix + iw * 0.5f, iy - 32f)
+                    drawLine(Color(0xFF38BDF8), topMid, knob, 2f)
+                    drawCircle(Color.White, 6f, knob)
+                    drawCircle(Color(0xFF38BDF8), 6f, knob, style = Stroke(2f))
+                }
             }
         }
     }
 }
 
-private fun frameContainsEraserStroke(frame: Frame2D?): Boolean {
+private fun frameRequiresLayerIsolation(frame: Frame2D?): Boolean {
     if (frame == null) return false
     for (layer in frame.layers) {
         if (!layer.isVisible) continue
+        if (layer.isClippingMask || layer.blendMode != BlendMode2D.NORMAL) return true
         for (st in layer.strokes) {
             if (st.isEraser && st.points.size >= 2) return true
         }
@@ -1331,23 +1774,30 @@ private class Cached2DPathPool {
         val clampedSp = (tx.fontSizeSp * scale).coerceAtLeast(8f)
         val qSp = (clampedSp * 4f).roundToInt()
         val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
-        val key = TextCacheKey(tx.id, tx.text.hashCode(), qSp, tx.bold, tx.colorArgb, alphaByte)
+        val key = TextCacheKey(tx.id, tx.text.hashCode() xor tx.align.ordinal, qSp, tx.bold, tx.colorArgb, alphaByte)
         elementTextLayouts[key]?.let { return it }
         if (elementTextLayouts.size >= 128) {
             elementTextLayouts.keys.firstOrNull()?.let { elementTextLayouts.remove(it) }
+        }
+        val composeAlign = when (tx.align) {
+            TextAlign2D.LEFT -> TextAlign.Left
+            TextAlign2D.CENTER -> TextAlign.Center
+            TextAlign2D.RIGHT -> TextAlign.Right
         }
         return textMeasurer.measure(
             text = tx.text,
             style = TextStyle(
                 color = Color(tx.colorArgb).copy(alpha = alpha),
                 fontSize = clampedSp.sp,
-                fontWeight = if (tx.bold) FontWeight.Bold else FontWeight.Normal
+                fontWeight = if (tx.bold) FontWeight.Bold else FontWeight.Normal,
+                textAlign = composeAlign,
+                lineHeight = (clampedSp * tx.lineSpacing.coerceIn(0.6f, 3f)).sp
             )
         ).also { elementTextLayouts[key] = it }
     }
 
     fun strokePath(stroke: Stroke2D): Path {
-        val sig = stroke.points.size * 31 + stroke.points.firstOrNull().hashCode()
+        val sig = stroke.points.size * 31 + stroke.points.firstOrNull().hashCode() + stroke.points.lastOrNull().hashCode()
         val existing = map[stroke.id]
         if (existing != null && existing.signature == sig) return existing.path
         val p = Path().apply {
@@ -1364,18 +1814,28 @@ private class Cached2DPathPool {
     }
 
     fun bezierPath(bp: BezierPath2D): Path {
-        val sig = bp.nodes.size * 37 + (if (bp.closed) 1 else 0)
+        val sig = bp.nodes.hashCode() * 37 + bp.nodeType.ordinal * 7 + (if (bp.closed) 1 else 0)
         val key = "bp_${bp.id}"
         val existing = map[key]
         if (existing != null && existing.signature == sig) return existing.path
         val p = Path().apply {
-            val first = bp.nodes.first()
+            val nodes = bp.nodes
+            val first = nodes.first()
             moveTo(first.x, first.y)
-            for (i in 1 until bp.nodes.size) {
-                val pt = bp.nodes[i]
-                lineTo(pt.x, pt.y)
+            if (bp.nodeType == BezierNodeType.SMOOTH && nodes.size >= 3) {
+                for (i in 1 until nodes.size - 1) {
+                    val c = nodes[i]
+                    val next = nodes[i + 1]
+                    quadraticTo(c.x, c.y, (c.x + next.x) * 0.5f, (c.y + next.y) * 0.5f)
+                }
+                lineTo(nodes.last().x, nodes.last().y)
+            } else {
+                for (i in 1 until nodes.size) {
+                    val pt = nodes[i]
+                    lineTo(pt.x, pt.y)
+                }
             }
-            if (bp.closed && bp.nodes.size >= 3) close()
+            if (bp.closed && nodes.size >= 3) close()
         }
         if (map.size > 256) map.remove(map.keys.first())
         map[key] = CachedEntry(sig, p)
@@ -1383,10 +1843,21 @@ private class Cached2DPathPool {
     }
 }
 
+private fun toComposeBlendMode(mode: BlendMode2D): BlendMode = when (mode) {
+    BlendMode2D.NORMAL -> BlendMode.SrcOver
+    BlendMode2D.MULTIPLY -> BlendMode.Multiply
+    BlendMode2D.SCREEN -> BlendMode.Screen
+    BlendMode2D.OVERLAY -> BlendMode.Overlay
+    BlendMode2D.DARKEN -> BlendMode.Darken
+    BlendMode2D.LIGHTEN -> BlendMode.Lighten
+}
+
 private fun DrawScope.draw2DFrame(
     frame: Frame2D,
     left: Float,
     top: Float,
+    artboardWidth: Float,
+    artboardHeight: Float,
     scale: Float,
     globalAlpha: Float,
     selectedId: String?,
@@ -1394,148 +1865,259 @@ private fun DrawScope.draw2DFrame(
     pathCache: Cached2DPathPool,
     imageCache: LruCache<String, ImageBitmap>
 ) {
-    frame.layers.asReversed().forEach { layer ->
-        if (!layer.isVisible) return@forEach
-        val a = (layer.opacity * globalAlpha).coerceIn(0f, 1f)
-
-        layer.images.forEach { img ->
-            val bmp = imageCache.get(img.filePath)
-            val ix = left + img.x * scale
-            val iy = top + img.y * scale
-            val iw = (img.width * scale).roundToInt().coerceAtLeast(1)
-            val ih = (img.height * scale).roundToInt().coerceAtLeast(1)
-            val imgAlpha = (img.opacity * a).coerceIn(0f, 1f)
-            if (bmp != null) {
-                withTransform({
-                    if (img.rotationDeg != 0f) {
-                        rotate(img.rotationDeg, pivot = Offset(ix + iw * 0.5f, iy + ih * 0.5f))
-                    }
-                }) {
-                    drawImage(
-                        image = bmp,
-                        srcOffset = IntOffset.Zero,
-                        srcSize = IntSize(bmp.width, bmp.height),
-                        dstOffset = IntOffset(ix.roundToInt(), iy.roundToInt()),
-                        dstSize = IntSize(iw, ih),
-                        alpha = imgAlpha
-                    )
-                }
-            }
+    val layers = frame.layers.asReversed()
+    val bounds = Rect(left, top, left + artboardWidth, top + artboardHeight)
+    var i = 0
+    while (i < layers.size) {
+        val base = layers[i]
+        if (!base.isVisible) {
+            i++
+            continue
+        }
+        val clipped = ArrayList<Layer2D>()
+        var j = i + 1
+        while (j < layers.size && layers[j].isClippingMask) {
+            if (layers[j].isVisible) clipped += layers[j]
+            j++
         }
 
-        layer.shapes.forEach { sh ->
-            val sx = left + sh.x * scale
-            val sy = top + sh.y * scale
-            val sw = sh.width * scale
-            val shPx = sh.height * scale
-            val fillCol = Color(sh.fillArgb).copy(alpha = (Color(sh.fillArgb).alpha * a).coerceIn(0f, 1f))
-            val strokeCol = Color(sh.strokeArgb).copy(alpha = (Color(sh.strokeArgb).alpha * a).coerceIn(0f, 1f))
+        if (clipped.isEmpty()) {
+            val useBlend = base.blendMode != BlendMode2D.NORMAL
+            if (useBlend) {
+                pathCache.layerPaint.alpha = 1f
+                pathCache.layerPaint.blendMode = toComposeBlendMode(base.blendMode)
+                drawContext.canvas.saveLayer(bounds, pathCache.layerPaint)
+                try {
+                    draw2DSingleLayer(base, left, top, scale, globalAlpha, textMeasurer, pathCache, imageCache)
+                } finally {
+                    drawContext.canvas.restore()
+                    pathCache.layerPaint.blendMode = BlendMode.SrcOver
+                }
+            } else {
+                draw2DSingleLayer(base, left, top, scale, globalAlpha, textMeasurer, pathCache, imageCache)
+            }
+        } else {
+            // Composite base layer and consecutive clipping-masked layers
+            pathCache.layerPaint.alpha = 1f
+            pathCache.layerPaint.blendMode = toComposeBlendMode(base.blendMode)
+            drawContext.canvas.saveLayer(bounds, pathCache.layerPaint)
+            try {
+                draw2DSingleLayer(base, left, top, scale, globalAlpha, textMeasurer, pathCache, imageCache)
+                clipped.forEach { maskLayer ->
+                    pathCache.layerPaint.alpha = 1f
+                    pathCache.layerPaint.blendMode = BlendMode.SrcAtop
+                    drawContext.canvas.saveLayer(bounds, pathCache.layerPaint)
+                    try {
+                        draw2DSingleLayer(maskLayer, left, top, scale, globalAlpha, textMeasurer, pathCache, imageCache)
+                    } finally {
+                        drawContext.canvas.restore()
+                    }
+                }
+            } finally {
+                drawContext.canvas.restore()
+                pathCache.layerPaint.blendMode = BlendMode.SrcOver
+            }
+        }
+        i = j
+    }
+}
 
+private fun DrawScope.draw2DSingleLayer(
+    layer: Layer2D,
+    left: Float,
+    top: Float,
+    scale: Float,
+    globalAlpha: Float,
+    textMeasurer: TextMeasurer,
+    pathCache: Cached2DPathPool,
+    imageCache: LruCache<String, ImageBitmap>
+) {
+    val a = (layer.opacity * globalAlpha).coerceIn(0f, 1f)
+
+    layer.images.forEach { img ->
+        val bmp = imageCache.get(img.filePath)
+        val ix = left + img.x * scale
+        val iy = top + img.y * scale
+        val iw = (img.width * scale).roundToInt().coerceAtLeast(1)
+        val ih = (img.height * scale).roundToInt().coerceAtLeast(1)
+        val imgAlpha = (img.opacity * a).coerceIn(0f, 1f)
+        if (bmp != null) {
+            withTransform({
+                if (img.rotationDeg != 0f) {
+                    rotate(img.rotationDeg, pivot = Offset(ix + iw * 0.5f, iy + ih * 0.5f))
+                }
+            }) {
+                drawImage(
+                    image = bmp,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(bmp.width, bmp.height),
+                    dstOffset = IntOffset(ix.roundToInt(), iy.roundToInt()),
+                    dstSize = IntSize(iw, ih),
+                    alpha = imgAlpha
+                )
+            }
+        }
+    }
+
+    layer.shapes.forEach { sh ->
+        val rawSx = left + minOf(sh.x, sh.x + sh.width) * scale
+        val rawSy = top + minOf(sh.y, sh.y + sh.height) * scale
+        val sw = abs(sh.width) * scale
+        val shPx = abs(sh.height) * scale
+        val cx = rawSx + sw * 0.5f
+        val cy = rawSy + shPx * 0.5f
+        val effAlpha = (sh.opacity * a).coerceIn(0f, 1f)
+        val fillCol = Color(sh.fillArgb).copy(alpha = (Color(sh.fillArgb).alpha * effAlpha).coerceIn(0f, 1f))
+        val strokeCol = Color(sh.strokeArgb).copy(alpha = (Color(sh.strokeArgb).alpha * effAlpha).coerceIn(0f, 1f))
+        val brush = if (sh.useGradient) {
+            val stopColors = sh.effectiveGradientStops().map { col ->
+                Color(col).copy(alpha = (Color(col).alpha * effAlpha).coerceIn(0f, 1f))
+            }
+            if (sh.gradientType == GradientType2D.RADIAL) {
+                Brush.radialGradient(stopColors, center = Offset(cx, cy), radius = (maxOf(sw, shPx) * 0.5f).coerceAtLeast(1f))
+            } else {
+                val rad = Math.toRadians(sh.gradientAngleDeg.toDouble())
+                val dx = (cos(rad) * sw * 0.5).toFloat()
+                val dy = (sin(rad) * shPx * 0.5).toFloat()
+                Brush.linearGradient(stopColors, Offset(cx - dx, cy - dy), Offset(cx + dx, cy + dy))
+            }
+        } else null
+
+        withTransform({
+            if (sh.rotationDeg != 0f && sh.kind != ShapeKind2D.LINE) {
+                rotate(sh.rotationDeg, pivot = Offset(cx, cy))
+            }
+        }) {
             when (sh.kind) {
                 ShapeKind2D.RECTANGLE -> {
-                    if (sh.useGradient) {
-                        val endCol = Color(sh.gradientEndArgb).copy(alpha = a)
-                        drawRoundRect(
-                            brush = Brush.linearGradient(listOf(fillCol, endCol), Offset(sx, sy), Offset(sx + sw, sy + shPx)),
-                            topLeft = Offset(sx, sy),
-                            size = Size(sw, shPx),
-                            cornerRadius = CornerRadius(sh.cornerRadius * scale)
-                        )
+                    if (brush != null) {
+                        drawRoundRect(brush, Offset(rawSx, rawSy), Size(sw, shPx), CornerRadius(sh.cornerRadius * scale))
                     } else if (sh.fillArgb != 0L) {
-                        drawRoundRect(fillCol, Offset(sx, sy), Size(sw, shPx), CornerRadius(sh.cornerRadius * scale))
+                        drawRoundRect(fillCol, Offset(rawSx, rawSy), Size(sw, shPx), CornerRadius(sh.cornerRadius * scale))
                     }
                     if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) {
-                        drawRoundRect(strokeCol, Offset(sx, sy), Size(sw, shPx), CornerRadius(sh.cornerRadius * scale), Stroke(sh.strokeWidth * scale))
+                        drawRoundRect(strokeCol, Offset(rawSx, rawSy), Size(sw, shPx), CornerRadius(sh.cornerRadius * scale), Stroke(sh.strokeWidth * scale))
                     }
                 }
                 ShapeKind2D.ELLIPSE -> {
-                    if (sh.fillArgb != 0L) drawOval(fillCol, Offset(sx, sy), Size(sw, shPx))
-                    if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) drawOval(strokeCol, Offset(sx, sy), Size(sw, shPx), style = Stroke(sh.strokeWidth * scale))
+                    if (brush != null) drawOval(brush, Offset(rawSx, rawSy), Size(sw, shPx))
+                    else if (sh.fillArgb != 0L) drawOval(fillCol, Offset(rawSx, rawSy), Size(sw, shPx))
+                    if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) drawOval(strokeCol, Offset(rawSx, rawSy), Size(sw, shPx), style = Stroke(sh.strokeWidth * scale))
                 }
                 ShapeKind2D.TRIANGLE -> {
                     val path = pathCache.scratchPath.apply {
                         rewind()
-                        moveTo(sx + sw / 2f, sy)
-                        lineTo(sx + sw, sy + shPx)
-                        lineTo(sx, sy + shPx)
+                        moveTo(rawSx + sw / 2f, rawSy)
+                        lineTo(rawSx + sw, rawSy + shPx)
+                        lineTo(rawSx, rawSy + shPx)
                         close()
                     }
-                    if (sh.fillArgb != 0L) drawPath(path, fillCol)
+                    if (brush != null) drawPath(path, brush) else if (sh.fillArgb != 0L) drawPath(path, fillCol)
                     if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) drawPath(path, strokeCol, style = Stroke(sh.strokeWidth * scale))
                 }
                 ShapeKind2D.POLYGON -> {
                     val path = pathCache.scratchPath.apply {
                         rewind()
-                        val cx = sx + sw / 2f; val cy = sy + shPx / 2f
                         val rx = sw / 2f; val ry = shPx / 2f
                         val sides = sh.sides.coerceIn(3, 12)
-                        for (i in 0 until sides) {
-                            val ang = (2.0 * Math.PI * i / sides - Math.PI / 2.0).toFloat()
+                        for (idx in 0 until sides) {
+                            val ang = (2.0 * Math.PI * idx / sides - Math.PI / 2.0).toFloat()
                             val px = cx + rx * cos(ang)
                             val py = cy + ry * sin(ang)
-                            if (i == 0) moveTo(px, py) else lineTo(px, py)
+                            if (idx == 0) moveTo(px, py) else lineTo(px, py)
                         }
                         close()
                     }
-                    if (sh.fillArgb != 0L) drawPath(path, fillCol)
+                    if (brush != null) drawPath(path, brush) else if (sh.fillArgb != 0L) drawPath(path, fillCol)
+                    if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) drawPath(path, strokeCol, style = Stroke(sh.strokeWidth * scale))
+                }
+                ShapeKind2D.STAR -> {
+                    val path = pathCache.scratchPath.apply {
+                        rewind()
+                        val rx = sw / 2f; val ry = shPx / 2f
+                        val pts = sh.sides.coerceIn(3, 12)
+                        val total = pts * 2
+                        val inner = sh.innerRadiusRatio.coerceIn(0.15f, 0.85f)
+                        for (idx in 0 until total) {
+                            val rScale = if (idx % 2 == 0) 1f else inner
+                            val ang = (2.0 * Math.PI * idx / total - Math.PI / 2.0).toFloat()
+                            val px = cx + rx * rScale * cos(ang)
+                            val py = cy + ry * rScale * sin(ang)
+                            if (idx == 0) moveTo(px, py) else lineTo(px, py)
+                        }
+                        close()
+                    }
+                    if (brush != null) drawPath(path, brush) else if (sh.fillArgb != 0L) drawPath(path, fillCol)
                     if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) drawPath(path, strokeCol, style = Stroke(sh.strokeWidth * scale))
                 }
                 ShapeKind2D.LINE -> {
-                    drawLine(fillCol, Offset(sx, sy), Offset(sx + sw, sy + shPx), (sh.strokeWidth.coerceAtLeast(3f)) * scale)
+                    val lineCol = if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) strokeCol else fillCol
+                    drawLine(lineCol, Offset(left + sh.x * scale, top + sh.y * scale), Offset(left + (sh.x + sh.width) * scale, top + (sh.y + sh.height) * scale), (sh.strokeWidth.coerceAtLeast(3f)) * scale)
                 }
                 ShapeKind2D.ARROW -> {
-                    val midY = sy + shPx / 2f
-                    drawLine(fillCol, Offset(sx, midY), Offset(sx + sw * 0.85f, midY), (sh.strokeWidth.coerceAtLeast(4f)) * scale)
+                    val arrowCol = if (sh.fillArgb != 0L) fillCol else strokeCol
+                    val midY = rawSy + shPx / 2f
+                    drawLine(arrowCol, Offset(rawSx, midY), Offset(rawSx + sw * 0.85f, midY), (sh.strokeWidth.coerceAtLeast(4f)) * scale)
                     val head = pathCache.scratchPath.apply {
                         rewind()
-                        moveTo(sx + sw, midY)
-                        lineTo(sx + sw * 0.72f, sy)
-                        lineTo(sx + sw * 0.72f, sy + shPx)
+                        moveTo(rawSx + sw, midY)
+                        lineTo(rawSx + sw * 0.72f, rawSy)
+                        lineTo(rawSx + sw * 0.72f, rawSy + shPx)
                         close()
                     }
-                    drawPath(head, fillCol)
+                    drawPath(head, arrowCol)
                 }
             }
         }
+    }
 
-        if (layer.strokes.isNotEmpty() || layer.paths.isNotEmpty()) {
-            withTransform({
-                translate(left, top)
-                scale(scale, scale, Offset.Zero)
-            }) {
-                layer.strokes.forEach { st ->
-                    if (st.points.size >= 2) {
-                        val col = if (st.isEraser) Color.Black else Color(st.colorArgb).copy(alpha = (st.opacity * a).coerceIn(0f, 1f))
-                        drawPath(
-                            path = pathCache.strokePath(st),
-                            color = col,
-                            style = Stroke(width = st.width, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                            blendMode = if (st.isEraser) BlendMode.Clear else BlendMode.SrcOver
-                        )
-                    }
-                }
-                layer.paths.forEach { bp ->
-                    if (bp.nodes.isNotEmpty()) {
-                        drawPath(
-                            path = pathCache.bezierPath(bp),
-                            color = Color(bp.strokeArgb).copy(alpha = a),
-                            style = Stroke(bp.strokeWidth)
-                        )
-                    }
+    if (layer.strokes.isNotEmpty() || layer.paths.isNotEmpty()) {
+        withTransform({
+            translate(left, top)
+            scale(scale, scale, Offset.Zero)
+        }) {
+            layer.strokes.forEach { st ->
+                if (st.points.size >= 2) {
+                    val col = if (st.isEraser) Color.Black else Color(st.colorArgb).copy(alpha = (st.opacity * a).coerceIn(0f, 1f))
+                    drawPath(
+                        path = pathCache.strokePath(st),
+                        color = col,
+                        style = Stroke(width = st.width, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        blendMode = if (st.isEraser) BlendMode.Clear else BlendMode.SrcOver
+                    )
                 }
             }
             layer.paths.forEach { bp ->
-                bp.nodes.forEach { n ->
-                    val pt = Offset(left + n.x * scale, top + n.y * scale)
-                    drawCircle(Color.White, 5f, pt)
-                    drawCircle(Color(0xFF38BDF8), 5f, pt, style = Stroke(1.5f))
+                if (bp.nodes.isNotEmpty()) {
+                    val p = pathCache.bezierPath(bp)
+                    bp.fillArgb?.let { f ->
+                        drawPath(path = p, color = Color(f).copy(alpha = (Color(f).alpha * a).coerceIn(0f, 1f)))
+                    }
+                    drawPath(
+                        path = p,
+                        color = Color(bp.strokeArgb).copy(alpha = a),
+                        style = Stroke(bp.strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
                 }
             }
         }
+        layer.paths.forEach { bp ->
+            bp.nodes.forEach { n ->
+                val pt = Offset(left + n.x * scale, top + n.y * scale)
+                drawCircle(Color.White, 5f, pt)
+                drawCircle(Color(0xFF38BDF8), 5f, pt, style = Stroke(1.5f))
+            }
+        }
+    }
 
-        layer.texts.forEach { tx ->
-            val measured = pathCache.elementTextLayout(tx, scale, a, textMeasurer)
-            val txPos = Offset(left + tx.x * scale, top + tx.y * scale)
+    layer.texts.forEach { tx ->
+        val measured = pathCache.elementTextLayout(tx, scale, a, textMeasurer)
+        val txPos = Offset(left + tx.x * scale, top + tx.y * scale)
+        withTransform({
+            if (tx.rotationDeg != 0f) {
+                rotate(tx.rotationDeg, pivot = txPos)
+            }
+        }) {
             drawText(measured, topLeft = txPos)
         }
     }

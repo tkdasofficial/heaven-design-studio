@@ -20,6 +20,7 @@ enum class Tool2D(
     TRANSFORM("Transform", ToolGroup2D.SELECTION),
     RECT_SELECT("Rect Select", ToolGroup2D.SELECTION),
     LASSO_SELECT("Lasso Select", ToolGroup2D.SELECTION),
+    MAGIC_WAND("Magic Wand", ToolGroup2D.SELECTION),
 
     // Drawing
     PENCIL("Pencil", ToolGroup2D.DRAWING),
@@ -33,6 +34,7 @@ enum class Tool2D(
     SHAPE_RECT("Rectangle / Square", ToolGroup2D.SHAPES),
     SHAPE_TRIANGLE("Triangle", ToolGroup2D.SHAPES),
     SHAPE_POLYGON("Polygon", ToolGroup2D.SHAPES),
+    SHAPE_STAR("Star", ToolGroup2D.SHAPES),
     SHAPE_LINE("Line Shape", ToolGroup2D.SHAPES),
     SHAPE_ARROW("Arrow", ToolGroup2D.SHAPES),
 
@@ -83,6 +85,11 @@ enum class BezierNodeType(val label: String) {
 
 data class Point2D(val x: Float, val y: Float)
 
+data class Rect2D(val x: Float, val y: Float, val width: Float, val height: Float) {
+    val right: Float get() = x + width
+    val bottom: Float get() = y + height
+}
+
 data class Stroke2D(
     val id: String,
     val points: List<Point2D>,
@@ -98,6 +105,7 @@ enum class ShapeKind2D(val label: String) {
     ELLIPSE("Circle / Ellipse"),
     TRIANGLE("Triangle"),
     POLYGON("Polygon"),
+    STAR("Star"),
     LINE("Line"),
     ARROW("Arrow")
 }
@@ -119,8 +127,13 @@ data class ShapeElement2D(
     val useGradient: Boolean = false,
     val gradientEndArgb: Long = 0xFF818CF8,
     val gradientType: GradientType2D = GradientType2D.LINEAR,
-    val gradientAngleDeg: Float = 45f
-)
+    val gradientAngleDeg: Float = 45f,
+    val innerRadiusRatio: Float = 0.45f,
+    val gradientStopsArgb: List<Long> = emptyList()
+) {
+    fun effectiveGradientStops(): List<Long> =
+        if (gradientStopsArgb.size >= 2) gradientStopsArgb else listOf(fillArgb, gradientEndArgb)
+}
 
 data class TextElement2D(
     val id: String,
@@ -192,10 +205,13 @@ data class ToolSettings2D(
     val strokeWidth: Float = 4f,
     val aspectLock: Boolean = false,
     val polygonSides: Int = 6,
+    val starInnerRatio: Float = 0.45f,
     val feather: Float = 0f,
     val expandContract: Float = 0f,
+    val magicWandTolerance: Float = 32f,
     val gradientType: GradientType2D = GradientType2D.LINEAR,
     val gradientAngleDeg: Float = 45f,
+    val gradientStopsArgb: List<Long> = listOf(0xFF38BDF8L, 0xFF818CF8L),
     val bezierNodeType: BezierNodeType = BezierNodeType.SMOOTH,
     val closeBezierPath: Boolean = false,
     val textFontFamily: String = "Inter",

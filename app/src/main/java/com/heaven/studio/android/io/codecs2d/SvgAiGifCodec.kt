@@ -138,30 +138,94 @@ object SvgAiGifCodec {
         val w = doc.canvas2D.widthPx.coerceAtLeast(16)
         val h = doc.canvas2D.heightPx.coerceAtLeast(16)
         val frame = doc.state2D.frames.getOrNull(doc.state2D.currentFrameIndex) ?: doc.state2D.frames.firstOrNull()
-        val layers = frame?.layers.orEmpty().let { all ->
+        val layers = frame?.layers.orEmpty().asReversed().let { all ->
             if (options.activeLayerOnly) all.filter { it.id == doc.state2D.activeLayerId } else all
         }
-        val sb = StringBuilder(2048)
-        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        sb.appendLine("""<svg xmlns="http://www.w3.org/2000/svg" width="$w" height="$h" viewBox="0 0 $w $h">""")
+        val defs = StringBuilder()
+        var gradCount = 0
+        val body = StringBuilder(2048)
+
         if (!options.transparentBackground) {
-            sb.appendLine("""  <rect width="$w" height="$h" fill="${argbToHex(options.backgroundArgb)}" />""")
+            body.appendLine("""  <rect width="$w" height="$h" fill="${argbToHex(options.backgroundArgb)}" />""")
         }
         layers.filter { it.isVisible }.forEach { layer ->
-            sb.appendLine("""  <g id="${escapeXml(layer.name)}" opacity="${layer.opacity}">""")
+            val blendStyle = when (layer.blendMode) {
+                BlendMode2D.NORMAL -> ""
+                else -> """ style="mix-blend-mode:${layer.blendMode.name.lowercase()}""""
+            }
+            body.appendLine("""  <g id="${escapeXml(layer.name)}" opacity="${layer.opacity}"$blendStyle>""")
             layer.shapes.forEach { sh ->
-                val fill = argbToHex(sh.fillArgb); val stroke = argbToHex(sh.strokeArgb)
-                when (sh.kind) {
-                    ShapeKind2D.RECTANGLE -> sb.appendLine(String.format(Locale.US, """    <rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%.2f" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f" />""", sh.x, sh.y, sh.width, sh.height, sh.cornerRadius, fill, stroke, sh.strokeWidth, sh.opacity))
-                    ShapeKind2D.ELLIPSE -> sb.appendLine(String.format(Locale.US, """    <ellipse cx="%.2f" cy="%.2f" rx="%.2f" ry="%.2f" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f" />""", sh.x + sh.width / 2f, sh.y + sh.height / 2f, sh.width / 2f, sh.height / 2f, fill, stroke, sh.strokeWidth, sh.opacity))
-                    ShapeKind2D.TRIANGLE -> {
-                        val pts = String.format(Locale.US, "%.2f,%.2f %.2f,%.2f %.2f,%.2f", sh.x + sh.width / 2f, sh.y, sh.x + sh.width, sh.y + sh.height, sh.x, sh.y + sh.height)
-                        sb.appendLine("""    <polygon points="$pts" fill="$fill" stroke="$stroke" stroke-width="${sh.strokeWidth}" opacity="${sh.opacity}" />""")
+                val sx = kotlin.math.min(sh.x, sh.x + sh.width)
+                val sy = kotlin.math.min(sh.y, sh.y + sh.height)
+                val sw = abs(sh.width).coerceAtLeast(1f)
+                val shPx = abs(sh.height).coerceAtLeast(1f)
+                val cx = sx + sw * 0.5f
+                val cy = sy + shPx * 0.5f
+                val transformAttr = if (sh.rotationDeg != 0f && sh.kind != ShapeKind2D.LINE) {
+                    String.format(Locale.US, """ transform="rotate(%.2f %.2f %.2f)"""", sh.rotationDeg, cx, cy)
+                } else ""
+                val fillAttr = if (sh.useGradient) {
+                    val gid = "grad_${++gradCount}"
+                    val stops = sh.effectiveGradientStops()
+                    if (sh.gradientType == GradientType2D.RADIAL) {
+                        defs.appendLine("""    <radialGradient id="$gid" cx="50%" cy="50%" r="50%">""")
+                    } else {
+                        val rad = Math.toRadians(sh.gradientAngleDeg.toDouble())
+                        val x1 = (50.0 - 50.0 * kotlin.math.cos(rad)).coerceIn(0.0, 100.0)
+                        val y1 = (50.0 - 50.0 * kotlin.math.sin(rad)).coerceIn(0.0, 100.0)
+                        val x2 = (50.0 + 50.0 * kotlin.math.cos(rad)).coerceIn(0.0, 100.0)
+                        val y2 = (50.0 + 50.0 * kotlin.math.sin(rad)).coerceIn(0.0, 100.0)
+                        defs.appendLine(String.format(Locale.US, """    <linearGradient id="$gid" x1="%.1f%%" y1="%.1f%%" x2="%.1f%%" y2="%.1f%%">""", x1, y1, x2, y2))
                     }
-                    ShapeKind2D.LINE, ShapeKind2D.ARROW -> sb.appendLine(String.format(Locale.US, """    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="%.2f" opacity="%.2f" />""", sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, stroke, sh.strokeWidth, sh.opacity))
+                    stops.forEachIndexed { idx, col ->
+                        val offsetPct = if (stops.size <= 1) 0f else (idx.toFloat() / (stops.size - 1)) * 100f
+                        defs.appendLine(String.format(Locale.US, """      <stop offset="%.1f%%" stop-color="%s" />""", offsetPct, argbToHex(col)))
+                    }
+                    defs.appendLine(if (sh.gradientType == GradientType2D.RADIAL) "    </radialGradient>" else "    </linearGradient>")
+                    "url(#$gid)"
+                } else if (sh.fillArgb != 0L) argbToHex(sh.fillArgb) else "none"
+                val strokeAttr = if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) argbToHex(sh.strokeArgb) else "none"
+
+                when (sh.kind) {
+                    ShapeKind2D.RECTANGLE -> body.appendLine(String.format(Locale.US, """    <rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%.2f" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f"%s />""", sx, sy, sw, shPx, sh.cornerRadius, fillAttr, strokeAttr, sh.strokeWidth, sh.opacity, transformAttr))
+                    ShapeKind2D.ELLIPSE -> body.appendLine(String.format(Locale.US, """    <ellipse cx="%.2f" cy="%.2f" rx="%.2f" ry="%.2f" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f"%s />""", cx, cy, sw / 2f, shPx / 2f, fillAttr, strokeAttr, sh.strokeWidth, sh.opacity, transformAttr))
+                    ShapeKind2D.TRIANGLE -> {
+                        val pts = String.format(Locale.US, "%.2f,%.2f %.2f,%.2f %.2f,%.2f", cx, sy, sx + sw, sy + shPx, sx, sy + shPx)
+                        body.appendLine(String.format(Locale.US, """    <polygon points="%s" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f"%s />""", pts, fillAttr, strokeAttr, sh.strokeWidth, sh.opacity, transformAttr))
+                    }
                     ShapeKind2D.POLYGON -> {
-                        val pts = String.format(Locale.US, "%.2f,%.2f %.2f,%.2f %.2f,%.2f %.2f,%.2f", sh.x + sh.width * 0.5f, sh.y, sh.x + sh.width, sh.y + sh.height * 0.5f, sh.x + sh.width * 0.5f, sh.y + sh.height, sh.x, sh.y + sh.height * 0.5f)
-                        sb.appendLine("""    <polygon points="$pts" fill="$fill" stroke="$stroke" stroke-width="${sh.strokeWidth}" />""")
+                        val sides = sh.sides.coerceIn(3, 12)
+                        val rx = sw * 0.5f; val ry = shPx * 0.5f
+                        val pts = (0 until sides).joinToString(" ") { i ->
+                            val ang = 2.0 * Math.PI * i / sides - Math.PI / 2.0
+                            String.format(Locale.US, "%.2f,%.2f", cx + rx * kotlin.math.cos(ang), cy + ry * kotlin.math.sin(ang))
+                        }
+                        body.appendLine(String.format(Locale.US, """    <polygon points="%s" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f"%s />""", pts, fillAttr, strokeAttr, sh.strokeWidth, sh.opacity, transformAttr))
+                    }
+                    ShapeKind2D.STAR -> {
+                        val points = sh.sides.coerceIn(3, 12)
+                        val total = points * 2
+                        val inner = sh.innerRadiusRatio.coerceIn(0.15f, 0.85f)
+                        val rx = sw * 0.5f; val ry = shPx * 0.5f
+                        val pts = (0 until total).joinToString(" ") { i ->
+                            val scaleR = if (i % 2 == 0) 1f else inner
+                            val ang = 2.0 * Math.PI * i / total - Math.PI / 2.0
+                            String.format(Locale.US, "%.2f,%.2f", cx + rx * scaleR * kotlin.math.cos(ang), cy + ry * scaleR * kotlin.math.sin(ang))
+                        }
+                        body.appendLine(String.format(Locale.US, """    <polygon points="%s" fill="%s" stroke="%s" stroke-width="%.2f" opacity="%.2f"%s />""", pts, fillAttr, strokeAttr, sh.strokeWidth, sh.opacity, transformAttr))
+                    }
+                    ShapeKind2D.LINE -> {
+                        val lineStroke = if (sh.strokeArgb != 0L && sh.strokeWidth > 0f) argbToHex(sh.strokeArgb) else argbToHex(sh.fillArgb)
+                        body.appendLine(String.format(Locale.US, """    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="%.2f" opacity="%.2f" />""", sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, lineStroke, sh.strokeWidth.coerceAtLeast(3f), sh.opacity))
+                    }
+                    ShapeKind2D.ARROW -> {
+                        val arrowCol = if (sh.fillArgb != 0L) argbToHex(sh.fillArgb) else argbToHex(sh.strokeArgb)
+                        val midY = sy + shPx * 0.5f
+                        val headPts = String.format(Locale.US, "%.2f,%.2f %.2f,%.2f %.2f,%.2f", sx + sw, midY, sx + sw * 0.72f, sy, sx + sw * 0.72f, sy + shPx)
+                        body.appendLine("""    <g opacity="${sh.opacity}"$transformAttr>""")
+                        body.appendLine(String.format(Locale.US, """      <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="%.2f" stroke-linecap="round" />""", sx, midY, sx + sw * 0.82f, midY, arrowCol, sh.strokeWidth.coerceAtLeast(4f)))
+                        body.appendLine("""      <polygon points="$headPts" fill="$arrowCol" />""")
+                        body.appendLine("    </g>")
                     }
                 }
             }
@@ -169,18 +233,34 @@ object SvgAiGifCodec {
                 if (bp.nodes.isNotEmpty()) {
                     val d = bp.nodes.mapIndexed { idx, p -> if (idx == 0) "M ${p.x} ${p.y}" else "L ${p.x} ${p.y}" }.joinToString(" ") + if (bp.closed) " Z" else ""
                     val fill = bp.fillArgb?.let { argbToHex(it) } ?: "none"
-                    sb.appendLine("""    <path d="$d" fill="$fill" stroke="${argbToHex(bp.strokeArgb)}" stroke-width="${bp.strokeWidth}" />""")
+                    body.appendLine("""    <path d="$d" fill="$fill" stroke="${argbToHex(bp.strokeArgb)}" stroke-width="${bp.strokeWidth}" />""")
                 }
             }
             layer.strokes.filter { !it.isEraser && it.points.isNotEmpty() }.forEach { st ->
                 val d = st.points.mapIndexed { idx, p -> if (idx == 0) "M ${p.x} ${p.y}" else "L ${p.x} ${p.y}" }.joinToString(" ")
-                sb.appendLine("""    <path d="$d" fill="none" stroke="${argbToHex(st.colorArgb)}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round" opacity="${st.opacity}" />""")
+                body.appendLine("""    <path d="$d" fill="none" stroke="${argbToHex(st.colorArgb)}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round" opacity="${st.opacity}" />""")
             }
             layer.texts.forEach { tx ->
-                sb.appendLine("""    <text x="${tx.x}" y="${tx.y}" font-size="${tx.fontSizeSp}" fill="${argbToHex(tx.colorArgb)}">${escapeXml(tx.text)}</text>""")
+                val weight = if (tx.bold) "bold" else "normal"
+                val anchor = when (tx.align) {
+                    TextAlign2D.LEFT -> "start"
+                    TextAlign2D.CENTER -> "middle"
+                    TextAlign2D.RIGHT -> "end"
+                }
+                val tr = if (tx.rotationDeg != 0f) String.format(Locale.US, """ transform="rotate(%.2f %.2f %.2f)"""", tx.rotationDeg, tx.x, tx.y) else ""
+                body.appendLine("""    <text x="${tx.x}" y="${tx.y + tx.fontSizeSp * 0.85f}" font-size="${tx.fontSizeSp}" font-weight="$weight" text-anchor="$anchor" fill="${argbToHex(tx.colorArgb)}"$tr>${escapeXml(tx.text)}</text>""")
             }
-            sb.appendLine("  </g>")
+            body.appendLine("  </g>")
         }
+        val sb = StringBuilder(defs.length + body.length + 256)
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        sb.appendLine("""<svg xmlns="http://www.w3.org/2000/svg" width="$w" height="$h" viewBox="0 0 $w $h">""")
+        if (defs.isNotEmpty()) {
+            sb.appendLine("  <defs>")
+            sb.append(defs)
+            sb.appendLine("  </defs>")
+        }
+        sb.append(body)
         sb.appendLine("</svg>")
         return sb.toString().toByteArray(Charsets.UTF_8)
     }

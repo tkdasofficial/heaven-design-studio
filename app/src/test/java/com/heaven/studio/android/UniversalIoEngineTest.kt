@@ -1,7 +1,12 @@
 package com.heaven.studio.android
 
+import com.heaven.studio.android.data.local.ExportFormatsCatalog
 import com.heaven.studio.android.data.local.ProjectJsonCodec
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
+import com.heaven.studio.android.engine3d.animation.InterpolationEngine
+import com.heaven.studio.android.engine3d.animation.Quat4
+import com.heaven.studio.android.engine3d.textures.PngEncoderPure
 import com.heaven.studio.android.io.*
 import com.heaven.studio.android.io.codecs2d.RasterHdrPsdCodec
 import com.heaven.studio.android.io.codecs2d.SvgAiGifCodec
@@ -386,4 +391,440 @@ class UniversalIoEngineTest {
         val job = manager.jobs.value.first { it.jobId == id }
         assertEquals(IoJobState.CANCELLED, job.state)
     }
+
+    private fun richRiggedTexturedScene3D(): UniversalScene3D {
+        val pngBytes = PngEncoderPure.encodeArgbToPng(
+            2,
+            2,
+            intArrayOf(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 0xFF0000FF.toInt(), 0xFFFFFFFF.toInt())
+        )
+        val tex = UniversalTexture(
+            id = "tex_hero_diff",
+            name = "hero_diffuse.png",
+            mimeType = "image/png",
+            width = 2,
+            height = 2,
+            encodedBytes = pngBytes
+        )
+        val mat = UniversalMaterial(
+            id = "mat_hero",
+            name = "HeroPbrMat",
+            baseColorRgba = floatArrayOf(0.85f, 0.45f, 0.25f, 1.0f),
+            metallic = 0.65f,
+            roughness = 0.35f,
+            emissionRgb = floatArrayOf(0.1f, 0.2f, 0.3f),
+            clearcoat = 0.5f,
+            ior = 1.45f,
+            baseColorTextureId = "tex_hero_diff"
+        )
+        val mesh = UniversalMesh(
+            id = "mesh_hero",
+            name = "HeroBody",
+            positions = floatArrayOf(
+                0f, 0f, 0f,
+                1f, 0f, 0f,
+                0f, 1f, 0f
+            ),
+            normals = floatArrayOf(
+                0f, 0f, 1f,
+                0f, 0f, 1f,
+                0f, 0f, 1f
+            ),
+            uvs = floatArrayOf(
+                0f, 0f,
+                1f, 0f,
+                0f, 1f
+            ),
+            indices = intArrayOf(0, 1, 2),
+            materialIndex = 0,
+            jointIndices = intArrayOf(
+                0, 0, 0, 0,
+                1, 0, 0, 0,
+                1, 0, 0, 0
+            ),
+            jointWeights = floatArrayOf(
+                1f, 0f, 0f, 0f,
+                0.5f, 0.5f, 0f, 0f,
+                0f, 1f, 0f, 0f
+            )
+        )
+        val rootNode = UniversalNode3D(
+            id = "root_arm_node",
+            name = "RootGroup",
+            parentId = null,
+            translation = doubleArrayOf(1.5, 2.5, -0.5),
+            rotationEulerDeg = floatArrayOf(0f, 45f, 0f),
+            scale = doubleArrayOf(1.2, 1.2, 1.2)
+        )
+        val childMeshNode = UniversalNode3D(
+            id = "mesh_node_0",
+            name = "HeroMeshNode",
+            parentId = "root_arm_node",
+            meshIndices = listOf(0),
+            skinIndex = 0,
+            translation = doubleArrayOf(0.0, 0.5, 0.0)
+        )
+        val j0 = UniversalNode3D(
+            id = "joint_0",
+            name = "Hips",
+            parentId = null,
+            translation = doubleArrayOf(0.0, 0.0, 0.0),
+            extraAttributes = mapOf("isJoint" to "true")
+        )
+        val j1 = UniversalNode3D(
+            id = "joint_1",
+            name = "Spine",
+            parentId = "joint_0",
+            translation = doubleArrayOf(0.0, 1.0, 0.0),
+            extraAttributes = mapOf("isJoint" to "true")
+        )
+        val skin = UniversalSkin(
+            id = "skin_0",
+            name = "HeroRig",
+            jointNames = listOf("Hips", "Spine"),
+            parentJointIndices = listOf(-1, 0),
+            jointNodeIds = listOf("joint_0", "joint_1"),
+            inverseBindMatrices = floatArrayOf(
+                1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+                1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, -1f, 0f, 1f
+            )
+        )
+        val q0 = InterpolationEngine.eulerDegToQuat(0f, 0f, 0f)
+        val q1 = InterpolationEngine.eulerDegToQuat(0f, 90f, 0f)
+        val clip = UniversalAnimationClip(
+            id = "clip_walk",
+            name = "WalkCycle",
+            durationSec = 1.0f,
+            tracks = listOf(
+                UniversalKeyframeTrack(
+                    targetNodeId = "root_arm_node",
+                    property = "translation",
+                    timesSec = floatArrayOf(0f, 1f),
+                    values = floatArrayOf(1.5f, 2.5f, -0.5f, 3.5f, 2.5f, -0.5f),
+                    componentsPerSample = 3,
+                    interpolation = "LINEAR"
+                ),
+                UniversalKeyframeTrack(
+                    targetNodeId = "root_arm_node",
+                    property = "rotation",
+                    timesSec = floatArrayOf(0f, 1f),
+                    values = floatArrayOf(q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w),
+                    componentsPerSample = 4,
+                    interpolation = "STEP"
+                ),
+                UniversalKeyframeTrack(
+                    targetNodeId = "joint_1",
+                    property = "rotation",
+                    timesSec = floatArrayOf(0f, 1f),
+                    values = floatArrayOf(q0.x, q0.y, q0.z, q0.w, q1.x, q1.y, q1.z, q1.w),
+                    componentsPerSample = 4,
+                    interpolation = "LINEAR"
+                )
+            )
+        )
+        return UniversalScene3D(
+            sourceFormat = FileFormatId.HSTUDIO,
+            name = "RichHero",
+            meshes = listOf(mesh),
+            materials = listOf(mat),
+            textures = listOf(tex),
+            nodes = listOf(rootNode, childMeshNode, j0, j1),
+            skins = listOf(skin),
+            animations = listOf(clip)
+        )
+    }
+
+    @Test
+    fun `FBX ASCII round-trips materials companion textures hierarchy transforms rigging and animation curves`() {
+        val scene = richRiggedTexturedScene3D()
+        val out = Universal3DEngine.exportScene3D(scene, FileFormatId.FBX, "hero_fbx", ExportOptions3D())
+        assertTrue("FBX export should emit companion texture", out.companionFiles.keys.any { it.contains("textures/") })
+        val fbxText = String(out.primaryBytes, Charsets.UTF_8)
+        assertTrue(fbxText.contains("Material:"))
+        assertTrue(fbxText.contains("Texture:"))
+        assertTrue(fbxText.contains("AnimationCurveNode:"))
+        assertTrue(fbxText.contains("KeyAttrFlags:"))
+
+        val re = Universal3DEngine.importScene3D(
+            FileFormatId.FBX,
+            out.primaryBytes,
+            out.primaryFileName,
+            ImportOptions(siblingFiles = out.companionFiles, autoCenterAndScale3D = false)
+        )
+        assertEquals(1, re.meshes.size)
+        val m = re.meshes.first()
+        assertNotNull("FBX preserves normals", m.normals)
+        assertNotNull("FBX preserves UVs", m.uvs)
+        assertNotNull("FBX preserves skin weights", m.jointWeights)
+        assertTrue("FBX preserves material", re.materials.isNotEmpty())
+        assertEquals("HeroPbrMat", re.materials.first().name)
+        assertTrue("FBX preserves companion texture", re.textures.isNotEmpty())
+        assertTrue("FBX binds material to mesh", m.materialIndex == 0)
+        assertTrue("FBX preserves skin", re.skins.isNotEmpty())
+        assertTrue("FBX preserves parented node hierarchy", re.nodes.any { it.parentId != null })
+        assertTrue("FBX preserves animation tracks", re.animations.firstOrNull()?.tracks?.isNotEmpty() == true)
+        assertTrue(
+            "FBX preserves STEP keyframe interpolation flag",
+            re.animations.first().tracks.any { it.interpolation == "STEP" }
+        )
+
+        // Export with includeRigging = false strips skin & joints cleanly
+        val noRigOut = Universal3DEngine.exportScene3D(
+            scene,
+            FileFormatId.FBX,
+            "hero_norig",
+            ExportOptions3D(includeRigging = false)
+        )
+        val noRigRe = Universal3DEngine.importScene3D(
+            FileFormatId.FBX,
+            noRigOut.primaryBytes,
+            noRigOut.primaryFileName,
+            ImportOptions(siblingFiles = noRigOut.companionFiles)
+        )
+        assertTrue("includeRigging=false removes skins", noRigRe.skins.isEmpty())
+        assertNull("includeRigging=false removes jointWeights", noRigRe.meshes.first().jointWeights)
+    }
+
+    @Test
+    fun `FBX Binary parses geometry normals UVs and scopes metadata honestly`() {
+        // Construct a minimal valid Kaydara Binary FBX 7.4 node tree (13 + 12 = 25-byte node header layout)
+        fun writePropDoubleArray(buf: ByteArrayOutputStream, vals: DoubleArray) {
+            buf.write('d'.code)
+            val hdr = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            hdr.putInt(vals.size)
+            hdr.putInt(0) // encoding = uncompressed
+            hdr.putInt(vals.size * 8)
+            buf.write(hdr.array())
+            val data = ByteBuffer.allocate(vals.size * 8).order(ByteOrder.LITTLE_ENDIAN)
+            vals.forEach { data.putDouble(it) }
+            buf.write(data.array())
+        }
+        fun writePropIntArray(buf: ByteArrayOutputStream, vals: IntArray) {
+            buf.write('i'.code)
+            val hdr = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            hdr.putInt(vals.size)
+            hdr.putInt(0)
+            hdr.putInt(vals.size * 4)
+            buf.write(hdr.array())
+            val data = ByteBuffer.allocate(vals.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            vals.forEach { data.putInt(it) }
+            buf.write(data.array())
+        }
+        fun buildNode(name: String, propBytes: ByteArray, childrenBytes: ByteArray = ByteArray(0), startOffset: Int): ByteArray {
+            val nameBytes = name.toByteArray(Charsets.US_ASCII)
+            val totalSize = 13 + nameBytes.size + propBytes.size + childrenBytes.size
+            val endOffset = startOffset + totalSize
+            val out = ByteArrayOutputStream()
+            val hdr = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
+            hdr.putInt(endOffset)
+            hdr.putInt(if (propBytes.isNotEmpty()) 1 else 0)
+            hdr.putInt(propBytes.size)
+            hdr.put(nameBytes.size.toByte())
+            out.write(hdr.array())
+            out.write(nameBytes)
+            out.write(propBytes)
+            out.write(childrenBytes)
+            return out.toByteArray()
+        }
+
+        // Start after 27-byte FBX header
+        val baseOff = 27
+        val vProp = ByteArrayOutputStream().apply { writePropDoubleArray(this, doubleArrayOf(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)) }.toByteArray()
+        val iProp = ByteArrayOutputStream().apply { writePropIntArray(this, intArrayOf(0, 1, -3)) }.toByteArray()
+        val nProp = ByteArrayOutputStream().apply { writePropDoubleArray(this, doubleArrayOf(0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0)) }.toByteArray()
+
+        // Objects -> Geometry -> Vertices, PolygonVertexIndex, LayerElementNormal -> Normals
+        // Build bottom-up by first calculating children at cursor
+        val objHeaderSize = 13 + "Objects".length
+        val geomHeaderSize = 13 + "Geometry".length
+        var cur = baseOff + objHeaderSize + geomHeaderSize
+        val vNode = buildNode("Vertices", vProp, startOffset = cur); cur += vNode.size
+        val iNode = buildNode("PolygonVertexIndex", iProp, startOffset = cur); cur += iNode.size
+        val lenHdrSize = 13 + "LayerElementNormal".length
+        val nNode = buildNode("Normals", nProp, startOffset = cur + lenHdrSize); val lenChildren = nNode + ByteArray(13)
+        val lenNode = buildNode("LayerElementNormal", ByteArray(0), lenChildren, startOffset = cur); cur += lenNode.size
+        val geomChildren = vNode + iNode + lenNode + ByteArray(13)
+        val geomNode = buildNode("Geometry", ByteArray(0), geomChildren, startOffset = baseOff + objHeaderSize)
+        val objChildren = geomNode + ByteArray(13)
+        val objNode = buildNode("Objects", ByteArray(0), objChildren, startOffset = baseOff)
+
+        val fbxBin = ByteArrayOutputStream().apply {
+            write("Kaydara FBX Binary  \u0000".toByteArray(Charsets.US_ASCII))
+            write(0x1A); write(0x00)
+            val ver = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(7400).array()
+            write(ver)
+            write(objNode)
+            write(ByteArray(13)) // root sentinel
+        }.toByteArray()
+
+        val decoded = Universal3DEngine.importScene3D(FileFormatId.FBX, fbxBin, "binary_tri.fbx")
+        assertEquals(1, decoded.meshes.size)
+        assertEquals(3, decoded.meshes.first().vertexCount)
+        assertNotNull("Binary FBX extracts normals when present", decoded.meshes.first().normals)
+        assertTrue(decoded.metadata["variant"]?.contains("Binary") == true)
+        assertEquals("Geometry, Normals, UVs", decoded.metadata["binarySupportedFeatures"])
+    }
+
+    @Test
+    fun `COLLADA DAE round-trips images effects materials bindings normals hierarchy and animations`() {
+        val scene = richRiggedTexturedScene3D()
+        val out = Universal3DEngine.exportScene3D(scene, FileFormatId.DAE, "hero_dae", ExportOptions3D())
+        val xml = String(out.primaryBytes, Charsets.UTF_8)
+        assertTrue(xml.contains("<library_images>"))
+        assertTrue(xml.contains("<library_effects>"))
+        assertTrue(xml.contains("<library_materials>"))
+        assertTrue(xml.contains("<library_animations>"))
+        assertTrue(out.companionFiles.keys.any { it.contains("textures/") })
+
+        val re = Universal3DEngine.importScene3D(
+            FileFormatId.DAE,
+            out.primaryBytes,
+            out.primaryFileName,
+            ImportOptions(siblingFiles = out.companionFiles, autoCenterAndScale3D = false)
+        )
+        assertEquals(1, re.meshes.size)
+        val m = re.meshes.first()
+        assertNotNull("DAE preserves vertex normals", m.normals)
+        assertNotNull("DAE preserves UVs", m.uvs)
+        assertTrue("DAE preserves material", re.materials.isNotEmpty())
+        assertNotNull("DAE resolves diffuse texture", re.materials.first().baseColorTextureId)
+        assertTrue("DAE preserves companion texture", re.textures.isNotEmpty())
+        assertTrue("DAE preserves node hierarchy", re.nodes.any { it.parentId != null })
+        assertTrue("DAE preserves animation tracks", re.animations.firstOrNull()?.tracks?.isNotEmpty() == true)
+    }
+
+    @Test
+    fun `USDA and USDZ round-trip UsdPreviewSurface textures Xform hierarchy timeSamples and 64-byte ZIP alignment`() {
+        val scene = richRiggedTexturedScene3D()
+
+        // 1. USDA round-trip
+        val usdaOut = Universal3DEngine.exportScene3D(scene, FileFormatId.USDA, "hero_usd", ExportOptions3D())
+        val usdaText = String(usdaOut.primaryBytes, Charsets.UTF_8)
+        assertTrue(usdaText.contains("UsdPreviewSurface"))
+        assertTrue(usdaText.contains("UsdUVTexture"))
+        assertTrue(usdaText.contains("normal3f[] normals"))
+        assertTrue(usdaText.contains(".timeSamples"))
+        assertTrue(usdaText.contains("SkelAnimation"))
+        assertTrue(usdaOut.companionFiles.keys.any { it.contains("textures/") })
+
+        val reUsda = Universal3DEngine.importScene3D(
+            FileFormatId.USDA,
+            usdaOut.primaryBytes,
+            usdaOut.primaryFileName,
+            ImportOptions(siblingFiles = usdaOut.companionFiles, autoCenterAndScale3D = false)
+        )
+        assertEquals(1, reUsda.meshes.size)
+        val um = reUsda.meshes.first()
+        assertNotNull("USDA preserves normals", um.normals)
+        assertNotNull("USDA preserves UVs", um.uvs)
+        assertTrue("USDA preserves material", reUsda.materials.isNotEmpty())
+        assertNotNull("USDA binds material", um.materialIndex)
+        assertNotNull("USDA resolves diffuse texture", reUsda.materials.first().baseColorTextureId)
+        assertTrue("USDA preserves parent hierarchy", reUsda.nodes.any { it.parentId != null })
+        assertTrue("USDA preserves animation clips", reUsda.animations.firstOrNull()?.tracks?.isNotEmpty() == true)
+        assertTrue("USDA preserves skeleton skin", reUsda.skins.isNotEmpty())
+
+        // 2. USDZ packaging + 64-byte payload alignment check
+        val usdzOut = Universal3DEngine.exportScene3D(scene, FileFormatId.USDZ, "hero_ar", ExportOptions3D())
+        assertTrue("USDZ bundles everything inside archive", usdzOut.companionFiles.isEmpty())
+        val bytes = usdzOut.primaryBytes
+        var entryHeadersFound = 0
+        var idx = 0
+        while (idx + 30 <= bytes.size) {
+            // Local file header signature 0x04034b50 = PK\x03\x04
+            if (bytes[idx] == 0x50.toByte() && bytes[idx + 1] == 0x4B.toByte() &&
+                bytes[idx + 2] == 0x03.toByte() && bytes[idx + 3] == 0x04.toByte()
+            ) {
+                val method = (bytes[idx + 8].toInt() and 0xFF) or ((bytes[idx + 9].toInt() and 0xFF) shl 8)
+                assertEquals("USDZ entry must be STORED (uncompressed)", 0, method)
+                val compSize = ByteBuffer.wrap(bytes, idx + 18, 4).order(ByteOrder.LITTLE_ENDIAN).int
+                val nameLen = (bytes[idx + 26].toInt() and 0xFF) or ((bytes[idx + 27].toInt() and 0xFF) shl 8)
+                val extraLen = (bytes[idx + 28].toInt() and 0xFF) or ((bytes[idx + 29].toInt() and 0xFF) shl 8)
+                val payloadOffset = idx + 30 + nameLen + extraLen
+                assertEquals("USDZ entry payload at offset $payloadOffset must be 64-byte aligned", 0, payloadOffset % 64)
+                entryHeadersFound++
+                idx = payloadOffset + compSize
+            } else {
+                idx++
+            }
+        }
+        assertTrue("USDZ should contain at least 2 entries (.usda + texture)", entryHeadersFound >= 2)
+
+        val reUsdz = Universal3DEngine.importScene3D(FileFormatId.USDZ, usdzOut.primaryBytes, usdzOut.primaryFileName)
+        assertEquals(1, reUsdz.meshes.size)
+        assertTrue("USDZ preserves embedded textures", reUsdz.textures.isNotEmpty())
+        assertTrue("USDZ resolves materials", reUsdz.materials.isNotEmpty())
+    }
+
+    @Test
+    fun `3DS round-trips materials companion textures face material groups UVs and smooth normals`() {
+        val scene = richRiggedTexturedScene3D()
+        val out = Universal3DEngine.exportScene3D(scene, FileFormatId.FMT_3DS, "hero_3ds", ExportOptions3D())
+        assertTrue("3DS emits DOS-safe companion texture", out.companionFiles.isNotEmpty())
+
+        val re = Universal3DEngine.importScene3D(
+            FileFormatId.FMT_3DS,
+            out.primaryBytes,
+            out.primaryFileName,
+            ImportOptions(siblingFiles = out.companionFiles, autoCenterAndScale3D = false)
+        )
+        assertEquals(1, re.meshes.size)
+        val m = re.meshes.first()
+        assertNotNull("3DS generates vertex normals on import", m.normals)
+        assertNotNull("3DS preserves UVs", m.uvs)
+        assertEquals(0, m.materialIndex)
+        assertTrue("3DS preserves materials", re.materials.isNotEmpty())
+        assertTrue("3DS loads companion texture", re.textures.isNotEmpty())
+        val mat = re.materials.first()
+        assertEquals("HeroPbrMat", mat.name)
+        assertNotNull("3DS links texture to material", mat.baseColorTextureId)
+    }
+
+    @Test
+    fun `export catalog flags match codec capabilities and export filters apply axis and decimation`() {
+        // Honest inspect-only / unimplemented statuses
+        assertFalse(FileFormatId.STEP.canExport)
+        assertFalse(FileFormatId.IGES.canExport)
+        assertFalse(FileFormatId.BLEND.canExport)
+        assertFalse(FileFormatId.USDC.canExport)
+
+        val tgaSpec = ExportFormatsCatalog.allFormats.first { it.id == "tga" }
+        assertFalse("TGA export is not implemented and must not claim implemented", tgaSpec.isImplementedNow)
+        val stepSpec = ExportFormatsCatalog.allFormats.first { it.id == "step" }
+        assertFalse("STEP must remain inspection-only", stepSpec.isImplementedNow)
+        val x3dSpec = ExportFormatsCatalog.allFormats.first { it.id == "x3d" }
+        assertFalse("X3D does not write materials and must not advertise materials", x3dSpec.supportsMaterials)
+        val fbxSpec = ExportFormatsCatalog.allFormats.first { it.id == "fbx" }
+        assertTrue(fbxSpec.supportsMaterials && fbxSpec.supportsTextures && fbxSpec.supportsAnimation && fbxSpec.supportsSkeletons)
+
+        // Axis conversion & decimation
+        val sphere = PrimitiveMeshGenerator.generateForObject(
+            SceneObject3D("sph", "Sphere", ObjectKind3D.MESH, PrimitiveType.UV_SPHERE)
+        )
+        val scene = UniversalScene3D(
+            sourceFormat = FileFormatId.HSTUDIO,
+            name = "DecimateTest",
+            meshes = listOf(
+                UniversalMesh(
+                    id = "sph",
+                    name = "Sphere",
+                    positions = sphere.vertices,
+                    normals = sphere.normals,
+                    indices = IntArray(sphere.triangleIndices.size) { sphere.triangleIndices[it].toInt() }
+                )
+            )
+        )
+        val reducedOut = Universal3DEngine.exportScene3D(
+            scene,
+            FileFormatId.OBJ,
+            "sphere_zup",
+            ExportOptions3D(axisConversion = "Z-Up / Right-Handed", polygonReductionPct = 50)
+        )
+        val reducedRe = Universal3DEngine.importScene3D(FileFormatId.OBJ, reducedOut.primaryBytes, reducedOut.primaryFileName)
+        assertTrue(
+            "50% polygon reduction should noticeably reduce triangles (${reducedRe.totalTriangles} < ${sphere.triangleCount})",
+            reducedRe.totalTriangles < sphere.triangleCount
+        )
+    }
 }
+

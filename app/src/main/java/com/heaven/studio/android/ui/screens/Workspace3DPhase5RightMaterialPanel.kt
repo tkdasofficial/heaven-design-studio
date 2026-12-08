@@ -230,6 +230,14 @@ internal fun RightMaterialPage3D(
                 viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(sheen = v) }
                 viewModel.bumpMaterialRevision()
             }) { viewModel.finishInteractiveEdit3D() }
+            PbrSliderRow("Height Parallax Scale", activeMat.heightScale, 0f..0.15f, "mat_height_scale_slider", { v ->
+                viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(heightScale = v) }
+                viewModel.bumpMaterialRevision()
+            }) { viewModel.finishInteractiveEdit3D() }
+            PbrSliderRow("Displacement Strength", activeMat.displacementStrength, 0f..0.5f, "mat_displacement_slider", { v ->
+                viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(displacementStrength = v) }
+                viewModel.bumpMaterialRevision()
+            }) { viewModel.finishInteractiveEdit3D() }
             Phase5SectionLabel("EMISSIVE TINT")
             ColorSwatchStrip(activeMat.emissionArgb, "mat_emissive_color") { argb ->
                 viewModel.updateMaterial(activeMat.id) { it.copy(emissionArgb = argb) }
@@ -237,7 +245,7 @@ internal fun RightMaterialPage3D(
             }
         }
 
-        // Texture Map Channel Bindings Accordion
+        // Texture Map Channel Bindings Accordion (all 11 PBR channels)
         PanelActionButton3D(
             label = if (expandChannels) "Hide Texture Map Slots (${activeMat.textureBindings.size})" else "Texture Map Slots (${activeMat.textureBindings.size})",
             onClick = { expandChannels = !expandChannels },
@@ -248,16 +256,7 @@ internal fun RightMaterialPage3D(
                 OpStepButton("Auto-Match Tex", "mat_auto_match_tex") { viewModel.autoAssignTexturesToMaterial(activeMat.id) }
                 OpStepButton("Pack ORM", "mat_pack_orm") { viewModel.packOrmTextureForMaterial(activeMat.id) }
             }
-            listOf(
-                TextureMapChannel.BASE_COLOR,
-                TextureMapChannel.NORMAL,
-                TextureMapChannel.ROUGHNESS,
-                TextureMapChannel.METALLIC,
-                TextureMapChannel.AMBIENT_OCCLUSION,
-                TextureMapChannel.EMISSIVE,
-                TextureMapChannel.OPACITY,
-                TextureMapChannel.HEIGHT
-            ).forEach { channel ->
+            TextureMapChannel.entries.forEach { channel ->
                 val binding = activeMat.bindingFor(channel)
                 val boundTex = binding?.textureId?.let { texturesById[it] }
                 Surface(

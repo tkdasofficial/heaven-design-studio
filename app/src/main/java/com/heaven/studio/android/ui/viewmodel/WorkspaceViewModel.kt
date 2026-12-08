@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.heaven.studio.android.data.local.Canvas2DCompositionRenderer
 import com.heaven.studio.android.data.local.HeavenStudioDatabase
 import com.heaven.studio.android.data.local.NameValidationResult
 import com.heaven.studio.android.data.local.ProjectJsonCodec
@@ -13,6 +14,7 @@ import com.heaven.studio.android.data.local.ProjectRepository
 import com.heaven.studio.android.data.local.SettingsRepository
 import com.heaven.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine2d.Canvas2DTransformOps
 import com.heaven.studio.android.engine3d.AdaptiveScalabilityConfig
 import com.heaven.studio.android.engine3d.BooleanEngine
 import com.heaven.studio.android.engine3d.CurveSplineEngine
@@ -59,6 +61,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
@@ -84,6 +87,12 @@ data class Workspace2DUiState(
     val panX: Float = 0f,
     val panY: Float = 0f,
     val selectedElementId: String? = null,
+    val selectedElementIds: Set<String> = emptySet(),
+    val selectionRect: Rect2D? = null,
+    val lassoPolygon: List<Point2D> = emptyList(),
+    val cropRect: Rect2D? = null,
+    val eyedropperSampledArgb: Long? = null,
+    val activeBezierNodeHit: Canvas2DTransformOps.BezierNodeHit? = null,
     val precisionMode: Boolean = false,
     val isPlaying: Boolean = false,
     val aiCreateActive: Boolean = false,
@@ -126,6 +135,7 @@ data class Workspace3DUiState(
     val selectedFaces: Set<Int> = emptySet(),
     val editAmount: Float = 0.25f,
     val editSegments: Int = 2,
+    val bevelProfile: Float = 0.5f,
     val sculptFalloff: SculptFalloffType = SculptFalloffType.SMOOTH,
     val sculptSymmetryY: Boolean = false,
     val sculptSymmetryZ: Boolean = false,
@@ -723,7 +733,22 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     // ======================== 2D WORKSPACE ACTIONS ========================
 
     fun select2DTool(tool: Tool2D) {
-        _ui2D.update { it.copy(activeTool = tool) }
+        val doc = _shell.value.project
+        _ui2D.update { cur ->
+            val nextCrop = if (tool == Tool2D.CROP) {
+                if (cur.cropRect != null) cur.cropRect
+                else if (doc != null) {
+                    val cw = doc.canvas2D.widthPx.toFloat().coerceAtLeast(16f)
+                    val ch = doc.canvas2D.heightPx.toFloat().coerceAtLeast(16f)
+                    Rect2D(cw * 0.08f, ch * 0.08f, (cw * 0.84f).coerceAtLeast(16f), (ch * 0.84f).coerceAtLeast(16f))
+                } else null
+            } else null
+            cur.copy(
+                activeTool = tool,
+                cropRect = nextCrop,
+                activeBezierNodeHit = if (tool == Tool2D.NODE_SELECT || tool == Tool2D.PATH_EDIT) cur.activeBezierNodeHit else null
+            )
+        }
         _shell.update { it.copy(contextualToolbarVisible = true, statusHint = "Tool: ${tool.label}") }
     }
 
@@ -791,13 +816,17 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun add2DShape(kind: ShapeKind2D, x: Float, y: Float, w: Float, h: Float) {
         val ui = _ui2D.value
         val activeLayerId = _shell.value.project?.state2D?.activeLayerId ?: return
+        val adjH = if (ui.toolSettings.aspectLock && kind != ShapeKind2D.LINE) w else h
+        val normalizedW = if (kind == ShapeKind2D.LINE) w else w.coerceAtLeast(24f)
+        val normalizedH = if (kind == ShapeKind2D.LINE) adjH else adjH.coerceAtLeast(24f)
+        val stops = ui.toolSettings.gradientStopsArgb
         val shape = ShapeElement2D(
             id = "sh_${UUID.randomUUID().toString().take(8)}",
             kind = kind,
             x = x,
             y = y,
-            width = w.coerceAtLeast(24f),
-            height = h.coerceAtLeast(24f),
+            width = normalizedW,
+            height = normalizedH,
             fillArgb = if (ui.toolSettings.useFill) ui.toolSettings.foregroundArgb else 0x00000000,
             strokeArgb = if (ui.toolSettings.useStroke) ui.toolSettings.backgroundArgb else 0x00000000,
             strokeWidth = ui.toolSettings.strokeWidth,
@@ -805,9 +834,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             sides = ui.toolSettings.polygonSides,
             opacity = ui.toolSettings.opacity,
             useGradient = ui.activeTool == Tool2D.GRADIENT_FILL,
-            gradientEndArgb = ui.toolSettings.backgroundArgb,
+            gradientEndArgb = stops.lastOrNull() ?: ui.toolSettings.backgroundArgb,
             gradientType = ui.toolSettings.gradientType,
-            gradientAngleDeg = ui.toolSettings.gradientAngleDeg
+            gradientAngleDeg = ui.toolSettings.gradientAngleDeg,
+            innerRadiusRatio = ui.toolSettings.starInnerRatio,
+            gradientStopsArgb = if (ui.activeTool == Tool2D.GRADIENT_FILL) stops else emptyList()
         )
         updateCurrent2DFrame(status = "Added ${kind.label}") { frame, _ ->
             frame.copy(layers = frame.layers.map { layer ->
@@ -816,7 +847,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 } else layer
             })
         }
-        _ui2D.update { it.copy(selectedElementId = shape.id) }
+        _ui2D.update { it.copy(selectedElementId = shape.id, selectedElementIds = setOf(shape.id)) }
     }
 
     fun add2DText(text: String, x: Float, y: Float) {
@@ -841,7 +872,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 } else layer
             })
         }
-        _ui2D.update { it.copy(selectedElementId = el.id) }
+        _ui2D.update { it.copy(selectedElementId = el.id, selectedElementIds = setOf(el.id)) }
     }
 
     fun add2DBezierNode(point: Point2D) {
@@ -865,7 +896,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                             fillArgb = if (ui.toolSettings.useFill) ui.toolSettings.backgroundArgb else null,
                             strokeWidth = ui.toolSettings.strokeWidth
                         )
-                        _ui2D.update { it.copy(selectedElementId = newPath.id) }
+                        _ui2D.update { it.copy(selectedElementId = newPath.id, selectedElementIds = setOf(newPath.id)) }
                         layer.copy(paths = layer.paths + newPath)
                     }
                 }
@@ -873,44 +904,433 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun selectNearest2DBezierNode(x: Float, y: Float) {
+        val st = _shell.value.project?.state2D ?: return
+        val frame = st.frames.getOrNull(st.currentFrameIndex) ?: return
+        val hit = Canvas2DTransformOps.findNearestBezierNode(frame, x, y, maxDistPx = 40f)
+        if (hit != null) {
+            _ui2D.update {
+                it.copy(
+                    activeBezierNodeHit = hit,
+                    selectedElementId = hit.pathId,
+                    selectedElementIds = setOf(hit.pathId)
+                )
+            }
+            mutateProject(recordUndo = false) { d -> d.copy(state2D = d.state2D.copy(activeLayerId = hit.layerId)) }
+            _shell.update { it.copy(statusHint = "Selected Bezier node #${hit.nodeIndex + 1}") }
+        } else {
+            _ui2D.update { it.copy(activeBezierNodeHit = null) }
+            select2DElementAt(x, y)
+        }
+    }
+
+    fun moveActive2DBezierNode(dx: Float, dy: Float, isContinuous: Boolean = true) {
+        val hit = _ui2D.value.activeBezierNodeHit
+        if (hit == null) {
+            moveSelected2DElement(dx, dy, isContinuous)
+            return
+        }
+        updateCurrent2DFrame(recordUndo = true, isContinuous = isContinuous, status = "Edited Bezier node") { frame, _ ->
+            frame.copy(layers = frame.layers.map { layer ->
+                if (layer.id != hit.layerId || layer.isLocked) layer else layer.copy(
+                    paths = layer.paths.map { bp ->
+                        if (bp.id != hit.pathId || hit.nodeIndex !in bp.nodes.indices) bp
+                        else {
+                            val updatedNodes = bp.nodes.toMutableList()
+                            val cur = updatedNodes[hit.nodeIndex]
+                            updatedNodes[hit.nodeIndex] = Point2D(cur.x + dx, cur.y + dy)
+                            bp.copy(nodes = updatedNodes)
+                        }
+                    }
+                )
+            })
+        }
+    }
+
+    fun toggleSelectedBezierClosed2D() {
+        val selId = _ui2D.value.selectedElementId ?: return
+        updateCurrent2DFrame(status = "Toggled path closed") { frame, _ ->
+            frame.copy(layers = frame.layers.map { layer ->
+                if (layer.isLocked) layer else layer.copy(
+                    paths = layer.paths.map { bp -> if (bp.id == selId) bp.copy(closed = !bp.closed) else bp }
+                )
+            })
+        }
+    }
+
     fun select2DElementAt(x: Float, y: Float) {
         val st = _shell.value.project?.state2D ?: return
         val frame = st.frames.getOrNull(st.currentFrameIndex) ?: return
-        for (layer in frame.layers.reversed()) {
-            if (!layer.isVisible) continue
-            layer.texts.reversed().firstOrNull { tx ->
-                abs(tx.x - x) < 140f && abs(tx.y - y) < 60f
-            }?.let {
-                _ui2D.update { u -> u.copy(selectedElementId = it.id) }
-                mutateProject(recordUndo = false) { d -> d.copy(state2D = d.state2D.copy(activeLayerId = layer.id)) }
-                return
-            }
-            layer.shapes.reversed().firstOrNull { sh ->
-                x >= sh.x && x <= sh.x + sh.width && y >= sh.y && y <= sh.y + sh.height
-            }?.let {
-                _ui2D.update { u -> u.copy(selectedElementId = it.id) }
-                mutateProject(recordUndo = false) { d -> d.copy(state2D = d.state2D.copy(activeLayerId = layer.id)) }
-                return
-            }
-            layer.images.reversed().firstOrNull { img ->
-                x >= img.x && x <= img.x + img.width && y >= img.y && y <= img.y + img.height
-            }?.let {
-                _ui2D.update { u -> u.copy(selectedElementId = it.id) }
-                mutateProject(recordUndo = false) { d -> d.copy(state2D = d.state2D.copy(activeLayerId = layer.id)) }
-                return
-            }
+        val hit = Canvas2DTransformOps.findTopmostHitElement(frame, x, y)
+        if (hit != null) {
+            _ui2D.update { u -> u.copy(selectedElementId = hit.second, selectedElementIds = setOf(hit.second), selectionRect = null, lassoPolygon = emptyList()) }
+            mutateProject(recordUndo = false) { d -> d.copy(state2D = d.state2D.copy(activeLayerId = hit.first)) }
+        } else {
+            _ui2D.update { it.copy(selectedElementId = null, selectedElementIds = emptySet()) }
         }
-        _ui2D.update { it.copy(selectedElementId = null) }
+    }
+
+    fun select2DElementsInRect(rect: Rect2D) {
+        val st = _shell.value.project?.state2D ?: return
+        val frame = st.frames.getOrNull(st.currentFrameIndex) ?: return
+        val ids = Canvas2DTransformOps.selectElementsInRect(frame, rect)
+        _ui2D.update {
+            it.copy(
+                selectionRect = rect,
+                lassoPolygon = emptyList(),
+                selectedElementIds = ids.toSet(),
+                selectedElementId = ids.firstOrNull()
+            )
+        }
+        _shell.update {
+            it.copy(statusHint = if (ids.isEmpty()) "Marquee selection (${rect.width.toInt()}×${rect.height.toInt()})" else "Selected ${ids.size} element(s)")
+        }
+    }
+
+    fun select2DElementsInPolygon(polygon: List<Point2D>) {
+        if (polygon.size < 3) return
+        val st = _shell.value.project?.state2D ?: return
+        val frame = st.frames.getOrNull(st.currentFrameIndex) ?: return
+        val ids = Canvas2DTransformOps.selectElementsInPolygon(frame, polygon)
+        val minX = polygon.minOf { it.x }
+        val maxX = polygon.maxOf { it.x }
+        val minY = polygon.minOf { it.y }
+        val maxY = polygon.maxOf { it.y }
+        _ui2D.update {
+            it.copy(
+                lassoPolygon = polygon,
+                selectionRect = Rect2D(minX, minY, (maxX - minX).coerceAtLeast(4f), (maxY - minY).coerceAtLeast(4f)),
+                selectedElementIds = ids.toSet(),
+                selectedElementId = ids.firstOrNull()
+            )
+        }
+        _shell.update {
+            it.copy(statusHint = if (ids.isEmpty()) "Lasso region (${polygon.size} pts)" else "Lasso selected ${ids.size} element(s)")
+        }
+    }
+
+    fun magicWandSelect2D(x: Float, y: Float) {
+        val doc = _shell.value.project ?: return
+        val tol = _ui2D.value.toolSettings.magicWandTolerance
+        val result = Canvas2DCompositionRenderer.magicWandRegion(
+            doc = doc,
+            canvasX = x,
+            canvasY = y,
+            tolerance = tol,
+            filesDir = getApplication<Application>().filesDir
+        )
+        val frame = doc.state2D.frames.getOrNull(doc.state2D.currentFrameIndex)
+        val hitIds = if (frame != null) {
+            Canvas2DTransformOps.findTopmostHitElement(frame, x, y)?.second?.let { listOf(it) }
+                ?: Canvas2DTransformOps.selectElementsInRect(frame, result.boundsCanvas)
+        } else emptyList()
+        _ui2D.update {
+            it.copy(
+                selectionRect = result.boundsCanvas,
+                lassoPolygon = emptyList(),
+                eyedropperSampledArgb = result.sampledArgb,
+                selectedElementIds = hitIds.toSet(),
+                selectedElementId = hitIds.firstOrNull()
+            )
+        }
+        val hex = String.format("#%06X", (result.sampledArgb.toInt() and 0x00FFFFFF))
+        _shell.update { it.copy(statusHint = "Magic Wand: ${result.boundsCanvas.width.toInt()}×${result.boundsCanvas.height.toInt()} region ($hex)") }
+    }
+
+    fun clear2DSelection() {
+        _ui2D.update {
+            it.copy(
+                selectedElementId = null,
+                selectedElementIds = emptySet(),
+                selectionRect = null,
+                lassoPolygon = emptyList(),
+                activeBezierNodeHit = null
+            )
+        }
+    }
+
+    fun sample2DColorAt(x: Float, y: Float): Long? {
+        val doc = _shell.value.project ?: return null
+        val sampled = Canvas2DCompositionRenderer.sampleColorAt(
+            doc = doc,
+            canvasX = x,
+            canvasY = y,
+            filesDir = getApplication<Application>().filesDir
+        )
+        val opaque = if ((sampled ushr 24) == 0L) 0xFF000000L or (sampled and 0x00FFFFFFL) else sampled
+        _ui2D.update {
+            it.copy(
+                eyedropperSampledArgb = opaque,
+                toolSettings = it.toolSettings.copy(foregroundArgb = opaque)
+            )
+        }
+        val hex = String.format("#%06X", (opaque.toInt() and 0x00FFFFFF))
+        _shell.update { it.copy(statusHint = "Picked color $hex") }
+        return opaque
+    }
+
+    fun solidFill2DAt(x: Float, y: Float) {
+        val doc = _shell.value.project ?: return
+        val frame = doc.state2D.frames.getOrNull(doc.state2D.currentFrameIndex) ?: return
+        val fg = _ui2D.value.toolSettings.foregroundArgb
+        val hit = Canvas2DTransformOps.findTopmostHitElement(frame, x, y)
+        if (hit != null) {
+            updateCurrent2DFrame(status = "Filled element") { curFrame, _ ->
+                curFrame.copy(layers = curFrame.layers.map { layer ->
+                    if (layer.id != hit.first || layer.isLocked) layer else layer.copy(
+                        shapes = layer.shapes.map { sh ->
+                            if (sh.id == hit.second) sh.copy(fillArgb = fg, useGradient = false) else sh
+                        },
+                        paths = layer.paths.map { bp ->
+                            if (bp.id == hit.second) bp.copy(fillArgb = fg) else bp
+                        },
+                        texts = layer.texts.map { tx ->
+                            if (tx.id == hit.second) tx.copy(colorArgb = fg) else tx
+                        }
+                    )
+                })
+            }
+            _ui2D.update { it.copy(selectedElementId = hit.second, selectedElementIds = setOf(hit.second)) }
+            return
+        }
+
+        // Fill active selection bounds or full active layer canvas
+        val region = _ui2D.value.selectionRect ?: Rect2D(
+            0f, 0f,
+            doc.canvas2D.widthPx.toFloat().coerceAtLeast(16f),
+            doc.canvas2D.heightPx.toFloat().coerceAtLeast(16f)
+        )
+        val activeLayerId = doc.state2D.activeLayerId
+        val fillShape = ShapeElement2D(
+            id = "fill_${UUID.randomUUID().toString().take(8)}",
+            kind = ShapeKind2D.RECTANGLE,
+            x = region.x,
+            y = region.y,
+            width = region.width,
+            height = region.height,
+            fillArgb = fg,
+            strokeArgb = 0x00000000L,
+            strokeWidth = 0f,
+            opacity = _ui2D.value.toolSettings.opacity
+        )
+        updateCurrent2DFrame(status = "Solid fill applied") { curFrame, _ ->
+            curFrame.copy(layers = curFrame.layers.map { layer ->
+                if (layer.id == activeLayerId && !layer.isLocked) {
+                    layer.copy(shapes = listOf(fillShape) + layer.shapes)
+                } else layer
+            })
+        }
+        _ui2D.update { it.copy(selectedElementId = fillShape.id, selectedElementIds = setOf(fillShape.id)) }
+    }
+
+    fun applyGradientFill2D(start: Point2D, end: Point2D) {
+        val doc = _shell.value.project ?: return
+        val ui = _ui2D.value
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val dist = sqrt(dx * dx + dy * dy)
+        val angleDeg = if (dist > 8f) {
+            var deg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+            if (deg < 0f) deg += 360f
+            deg
+        } else {
+            ui.toolSettings.gradientAngleDeg
+        }
+        _ui2D.update { it.copy(toolSettings = it.toolSettings.copy(gradientAngleDeg = angleDeg)) }
+
+        val stops = ui.toolSettings.gradientStopsArgb.ifEmpty {
+            listOf(ui.toolSettings.foregroundArgb, ui.toolSettings.backgroundArgb)
+        }
+        val frame = doc.state2D.frames.getOrNull(doc.state2D.currentFrameIndex) ?: return
+        val hit = Canvas2DTransformOps.findTopmostHitElement(frame, start.x, start.y)
+        val targetShapeId = when {
+            hit != null -> hit.second
+            ui.selectedElementId != null -> ui.selectedElementId
+            else -> null
+        }
+
+        val hasShapeTarget = targetShapeId != null && frame.layers.any { l -> l.shapes.any { it.id == targetShapeId } }
+        if (hasShapeTarget && (hit != null || dist < 48f)) {
+            updateCurrent2DFrame(status = "Applied ${ui.toolSettings.gradientType.label} gradient") { curFrame, _ ->
+                curFrame.copy(layers = curFrame.layers.map { layer ->
+                    if (layer.isLocked) layer else layer.copy(
+                        shapes = layer.shapes.map { sh ->
+                            if (sh.id != targetShapeId) sh else sh.copy(
+                                useGradient = true,
+                                fillArgb = stops.first(),
+                                gradientEndArgb = stops.last(),
+                                gradientType = ui.toolSettings.gradientType,
+                                gradientAngleDeg = angleDeg,
+                                gradientStopsArgb = stops,
+                                opacity = ui.toolSettings.opacity
+                            )
+                        }
+                    )
+                })
+            }
+            return
+        }
+
+        val region = if (dist >= 48f) {
+            Rect2D(
+                minOf(start.x, end.x),
+                minOf(start.y, end.y),
+                abs(end.x - start.x).coerceAtLeast(48f),
+                abs(end.y - start.y).coerceAtLeast(48f)
+            )
+        } else {
+            ui.selectionRect ?: Rect2D(
+                0f, 0f,
+                doc.canvas2D.widthPx.toFloat().coerceAtLeast(16f),
+                doc.canvas2D.heightPx.toFloat().coerceAtLeast(16f)
+            )
+        }
+        val activeLayerId = doc.state2D.activeLayerId
+        val gradShape = ShapeElement2D(
+            id = "grad_${UUID.randomUUID().toString().take(8)}",
+            kind = ShapeKind2D.RECTANGLE,
+            x = region.x,
+            y = region.y,
+            width = region.width,
+            height = region.height,
+            fillArgb = stops.first(),
+            strokeArgb = if (ui.toolSettings.useStroke) ui.toolSettings.backgroundArgb else 0x00000000L,
+            strokeWidth = if (dist >= 48f && ui.toolSettings.useStroke) ui.toolSettings.strokeWidth else 0f,
+            cornerRadius = ui.toolSettings.shapeCornerRadius,
+            opacity = ui.toolSettings.opacity,
+            useGradient = true,
+            gradientEndArgb = stops.last(),
+            gradientType = ui.toolSettings.gradientType,
+            gradientAngleDeg = angleDeg,
+            gradientStopsArgb = stops
+        )
+        updateCurrent2DFrame(status = "Created ${ui.toolSettings.gradientType.label} gradient") { curFrame, _ ->
+            curFrame.copy(layers = curFrame.layers.map { layer ->
+                if (layer.id == activeLayerId && !layer.isLocked) {
+                    layer.copy(shapes = layer.shapes + gradShape)
+                } else layer
+            })
+        }
+        _ui2D.update { it.copy(selectedElementId = gradShape.id, selectedElementIds = setOf(gradShape.id)) }
+    }
+
+    fun syncGradientSettingsToSelected2D(transform: (ToolSettings2D) -> ToolSettings2D) {
+        val updated = transform(_ui2D.value.toolSettings)
+        _ui2D.update { it.copy(toolSettings = updated) }
+        val selId = _ui2D.value.selectedElementId ?: return
+        val stops = updated.gradientStopsArgb
+        updateCurrent2DFrame(isContinuous = true, status = "Updated gradient") { frame, _ ->
+            frame.copy(layers = frame.layers.map { layer ->
+                if (layer.isLocked) layer else layer.copy(
+                    shapes = layer.shapes.map { sh ->
+                        if (sh.id == selId && sh.useGradient) {
+                            sh.copy(
+                                gradientType = updated.gradientType,
+                                gradientAngleDeg = updated.gradientAngleDeg,
+                                fillArgb = stops.firstOrNull() ?: sh.fillArgb,
+                                gradientEndArgb = stops.lastOrNull() ?: sh.gradientEndArgb,
+                                gradientStopsArgb = stops
+                            )
+                        } else sh
+                    }
+                )
+            })
+        }
+    }
+
+    fun set2DCropRect(rect: Rect2D?) {
+        _ui2D.update { it.copy(cropRect = rect) }
+    }
+
+    fun applyActive2DCrop() {
+        val crop = _ui2D.value.cropRect ?: return
+        apply2DCrop(crop)
+    }
+
+    fun apply2DCrop(crop: Rect2D) {
+        mutateProject(statusMsg = "Cropped canvas to ${crop.width.roundToInt()}×${crop.height.roundToInt()}") { doc ->
+            Canvas2DTransformOps.cropDocument(doc, crop)
+        }
+        _ui2D.update { it.copy(cropRect = null, selectionRect = null, lassoPolygon = emptyList()) }
+    }
+
+    fun cancel2DCrop() {
+        _ui2D.update { it.copy(cropRect = null, activeTool = Tool2D.SELECT_MOVE) }
+        _shell.update { it.copy(statusHint = "Crop cancelled") }
+    }
+
+    fun resize2DCanvas(newW: Int, newH: Int, scaleElements: Boolean = true) {
+        val tw = newW.coerceIn(16, 4096)
+        val th = newH.coerceIn(16, 4096)
+        mutateProject(statusMsg = "Resized canvas to ${tw}×${th}") { doc ->
+            Canvas2DTransformOps.resizeDocument(doc, tw, th, scaleElements)
+        }
+    }
+
+    fun flip2DCanvas(horizontal: Boolean) {
+        mutateProject(statusMsg = if (horizontal) "Flipped canvas horizontally" else "Flipped canvas vertically") { doc ->
+            Canvas2DTransformOps.flipDocument(doc, horizontal)
+        }
+    }
+
+    fun rotate2DCanvas(clockwise: Boolean = true) {
+        mutateProject(statusMsg = if (clockwise) "Rotated canvas 90° CW" else "Rotated canvas 90° CCW") { doc ->
+            Canvas2DTransformOps.rotateDocument90(doc, clockwise)
+        }
     }
 
     fun moveSelected2DElement(dx: Float, dy: Float, isContinuous: Boolean = true) {
-        val selId = _ui2D.value.selectedElementId ?: return
+        val ids = _ui2D.value.selectedElementIds.ifEmpty { setOfNotNull(_ui2D.value.selectedElementId) }
+        if (ids.isEmpty()) return
         updateCurrent2DFrame(recordUndo = true, isContinuous = isContinuous, status = "Moved element") { frame, _ ->
             frame.copy(layers = frame.layers.map { layer ->
                 if (layer.isLocked) layer else layer.copy(
-                    shapes = layer.shapes.map { if (it.id == selId) it.copy(x = it.x + dx, y = it.y + dy) else it },
-                    texts = layer.texts.map { if (it.id == selId) it.copy(x = it.x + dx, y = it.y + dy) else it },
-                    images = layer.images.map { if (it.id == selId) it.copy(x = it.x + dx, y = it.y + dy) else it }
+                    shapes = layer.shapes.map { if (it.id in ids) it.copy(x = it.x + dx, y = it.y + dy) else it },
+                    texts = layer.texts.map { if (it.id in ids) it.copy(x = it.x + dx, y = it.y + dy) else it },
+                    paths = layer.paths.map { bp ->
+                        if (bp.id in ids) bp.copy(nodes = bp.nodes.map { Point2D(it.x + dx, it.y + dy) }) else bp
+                    },
+                    images = layer.images.map { if (it.id in ids) it.copy(x = it.x + dx, y = it.y + dy) else it }
+                )
+            })
+        }
+    }
+
+    fun resizeSelected2DElement(dw: Float, dh: Float, anchorX: Float = 0f, anchorY: Float = 0f, isContinuous: Boolean = true) {
+        val selId = _ui2D.value.selectedElementId ?: return
+        updateCurrent2DFrame(recordUndo = true, isContinuous = isContinuous, status = "Transformed element") { frame, _ ->
+            frame.copy(layers = frame.layers.map { layer ->
+                if (layer.isLocked) layer else layer.copy(
+                    shapes = layer.shapes.map { sh ->
+                        if (sh.id != selId) sh else {
+                            val nextW = if (sh.kind == ShapeKind2D.LINE) sh.width + dw else (sh.width + dw).coerceAtLeast(24f)
+                            val nextH = if (sh.kind == ShapeKind2D.LINE) sh.height + dh else (sh.height + dh).coerceAtLeast(24f)
+                            sh.copy(x = sh.x + anchorX, y = sh.y + anchorY, width = nextW, height = nextH)
+                        }
+                    },
+                    images = layer.images.map { im ->
+                        if (im.id != selId) im else im.copy(
+                            x = im.x + anchorX,
+                            y = im.y + anchorY,
+                            width = (im.width + dw).coerceAtLeast(24f),
+                            height = (im.height + dh).coerceAtLeast(24f)
+                        )
+                    }
+                )
+            })
+        }
+    }
+
+    fun setSelected2DRotation(angleDeg: Float, isContinuous: Boolean = true) {
+        val selId = _ui2D.value.selectedElementId ?: return
+        var norm = angleDeg % 360f
+        if (norm < 0f) norm += 360f
+        updateCurrent2DFrame(recordUndo = true, isContinuous = isContinuous, status = "Rotated element ${norm.roundToInt()}°") { frame, _ ->
+            frame.copy(layers = frame.layers.map { layer ->
+                if (layer.isLocked) layer else layer.copy(
+                    shapes = layer.shapes.map { if (it.id == selId) it.copy(rotationDeg = norm) else it },
+                    texts = layer.texts.map { if (it.id == selId) it.copy(rotationDeg = norm) else it },
+                    images = layer.images.map { if (it.id == selId) it.copy(rotationDeg = norm) else it }
                 )
             })
         }
@@ -931,45 +1351,53 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteSelected2DElement() {
-        val selId = _ui2D.value.selectedElementId ?: return
+        val ids = _ui2D.value.selectedElementIds.ifEmpty { setOfNotNull(_ui2D.value.selectedElementId) }
+        if (ids.isEmpty()) return
         updateCurrent2DFrame(status = "Deleted element") { frame, _ ->
             frame.copy(layers = frame.layers.map { layer ->
                 layer.copy(
-                    shapes = layer.shapes.filterNot { it.id == selId },
-                    texts = layer.texts.filterNot { it.id == selId },
-                    paths = layer.paths.filterNot { it.id == selId },
-                    images = layer.images.filterNot { it.id == selId }
+                    shapes = layer.shapes.filterNot { it.id in ids },
+                    texts = layer.texts.filterNot { it.id in ids },
+                    paths = layer.paths.filterNot { it.id in ids },
+                    images = layer.images.filterNot { it.id in ids }
                 )
             })
         }
-        _ui2D.update { it.copy(selectedElementId = null) }
+        _ui2D.update { it.copy(selectedElementId = null, selectedElementIds = emptySet(), activeBezierNodeHit = null) }
     }
 
     fun duplicateSelected2DElement() {
-        val selId = _ui2D.value.selectedElementId ?: return
+        val ids = _ui2D.value.selectedElementIds.ifEmpty { setOfNotNull(_ui2D.value.selectedElementId) }
+        if (ids.isEmpty()) return
+        val newIds = mutableListOf<String>()
         updateCurrent2DFrame(status = "Duplicated element") { frame, _ ->
             frame.copy(layers = frame.layers.map { layer ->
-                val shape = layer.shapes.firstOrNull { it.id == selId }
-                val text = layer.texts.firstOrNull { it.id == selId }
-                val img = layer.images.firstOrNull { it.id == selId }
                 var next = layer
-                if (shape != null) {
+                layer.shapes.filter { it.id in ids }.forEach { shape ->
                     val copy = shape.copy(id = "sh_${UUID.randomUUID().toString().take(8)}", x = shape.x + 28f, y = shape.y + 28f)
                     next = next.copy(shapes = next.shapes + copy)
-                    _ui2D.update { it.copy(selectedElementId = copy.id) }
+                    newIds += copy.id
                 }
-                if (text != null) {
+                layer.texts.filter { it.id in ids }.forEach { text ->
                     val copy = text.copy(id = "tx_${UUID.randomUUID().toString().take(8)}", x = text.x + 28f, y = text.y + 28f)
                     next = next.copy(texts = next.texts + copy)
-                    _ui2D.update { it.copy(selectedElementId = copy.id) }
+                    newIds += copy.id
                 }
-                if (img != null) {
+                layer.paths.filter { it.id in ids }.forEach { bp ->
+                    val copy = bp.copy(id = "bp_${UUID.randomUUID().toString().take(8)}", nodes = bp.nodes.map { Point2D(it.x + 28f, it.y + 28f) })
+                    next = next.copy(paths = next.paths + copy)
+                    newIds += copy.id
+                }
+                layer.images.filter { it.id in ids }.forEach { img ->
                     val copy = img.copy(id = "img_${UUID.randomUUID().toString().take(8)}", x = img.x + 28f, y = img.y + 28f)
                     next = next.copy(images = next.images + copy)
-                    _ui2D.update { it.copy(selectedElementId = copy.id) }
+                    newIds += copy.id
                 }
                 next
             })
+        }
+        if (newIds.isNotEmpty()) {
+            _ui2D.update { it.copy(selectedElementId = newIds.last(), selectedElementIds = newIds.toSet()) }
         }
     }
 
@@ -1992,6 +2420,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 ModifierType.MIRROR -> 0.0f
                 else -> 0.25f
             },
+            paramFloat2 = if (type == ModifierType.BEVEL) 0.5f else 0.0f,
             targetObjectId = if (type == ModifierType.BOOLEAN || type == ModifierType.SHRINKWRAP) otherMesh?.id else null,
             mode = if (type == ModifierType.BOOLEAN) "DIFFERENCE" else if (type == ModifierType.SIMPLE_DEFORM) "TWIST" else ""
         )
@@ -2068,11 +2497,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _ui3D.update { it.copy(selectionMagnifier = !it.selectionMagnifier) }
     }
 
-    fun updateEditToolParams(amount: Float? = null, segments: Int? = null) {
+    fun updateEditToolParams(amount: Float? = null, segments: Int? = null, bevelProfile: Float? = null) {
         _ui3D.update {
             it.copy(
                 editAmount = amount?.coerceIn(-1.5f, 2.5f) ?: it.editAmount,
-                editSegments = segments?.coerceIn(1, 8) ?: it.editSegments
+                editSegments = segments?.coerceIn(1, 8) ?: it.editSegments,
+                bevelProfile = bevelProfile?.coerceIn(0.05f, 1.0f) ?: it.bevelProfile
             )
         }
     }

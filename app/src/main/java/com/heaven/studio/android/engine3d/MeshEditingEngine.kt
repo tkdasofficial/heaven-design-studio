@@ -323,95 +323,349 @@ object MeshEditingEngine {
         return out to newCapFaces
     }
 
-    fun bevelEdges(mesh: EditableMesh, edgeKeys: Set<Long>, width: Float = 0.14f, segments: Int = 1): EditableMesh {
+    fun bevelEdges(
+        mesh: EditableMesh,
+        edgeKeys: Set<Long>,
+        width: Float = 0.14f,
+        segments: Int = 1,
+        profile: Float = 0.5f
+    ): EditableMesh {
         if (edgeKeys.isEmpty() || width <= 1e-4f) return mesh.copy()
+        val segs = segments.coerceIn(1, 12)
+        val prof = profile.coerceIn(0.05f, 1.0f)
         val out = mesh.copy()
+        if (out.normals.size != out.vertices.size) out.recomputeNormals()
+        val origVertsSnapshot = out.vertices.toList()
         val edgeMap = out.buildEdgeToFaces()
         val vToFaces = out.buildVertexToFaces()
         val targetVerts = HashSet<Int>()
         for (ek in edgeKeys) {
-            targetVerts.add(EditableMesh.edgeA(ek))
-            targetVerts.add(EditableMesh.edgeB(ek))
+            val a = EditableMesh.edgeA(ek)
+            val b = EditableMesh.edgeB(ek)
+            if (a in origVertsSnapshot.indices) targetVerts.add(a)
+            if (b in origVertsSnapshot.indices) targetVerts.add(b)
         }
 
-        // Chamfer/bevel by splitting edge corner vertices inward along adjacent edges & bridging chamfer quads
-        val cornerVerts = HashMap<Pair<Int, Int>, Int>() // (faceIdx, oldVert) -> newVert
-        val newFaces = ArrayList<IntArray>()
+        fun lerpUv(uIdx: Int, vIdx: Int, t: Float): Pair<Float, Float>? {
+            val uvU = out.uvs.getOrNull(uIdx)
+            val uvV = out.uvs.getOrNull(vIdx)
+            if (uvU == null && uvV == null) return null
+            val a = uvU ?: uvV!!
+            val b = uvV ?: uvU!!
+            return (a.first + (b.first - a.first) * t) to (a.second + (b.second - a.second) * t)
+        }
+
+        fun lerpCol(uIdx: Int, vIdx: Int, t: Float): Vec3? {
+            val cU = out.vertexColors.getOrNull(uIdx)
+            val cV = out.vertexColors.getOrNull(vIdx)
+            if (cU == null && cV == null) return null
+            val a = cU ?: cV!!
+            val b = cV ?: cU!!
+            return Vec3(
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t,
+                a.z + (b.z - a.z) * t
+            )
+        }
+
+        // 1. Place corner anchors:
+        // - Along an unbeveled edge adjacent to a beveled edge -> shared vertex (curV, nonBeveledEdgeKey)
+        // - Inside a face where both adjacent edges at curV are beveled -> per-(face, curV) corner vertex
+        val cornerVerts = HashMap<Pair<Int, Int>, Int>()       // (faceIdx, oldVert) -> newVert
+        val slidEdgeVerts = HashMap<Pair<Int, Long>, Int>()    // (oldVert, unBeveledEdgeKey) -> newVert
+
+        fun getOrCreateSlidAlongEdge(curV: Int, otherV: Int): Int {
+            val ek = EditableMesh.edgeKey(curV, otherV)
+            return slidEdgeVerts.getOrPut(curV to ek) {
+                val p = origVertsSnapshot[curV]
+                val d = origVertsSnapshot[otherV] - p
+                val len = d.length().coerceAtLeast(1e-4f)
+                val step = min(width, len * 0.42f)
+                val t = (step / len).coerceIn(0f, 0.42f)
+                out.addVertex(p + d * t, lerpUv(curV, otherV, t), lerpCol(curV, otherV, t))
+            }
+        }
 
         for (fi in out.faces.indices) {
             val poly = out.faces[fi]
+            if (poly.size < 3) continue
             val c = out.faceCentroid(fi)
-            val newPoly = IntArray(poly.size)
             for (k in poly.indices) {
                 val prevV = poly[(k - 1 + poly.size) % poly.size]
                 val curV = poly[k]
                 val nextV = poly[(k + 1) % poly.size]
                 val ePrev = EditableMesh.edgeKey(prevV, curV)
                 val eNext = EditableMesh.edgeKey(curV, nextV)
-                val shouldMove = (ePrev in edgeKeys) || (eNext in edgeKeys)
-                if (!shouldMove) {
-                    newPoly[k] = curV
-                } else {
-                    val p = out.vertices[curV]
-                    var dir = Vec3(0f, 0f, 0f)
-                    if (ePrev in edgeKeys) {
-                        val d = (out.vertices[nextV] - p)
-                        val len = d.length().coerceAtLeast(1e-4f)
-                        dir += d * (min(width, len * 0.4f) / len)
+                val bPrev = ePrev in edgeKeys
+                val bNext = eNext in edgeKeys
+                when {
+                    bPrev && !bNext -> cornerVerts[fi to curV] = getOrCreateSlidAlongEdge(curV, nextV)
+                    !bPrev && bNext -> cornerVerts[fi to curV] = getOrCreateSlidAlongEdge(curV, prevV)
+                    bPrev && bNext -> {
+                        val p = origVertsSnapshot[curV]
+                        val d1 = origVertsSnapshot[nextV] - p
+                        val l1 = d1.length().coerceAtLeast(1e-4f)
+                        val t1 = (min(width, l1 * 0.42f) / l1).coerceIn(0f, 0.42f)
+                        val d2 = origVertsSnapshot[prevV] - p
+                        val l2 = d2.length().coerceAtLeast(1e-4f)
+                        val t2 = (min(width, l2 * 0.42f) / l2).coerceIn(0f, 0.42f)
+                        var offset = d1 * t1 + d2 * t2
+                        if (offset.length() < 1e-5f) offset = (c - p) * 0.2f
+                        val uvVal = lerpUv(curV, nextV, t1)?.let { uv1 ->
+                            val uv0 = out.uvs.getOrNull(curV) ?: uv1
+                            val uv2 = lerpUv(curV, prevV, t2) ?: uv0
+                            (uv1.first + uv2.first - uv0.first) to (uv1.second + uv2.second - uv0.second)
+                        }
+                        val colVal = lerpCol(curV, nextV, t1)?.let { c1 ->
+                            val c0 = out.vertexColors.getOrNull(curV) ?: c1
+                            val c2 = lerpCol(curV, prevV, t2) ?: c0
+                            Vec3(c1.x + c2.x - c0.x, c1.y + c2.y - c0.y, c1.z + c2.z - c0.z)
+                        }
+                        cornerVerts[fi to curV] = out.addVertex(p + offset, uvVal, colVal)
                     }
-                    if (eNext in edgeKeys) {
-                        val d = (out.vertices[prevV] - p)
-                        val len = d.length().coerceAtLeast(1e-4f)
-                        dir += d * (min(width, len * 0.4f) / len)
-                    }
-                    if (dir.length() < 1e-5f) dir = (c - p) * 0.2f
-                    val nv = out.addVertex(p + dir, out.uvs.getOrNull(curV), out.vertexColors.getOrNull(curV))
-                    cornerVerts[fi to curV] = nv
-                    newPoly[k] = nv
                 }
             }
-            newFaces.add(newPoly)
         }
 
-        // Bridge chamfer quads across beveled edges
+        // 2. Rational quadratic Bezier rounded bevel profile arc generator keyed canonically by (origV, minEnd, maxEnd)
+        val arcCache = HashMap<Triple<Int, Int, Int>, List<Int>>()
+        fun getOrCreateArc(origV: Int, startV: Int, endV: Int): List<Int> {
+            if (startV == endV) return List(segs + 1) { startV }
+            if (segs == 1) return listOf(startV, endV)
+            val flip = startV > endV
+            val minV = if (flip) endV else startV
+            val maxV = if (flip) startV else endV
+            val key = Triple(origV, minV, maxV)
+            val canonical = arcCache.getOrPut(key) {
+                val p0 = out.vertices[minV]
+                val p1 = out.vertices[maxV]
+                val vCtrl = origVertsSnapshot[origV]
+                val d0 = p0 - vCtrl
+                val d1 = p1 - vCtrl
+                val pts = ArrayList<Int>(segs + 1)
+                pts.add(minV)
+                if (d0.length() > 1e-5f && d1.length() > 1e-5f) {
+                    val cosAlpha = d0.normalized().dot(d1.normalized()).coerceIn(-0.98f, 0.98f)
+                    val sinHalf = sqrt(((1f - cosAlpha) * 0.5f).coerceIn(0.01f, 0.99f))
+                    // profile == 0.5f -> exact circular arc weight sin(theta/2)
+                    val wCtrl = if (prof <= 0.5f) {
+                        sinHalf * (prof / 0.5f)
+                    } else {
+                        sinHalf * (1f + ((prof - 0.5f) / 0.5f) * 2.5f)
+                    }
+                    for (s in 1 until segs) {
+                        val t = s / segs.toFloat()
+                        val b0 = (1f - t) * (1f - t)
+                        val b1 = 2f * wCtrl * (1f - t) * t
+                        val b2 = t * t
+                        val denom = (b0 + b1 + b2).coerceAtLeast(1e-5f)
+                        val pos = (p0 * b0 + vCtrl * b1 + p1 * b2) * (1f / denom)
+                        pts.add(out.addVertex(pos, lerpUv(minV, maxV, t), lerpCol(minV, maxV, t)))
+                    }
+                } else {
+                    for (s in 1 until segs) {
+                        val t = s / segs.toFloat()
+                        val pos = p0 + (p1 - p0) * t
+                        pts.add(out.addVertex(pos, lerpUv(minV, maxV, t), lerpCol(minV, maxV, t)))
+                    }
+                }
+                pts.add(maxV)
+                pts
+            }
+            return if (flip) canonical.reversed() else canonical
+        }
+
+        // 3. Rebuild original faces: replace modified corners, and splice full curved arcs into un-beveled end-cap faces
+        val newFaces = ArrayList<IntArray>(out.faces.size + edgeKeys.size * segs)
+        val remainingUnreplacedTargetVerts = HashSet<Int>()
+
+        for (fi in out.faces.indices) {
+            val poly = out.faces[fi]
+            if (poly.size < 3) continue
+            val rebuilt = ArrayList<Int>(poly.size + segs)
+            for (k in poly.indices) {
+                val prevV = poly[(k - 1 + poly.size) % poly.size]
+                val curV = poly[k]
+                val nextV = poly[(k + 1) % poly.size]
+                val directCorner = cornerVerts[fi to curV]
+                if (directCorner != null) {
+                    rebuilt.add(directCorner)
+                } else {
+                    val sPrev = slidEdgeVerts[curV to EditableMesh.edgeKey(prevV, curV)]
+                    val sNext = slidEdgeVerts[curV to EditableMesh.edgeKey(curV, nextV)]
+                    if (sPrev != null && sNext != null && sPrev != sNext) {
+                        rebuilt.addAll(getOrCreateArc(curV, sPrev, sNext))
+                    } else {
+                        if (curV in targetVerts && (sPrev != null || sNext != null)) {
+                            remainingUnreplacedTargetVerts.add(curV)
+                        }
+                        rebuilt.add(curV)
+                    }
+                }
+            }
+            val cleaned = ArrayList<Int>(rebuilt.size)
+            for (v in rebuilt) {
+                if (cleaned.isEmpty() || cleaned.last() != v) cleaned.add(v)
+            }
+            if (cleaned.size >= 2 && cleaned.first() == cleaned.last()) cleaned.removeAt(cleaned.lastIndex)
+            if (cleaned.size >= 3) newFaces.add(cleaned.toIntArray())
+        }
+
+        fun emitOrientedPoly(pts: IntArray, refNormal: Vec3) {
+            val distinct = pts.distinct()
+            if (distinct.size < 3) return
+            val n = computePolyNormal(out.vertices, pts)
+            newFaces.add(if (n.dot(refNormal) >= 0f) pts else pts.reversedArray())
+        }
+
+        // 4. Bridge rounded bevel quad strips across every beveled edge (including boundary edges)
         for (ek in edgeKeys) {
-            val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
+            val a = EditableMesh.edgeA(ek)
+            val b = EditableMesh.edgeB(ek)
             val adj = edgeMap[ek].orEmpty()
             if (adj.size == 2) {
-                val f0 = adj[0]; val f1 = adj[1]
+                val f0 = adj[0]
+                val f1 = adj[1]
                 val a0 = cornerVerts[f0 to a] ?: a
                 val b0 = cornerVerts[f0 to b] ?: b
                 val a1 = cornerVerts[f1 to a] ?: a
                 val b1 = cornerVerts[f1 to b] ?: b
-                if (a0 != a1 && b0 != b1) {
-                    // Preserve outward orientation relative to edge normal
+                if (a0 != a1 || b0 != b1) {
                     val nAvg = (out.faceNormal(f0) + out.faceNormal(f1)).normalized()
-                    val q = intArrayOf(a0, b0, b1, a1)
-                    val qn = computePolyNormal(out.vertices, q)
-                    newFaces.add(if (qn.dot(nAvg) >= 0f) q else intArrayOf(a0, a1, b1, b0))
+                    val arcA = getOrCreateArc(a, a0, a1)
+                    val arcB = getOrCreateArc(b, b0, b1)
+                    for (s in 0 until segs) {
+                        val sa0 = arcA[s]
+                        val sa1 = arcA[s + 1]
+                        val sb0 = arcB[s]
+                        val sb1 = arcB[s + 1]
+                        when {
+                            sa0 == sa1 && sb0 == sb1 -> Unit
+                            sa0 == sa1 -> emitOrientedPoly(intArrayOf(sa0, sb0, sb1), nAvg)
+                            sb0 == sb1 -> emitOrientedPoly(intArrayOf(sa0, sb0, sa1), nAvg)
+                            else -> emitOrientedPoly(intArrayOf(sa0, sb0, sb1, sa1), nAvg)
+                        }
+                    }
+                    // If either endpoint was still shared by multi-face fan polygons, cap the bevel end cleanly
+                    if (a in remainingUnreplacedTargetVerts && a != a0 && a != a1) {
+                        for (s in 0 until segs) {
+                            emitOrientedPoly(intArrayOf(arcA[s], arcA[s + 1], a), nAvg)
+                        }
+                    }
+                    if (b in remainingUnreplacedTargetVerts && b != b0 && b != b1) {
+                        for (s in 0 until segs) {
+                            emitOrientedPoly(intArrayOf(arcB[s], arcB[s + 1], b), nAvg)
+                        }
+                    }
+                }
+            } else if (adj.size == 1) {
+                val f0 = adj[0]
+                val n0 = out.faceNormal(f0)
+                val a0 = cornerVerts[f0 to a] ?: a
+                val b0 = cornerVerts[f0 to b] ?: b
+                if (a0 != a || b0 != b) {
+                    val arcA = getOrCreateArc(a, a0, a)
+                    val arcB = getOrCreateArc(b, b0, b)
+                    for (s in 0 until segs) {
+                        val sa0 = arcA[s]
+                        val sa1 = arcA[s + 1]
+                        val sb0 = arcB[s]
+                        val sb1 = arcB[s + 1]
+                        when {
+                            sa0 == sa1 && sb0 == sb1 -> Unit
+                            sa0 == sa1 -> emitOrientedPoly(intArrayOf(sa0, sb0, sb1), n0)
+                            sb0 == sb1 -> emitOrientedPoly(intArrayOf(sa0, sb0, sa1), n0)
+                            else -> emitOrientedPoly(intArrayOf(sa0, sb0, sb1, sa1), n0)
+                        }
+                    }
                 }
             }
         }
 
-        // Fill corner polygons at vertices touched by >= 3 beveled edges
+        // 5. Fill rounded corner patches at vertices touched by >= 3 corner anchors
         for (v in targetVerts) {
             val adjFaces = vToFaces.getOrNull(v).orEmpty()
             val corners = adjFaces.mapNotNull { fi -> cornerVerts[fi to v] }.distinct()
             if (corners.size >= 3) {
                 val center = corners.fold(Vec3(0f, 0f, 0f)) { acc, idx -> acc + out.vertices[idx] } * (1f / corners.size)
-                val refN = out.normals.getOrElse(v) { Vec3(0f, 1f, 0f) }
-                val sorted = sortPolygonPointsAroundNormal(corners, out.vertices, center, refN)
-                newFaces.add(sorted.toIntArray())
+                val refN = out.normals.getOrElse(v) { Vec3(0f, 1f, 0f) }.normalized()
+                val sortedCorners = sortPolygonPointsAroundNormal(corners, out.vertices, center, refN)
+                if (segs == 1) {
+                    emitOrientedPoly(sortedCorners.toIntArray(), refN)
+                } else {
+                    // Build cyclic boundary loop concatenating the exact edge-bevel arcs between consecutive corners
+                    val boundaryRing = ArrayList<Int>(sortedCorners.size * segs)
+                    for (ci in sortedCorners.indices) {
+                        val c0 = sortedCorners[ci]
+                        val c1 = sortedCorners[(ci + 1) % sortedCorners.size]
+                        val canonicalKey = if (c0 <= c1) Triple(v, c0, c1) else Triple(v, c1, c0)
+                        val segArc = if (arcCache.containsKey(canonicalKey)) {
+                            getOrCreateArc(v, c0, c1)
+                        } else {
+                            // Connect across corner gap if not directly linked by a beveled edge
+                            getOrCreateArc(v, c0, c1)
+                        }
+                        for (s in 0 until segArc.size - 1) {
+                            boundaryRing.add(segArc[s])
+                        }
+                    }
+                    // Compute rounded corner apex blended between corner centroid and original corner vertex V
+                    val vOrig = origVertsSnapshot[v]
+                    val avgHalfCos = corners.mapNotNull { ci ->
+                        val aVec = out.vertices[ci] - vOrig
+                        val cVec = center - vOrig
+                        if (aVec.length() > 1e-5f && cVec.length() > 1e-5f) {
+                            aVec.normalized().dot(cVec.normalized())
+                        } else null
+                    }.takeIf { it.isNotEmpty() }?.average()?.toFloat()?.coerceIn(0f, 0.98f) ?: 0f
+                    val wBase = sqrt(((1f - avgHalfCos) * 0.5f).coerceIn(0.05f, 0.95f))
+                    val wApex = if (prof <= 0.5f) {
+                        wBase * (prof / 0.5f)
+                    } else {
+                        wBase * (1f + ((prof - 0.5f) / 0.5f) * 2.2f)
+                    }
+                    val pApex = (center + vOrig * wApex) * (1f / (1f + wApex))
+                    val avgUv = corners.mapNotNull { out.uvs.getOrNull(it) }.takeIf { it.isNotEmpty() }?.let { list ->
+                        (list.sumOf { it.first.toDouble() } / list.size).toFloat() to
+                            (list.sumOf { it.second.toDouble() } / list.size).toFloat()
+                    }
+                    val avgCol = corners.mapNotNull { out.vertexColors.getOrNull(it) }.takeIf { it.isNotEmpty() }?.let { list ->
+                        var sx = 0f; var sy = 0f; var sz = 0f
+                        for (cv in list) { sx += cv.x; sy += cv.y; sz += cv.z }
+                        val inv = 1f / list.size
+                        Vec3(sx * inv, sy * inv, sz * inv)
+                    }
+                    val apexIdx = out.addVertex(pApex, avgUv, avgCol)
+
+                    if (segs == 2 || boundaryRing.size < 4) {
+                        for (bi in boundaryRing.indices) {
+                            val b0 = boundaryRing[bi]
+                            val b1 = boundaryRing[(bi + 1) % boundaryRing.size]
+                            emitOrientedPoly(intArrayOf(b0, b1, apexIdx), refN)
+                        }
+                    } else {
+                        // Add 1 curved concentric mid-ring so multi-segment corners have spherical quad rings
+                        val midRing = ArrayList<Int>(boundaryRing.size)
+                        for (bi in boundaryRing) {
+                            val bPos = out.vertices[bi]
+                            val wMid = wApex * 0.85f
+                            val midPos = (bPos * 0.25f + vOrig * wMid + pApex * 0.25f) * (1f / (0.5f + wMid))
+                            midRing.add(out.addVertex(midPos, lerpUv(bi, apexIdx, 0.5f), lerpCol(bi, apexIdx, 0.5f)))
+                        }
+                        for (bi in boundaryRing.indices) {
+                            val next = (bi + 1) % boundaryRing.size
+                            emitOrientedPoly(intArrayOf(boundaryRing[bi], boundaryRing[next], midRing[next], midRing[bi]), refN)
+                            emitOrientedPoly(intArrayOf(midRing[bi], midRing[next], apexIdx), refN)
+                        }
+                    }
+                }
             }
         }
 
         out.faces.clear()
         out.faces.addAll(newFaces)
         out.recomputeNormals()
-
-        return if (segments > 1 && out.vertices.size < 16_000) {
-            subdivideCatmullClark(out, 1)
-        } else out
+        return out
     }
 
     fun bevelVertices(mesh: EditableMesh, vertIndices: Set<Int>, width: Float = 0.16f): EditableMesh {

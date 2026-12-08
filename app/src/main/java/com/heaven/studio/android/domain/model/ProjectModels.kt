@@ -126,7 +126,13 @@ data class ExportFormatSpec(
     val supportsCamerasAndLights: Boolean,
     val supportsAxisScale: Boolean,
     val isImplementedNow: Boolean,
-    val compatibilityNote: String
+    val compatibilityNote: String,
+    val supportsGeometry: Boolean = (category == ExportCategory.MODEL_3D),
+    val supportsHierarchy: Boolean = false,
+    val supportsUvs: Boolean = false,
+    val supportsSkeletons: Boolean = supportsRigging,
+    val supportsSkinning: Boolean = supportsRigging,
+    val supportsMorphTargets: Boolean = false
 )
 
 enum class ExportContentScope(val label: String) {

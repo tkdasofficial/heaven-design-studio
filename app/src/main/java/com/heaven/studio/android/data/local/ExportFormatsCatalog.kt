@@ -2,8 +2,42 @@ package com.heaven.studio.android.data.local
 
 import com.heaven.studio.android.domain.model.ExportCategory
 import com.heaven.studio.android.domain.model.ExportFormatSpec
+import com.heaven.studio.android.io.FileFormatId
 
 object ExportFormatsCatalog {
+
+    private fun fromFormat3D(
+        id: String,
+        label: String,
+        format: FileFormatId,
+        category: ExportCategory = ExportCategory.MODEL_3D,
+        supportsAxisScale: Boolean = format.canExport,
+        isImplementedNow: Boolean = format.canExport,
+        noteOverride: String? = null
+    ): ExportFormatSpec {
+        val c = format.capabilities
+        return ExportFormatSpec(
+            id = id,
+            label = label,
+            extension = format.primaryExtension,
+            category = category,
+            supportsTextures = c.textures,
+            supportsMaterials = c.materials,
+            supportsRigging = c.skeletons || c.skinning,
+            supportsAnimation = c.animation,
+            supportsCamerasAndLights = false,
+            supportsAxisScale = supportsAxisScale,
+            isImplementedNow = isImplementedNow,
+            compatibilityNote = noteOverride ?: c.variantNotes.ifBlank { format.capabilitySummary },
+            supportsGeometry = c.geometry,
+            supportsHierarchy = c.hierarchy,
+            supportsUvs = c.uvs,
+            supportsSkeletons = c.skeletons,
+            supportsSkinning = c.skinning,
+            supportsMorphTargets = c.morphTargets
+        )
+    }
+
     val allFormats: List<ExportFormatSpec> = listOf(
         // Project
         ExportFormatSpec(
@@ -18,7 +52,13 @@ object ExportFormatsCatalog {
             supportsCamerasAndLights = true,
             supportsAxisScale = false,
             isImplementedNow = true,
-            compatibilityNote = "Native offline JSON project archive preserving all 2D layers, 3D meshes, UVs, modifiers, materials, and keyframes."
+            compatibilityNote = "Native offline JSON project archive preserving all 2D layers, 3D meshes, UVs, modifiers, materials, and keyframes.",
+            supportsGeometry = true,
+            supportsHierarchy = true,
+            supportsUvs = true,
+            supportsSkeletons = true,
+            supportsSkinning = true,
+            supportsMorphTargets = true
         ),
         ExportFormatSpec(
             id = "json",
@@ -32,7 +72,13 @@ object ExportFormatsCatalog {
             supportsCamerasAndLights = true,
             supportsAxisScale = false,
             isImplementedNow = true,
-            compatibilityNote = "Standard UTF-8 JSON export of the full HEAVEN STUDIO project schema."
+            compatibilityNote = "Standard UTF-8 JSON export of the full HEAVEN STUDIO project schema.",
+            supportsGeometry = true,
+            supportsHierarchy = true,
+            supportsUvs = true,
+            supportsSkeletons = true,
+            supportsSkinning = true,
+            supportsMorphTargets = true
         ),
 
         // 2D
@@ -202,36 +248,81 @@ object ExportFormatsCatalog {
             supportsCamerasAndLights = false,
             supportsAxisScale = false,
             isImplementedNow = false,
-            compatibilityNote = "Targa raster format (encoding engine planned; use PNG, BMP, or TIFF now)."
+            compatibilityNote = "Targa raster encoding is not implemented; export PNG, BMP, or TIFF instead."
         ),
 
-        // 3D
-        ExportFormatSpec("glb", "GLB (Binary glTF 2.0)", "glb", ExportCategory.MODEL_3D, true, true, true, true, false, true, true, "Binary glTF 2.0 scene with meshes, UVs, PBR materials, textures, hierarchy, and animations."),
-        ExportFormatSpec("gltf", "GLTF (glTF 2.0 + Bundle)", "gltf", ExportCategory.MODEL_3D, true, true, true, true, false, true, true, "JSON glTF 2.0 scene (packages .bin and textures automatically in a ZIP bundle if companion files are needed)."),
-        ExportFormatSpec("vrm", "VRM (Humanoid glTF)", "vrm", ExportCategory.MODEL_3D, true, true, true, true, false, true, true, "VRM 0.x/1.0 glTF container with meshes, UVs, PBR materials, and VRM metadata."),
-        ExportFormatSpec("fbx", "FBX (ASCII 7.4)", "fbx", ExportCategory.MODEL_3D, true, true, false, true, false, true, true, "Autodesk ASCII 7.4 FBX scene with geometry, normals, UVs, materials, hierarchy, and keyframe animations."),
-        ExportFormatSpec("obj", "OBJ (Wavefront + MTL)", "obj", ExportCategory.MODEL_3D, true, true, false, false, false, true, true, "Wavefront OBJ geometry with UVs and paired .mtl materials (packages ZIP bundle when materials/textures are included)."),
-        ExportFormatSpec("stl", "STL (Binary / ASCII)", "stl", ExportCategory.MODEL_3D, false, false, false, false, false, true, true, "3D-print-oriented triangle mesh; toggle Binary/ASCII variant below (format drops materials/UVs)."),
-        ExportFormatSpec("ply", "PLY (Polygon File)", "ply", ExportCategory.MODEL_3D, false, false, false, false, false, true, true, "Polygon mesh with vertex normals, UVs, and vertex colors (Binary LE or ASCII)."),
-        ExportFormatSpec("dae", "DAE (Collada 1.4)", "dae", ExportCategory.MODEL_3D, true, true, false, true, false, true, true, "Collada XML scene preserving geometry, UVs, materials, and node hierarchy."),
-        ExportFormatSpec("3ds", "3DS (3D Studio)", "3ds", ExportCategory.MODEL_3D, false, true, false, false, false, true, true, "Legacy 3DS binary chunks with meshes, UVs, and material diffuse colors."),
-        ExportFormatSpec("usda", "USDA (ASCII USD)", "usda", ExportCategory.MODEL_3D, true, true, false, true, false, true, true, "Human-readable USD ASCII scene with Mesh prims, Xform hierarchy, UVs, and PreviewSurface materials."),
-        ExportFormatSpec("usdz", "USDZ (AR USD Archive)", "usdz", ExportCategory.MODEL_3D, true, true, false, true, false, true, true, "64-byte aligned uncompressed USDZ archive bundling root.usda and textures."),
-        ExportFormatSpec("3mf", "3MF (Manufacturing)", "3mf", ExportCategory.MODEL_3D, false, true, false, false, false, true, true, "OPC ZIP 3MF manufacturing package with 3D/3dmodel.model mesh and base material colors."),
-        ExportFormatSpec("amf", "AMF (Additive Mfg)", "amf", ExportCategory.MODEL_3D, false, true, false, false, false, true, true, "Additive Manufacturing XML mesh with vertex colors and material definitions."),
-        ExportFormatSpec("x3d", "X3D (Extensible 3D)", "x3d", ExportCategory.MODEL_3D, false, true, false, false, false, true, true, "X3D XML scene with IndexedFaceSet geometry, normals, UVs, and Material nodes."),
-        ExportFormatSpec("usd", "USD (ASCII Stage)", "usd", ExportCategory.MODEL_3D, true, true, false, true, false, true, true, "Exports ASCII USD stage (use USDZ for packaged AR assets; binary PXR-USDC write is not emitted)."),
-        ExportFormatSpec("abc", "ABC / Alembic", "abc", ExportCategory.MODEL_3D, false, false, false, true, true, true, false, "Alembic Ogawa/HDF5 cache export is not implemented yet."),
-        ExportFormatSpec("blend", "BLEND (Blender Native)", "blend", ExportCategory.MODEL_3D, true, true, true, true, true, false, false, "BLEND is import/inspect-only; export GLB, FBX, or OBJ to open directly in Blender."),
+        // 3D (capabilities derived from FileFormatId.capabilities)
+        fromFormat3D("glb", "GLB (Binary glTF 2.0)", FileFormatId.GLB),
+        fromFormat3D("gltf", "GLTF (glTF 2.0 + Bundle)", FileFormatId.GLTF),
+        fromFormat3D("vrm", "VRM (Humanoid glTF)", FileFormatId.VRM),
+        fromFormat3D("fbx", "FBX (ASCII 7.4 Export / ASCII+Bin Import)", FileFormatId.FBX),
+        fromFormat3D("obj", "OBJ (Wavefront + MTL)", FileFormatId.OBJ),
+        fromFormat3D("stl", "STL (Binary / ASCII)", FileFormatId.STL),
+        fromFormat3D("ply", "PLY (Polygon File)", FileFormatId.PLY),
+        fromFormat3D("dae", "DAE (Collada 1.4)", FileFormatId.DAE),
+        fromFormat3D("3ds", "3DS (3D Studio Binary)", FileFormatId.FMT_3DS),
+        fromFormat3D("usda", "USDA (ASCII USD)", FileFormatId.USDA),
+        fromFormat3D("usdz", "USDZ (AR USD Archive)", FileFormatId.USDZ),
+        fromFormat3D("3mf", "3MF (Manufacturing)", FileFormatId.FMT_3MF),
+        fromFormat3D("amf", "AMF (Additive Mfg)", FileFormatId.AMF),
+        fromFormat3D("x3d", "X3D (Extensible 3D)", FileFormatId.X3D),
+        fromFormat3D("usd", "USD (ASCII Stage)", FileFormatId.USD),
+        ExportFormatSpec(
+            id = "abc",
+            label = "ABC / Alembic",
+            extension = "abc",
+            category = ExportCategory.MODEL_3D,
+            supportsTextures = false,
+            supportsMaterials = false,
+            supportsRigging = false,
+            supportsAnimation = false,
+            supportsCamerasAndLights = false,
+            supportsAxisScale = false,
+            isImplementedNow = false,
+            compatibilityNote = "Alembic Ogawa/HDF5 cache import/export is not implemented.",
+            supportsGeometry = false
+        ),
+        fromFormat3D(
+            id = "blend",
+            label = "BLEND (Blender Native)",
+            format = FileFormatId.BLEND,
+            supportsAxisScale = false,
+            isImplementedNow = false,
+            noteOverride = "BLEND is structural inspect-only (header & bounding preview); export GLB, FBX, or OBJ for full mesh workflows."
+        ),
+        fromFormat3D(
+            id = "step",
+            label = "STEP (ISO 10303-21 CAD)",
+            format = FileFormatId.STEP,
+            supportsAxisScale = false,
+            isImplementedNow = false,
+            noteOverride = "STEP is structural inspect-only (CARTESIAN_POINT hull preview); CAD B-Rep export is not implemented."
+        ),
+        fromFormat3D(
+            id = "iges",
+            label = "IGES (CAD Exchange)",
+            format = FileFormatId.IGES,
+            supportsAxisScale = false,
+            isImplementedNow = false,
+            noteOverride = "IGES is structural inspect-only; NURBS CAD export is not implemented."
+        ),
+        fromFormat3D(
+            id = "usdc",
+            label = "USDC (Binary USD Crate)",
+            format = FileFormatId.USDC,
+            supportsAxisScale = false,
+            isImplementedNow = false,
+            noteOverride = "Binary PXR-USDC Crate is header/TOC inspect-only; export USDA or USDZ instead."
+        ),
 
         // Animation / Motion
-        ExportFormatSpec("fbx_anim", "FBX Scene + Animation", "fbx", ExportCategory.ANIMATION_MOTION, false, true, false, true, false, true, true, "ASCII 7.4 FBX scene containing meshes and keyframed transform animation curves."),
-        ExportFormatSpec("gltf_anim", "GLB Scene + Animation", "glb", ExportCategory.ANIMATION_MOTION, true, true, true, true, false, true, true, "Binary glTF 2.0 containing scene hierarchy and keyframe animation tracks."),
+        fromFormat3D("fbx_anim", "FBX Scene + Animation (ASCII 7.4)", FileFormatId.FBX, ExportCategory.ANIMATION_MOTION),
+        fromFormat3D("gltf_anim", "GLB Scene + Animation", FileFormatId.GLB, ExportCategory.ANIMATION_MOTION),
         ExportFormatSpec("gif_anim", "Animated GIF Loop", "gif", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, true, "Exports all 2D timeline frames into a looping GIF89a animation with per-frame durations."),
         ExportFormatSpec("img_seq", "Image Sequence (PNG ZIP)", "zip", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, true, "Exports every 2D animation frame as numbered PNGs inside a ZIP package."),
-        ExportFormatSpec("bvh", "BVH (Motion Capture)", "bvh", ExportCategory.ANIMATION_MOTION, false, false, true, true, false, true, true, "Biovision Hierarchy (.bvh) skeleton hierarchy and motion curve export."),
-        ExportFormatSpec("alembic_anim", "Alembic Motion", "abc", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, true, false, "Baked vertex/transform motion cache export is planned."),
-        ExportFormatSpec("mp4", "MP4 Video", "mp4", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, false, "H.264 video encoding is planned for a future phase (import inspection is supported now).")
+        fromFormat3D("bvh", "BVH (Motion Capture)", FileFormatId.BVH, ExportCategory.ANIMATION_MOTION),
+        ExportFormatSpec("alembic_anim", "Alembic Motion", "abc", ExportCategory.ANIMATION_MOTION, false, false, false, false, false, false, false, "Alembic Ogawa/HDF5 animation cache export is not implemented.", supportsGeometry = false),
+        ExportFormatSpec("mp4", "MP4 Video", "mp4", ExportCategory.ANIMATION_MOTION, false, false, false, false, false, false, false, "MP4 video muxing/encoding is not implemented; import inspection only.")
     )
 
     val supported3DImportExtensions = setOf(
@@ -239,13 +330,13 @@ object ExportFormatsCatalog {
         "usd", "usda", "usdz", "vrm", "bvh", "3mf", "amf", "x3d"
     )
     val partial3DImportExtensions = setOf("usdc", "step", "stp", "iges", "igs", "blend")
-    val planned3DImportExtensions = setOf("abc")
+    val planned3DImportExtensions = emptySet<String>()
     val supported2DImportExtensions = setOf(
         "png", "jpg", "jpeg", "webp", "bmp", "dib", "tiff", "tif",
         "gif", "svg", "ico", "exr", "hdr", "psd"
     )
     val partial2DImportExtensions = setOf("ai")
-    val planned2DImportExtensions = setOf("tga")
+    val planned2DImportExtensions = emptySet<String>()
     val supportedMediaExtensions = setOf("mp4", "m4v", "webm", "wav", "mp3", "ogg", "oga")
     val supportedDataAndArchiveExtensions = setOf("json", "xml", "txt", "md", "csv", "zip")
     val plannedAnimImportExtensions = emptySet<String>()

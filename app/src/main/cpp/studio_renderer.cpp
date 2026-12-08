@@ -15,7 +15,69 @@ namespace heaven {
 
 namespace {
 
-constexpr const char* kPbrVertexSrc = R"(#version 300 es
+constexpr const char* kPbrVertexWithDispSrc = R"(#version 300 es
+precision highp float;
+precision highp sampler2D;
+
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec4 aModelCol0;
+layout(location = 4) in vec4 aModelCol1;
+layout(location = 5) in vec4 aModelCol2;
+layout(location = 6) in vec4 aModelCol3;
+layout(location = 7) in vec2 aUv;
+
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform mat4 uLightSpaceMatrix;
+uniform vec4 uUvTransform; // xy = scale, zw = offset
+uniform float uUvRotation;
+uniform int uHasDispTex;
+uniform sampler2D uDispTex;
+uniform float uDispScale;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec4 vVertexColor;
+out vec4 vLightSpacePos;
+out vec2 vUv;
+
+vec2 transformVertUv(vec2 uv) {
+    vec2 centered = uv - vec2(0.5);
+    float c = cos(uUvRotation);
+    float s = sin(uUvRotation);
+    vec2 rot = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + vec2(0.5);
+    return rot * uUvTransform.xy + uUvTransform.zw;
+}
+
+void main() {
+    mat4 model = mat4(aModelCol0, aModelCol1, aModelCol2, aModelCol3);
+    vec4 worldPos = model * vec4(aPos, 1.0);
+
+    mat3 m3 = mat3(model);
+    float det = determinant(m3);
+    mat3 normalMat = abs(det) > 1e-8 ? transpose(inverse(m3)) : m3;
+    vec3 n = normalMat * aNormal;
+    float nLen = length(n);
+    vec3 worldN = nLen > 1e-5 ? (n / nLen) : vec3(0.0, 1.0, 0.0);
+
+    if (uHasDispTex == 1 && abs(uDispScale) > 1e-5) {
+        vec2 dispUv = transformVertUv(aUv);
+        float disp = textureLod(uDispTex, dispUv, 0.0).r - 0.5;
+        worldPos.xyz += worldN * (disp * clamp(uDispScale, -2.0, 2.0));
+    }
+
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = worldN;
+    vVertexColor = aColor;
+    vLightSpacePos = uLightSpaceMatrix * worldPos;
+    vUv = aUv;
+    gl_Position = uProj * uView * worldPos;
+}
+)";
+
+constexpr const char* kPbrVertexFallbackSrc = R"(#version 300 es
 precision highp float;
 
 layout(location = 0) in vec3 aPos;
@@ -87,6 +149,7 @@ uniform float uUseVertexColor;
 uniform int uDoubleSided;
 
 uniform int uPreviewChannel;
+uniform int uWorkflowMode; // 0 = Metallic-Roughness, 1 = Specular-Glossiness
 uniform int uAlphaMode;
 uniform float uAlphaCutoff;
 uniform float uNormalScale;
@@ -96,6 +159,10 @@ uniform float uClearcoatRoughness;
 uniform float uSheen;
 uniform float uIor;
 uniform float uTransmission;
+uniform float uSpecularFactor;
+uniform vec3 uSpecularTint;
+uniform float uGlossiness;
+uniform float uHeightScale;
 uniform vec4 uUvTransform; // xy = scale, zw = offset
 uniform float uUvRotation;
 
@@ -113,6 +180,12 @@ uniform int uHasEmissiveTex;
 uniform sampler2D uEmissiveTex;
 uniform int uHasOpacityTex;
 uniform sampler2D uOpacityTex;
+uniform int uHasHeightTex;
+uniform sampler2D uHeightTex;
+uniform int uHasSpecularTex;
+uniform sampler2D uSpecularTex;
+uniform int uHasClearcoatTex;
+uniform sampler2D uClearcoatTex;
 
 out vec4 fragColor;
 
@@ -126,19 +199,51 @@ vec2 transformUv(vec2 uv) {
     return rot * uUvTransform.xy + uUvTransform.zw;
 }
 
-vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
+mat3 computeTbn(vec3 N, vec3 worldPos, vec2 uv) {
     vec3 dp1 = dFdx(worldPos);
     vec3 dp2 = dFdy(worldPos);
     vec2 duv1 = dFdx(uv);
     vec2 duv2 = dFdy(uv);
     float det = duv1.x * duv2.y - duv1.y * duv2.x;
-    if (abs(det) < 1e-6) return N;
+    if (abs(det) < 1e-6) {
+        vec3 up = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(up, N));
+        vec3 B = cross(N, T);
+        return mat3(T, B, N);
+    }
     vec3 dp2perp = cross(dp2, N);
     vec3 dp1perp = cross(N, dp1);
     vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
     vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
     float invmax = inversesqrt(max(dot(T, T), max(dot(B, B), 1e-8)));
-    mat3 tbn = mat3(T * invmax, B * invmax, N);
+    return mat3(T * invmax, B * invmax, N);
+}
+
+vec2 parallaxUvOffset(vec2 uv, mat3 tbn, vec3 V, float heightScale) {
+    vec3 vTan = normalize(vec3(dot(V, tbn[0]), dot(V, tbn[1]), dot(V, tbn[2])));
+    float vz = max(abs(vTan.z), 0.25);
+    const float numLayers = 8.0;
+    float layerDepth = 1.0 / numLayers;
+    float curLayerDepth = 0.0;
+    vec2 P = (vTan.xy / vz) * clamp(heightScale, 0.0, 0.2);
+    vec2 deltaUv = P / numLayers;
+    vec2 curUv = uv;
+    float curDepthMap = 1.0 - texture(uHeightTex, curUv).r;
+    for (int i = 0; i < 8; ++i) {
+        if (curLayerDepth >= curDepthMap) break;
+        curUv -= deltaUv;
+        curDepthMap = 1.0 - texture(uHeightTex, curUv).r;
+        curLayerDepth += layerDepth;
+    }
+    vec2 prevUv = curUv + deltaUv;
+    float afterDepth = curDepthMap - curLayerDepth;
+    float beforeDepth = (1.0 - texture(uHeightTex, prevUv).r) - (curLayerDepth - layerDepth);
+    float denom = afterDepth - beforeDepth;
+    float weight = abs(denom) > 1e-5 ? clamp(afterDepth / denom, 0.0, 1.0) : 0.5;
+    return mix(curUv, prevUv, weight);
+}
+
+vec3 perturbNormalWithTbn(mat3 tbn, vec3 mapN, float scale) {
     vec3 tangentN = normalize(vec3((mapN.xy * 2.0 - 1.0) * scale, mapN.z * 2.0 - 1.0));
     return normalize(tbn * tangentN);
 }
@@ -170,7 +275,7 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
 
 vec3 evalDirLight(
     vec3 N, vec3 V, vec3 lightDirFromLight, vec3 radiance,
-    vec3 albedo, float metallic, float roughness, vec3 F0,
+    vec3 albedo, float diffuseWeight, float roughness, vec3 F0,
     float clearcoat, float clearcoatRough, float sheen
 ) {
     vec3 L = normalize(-lightDirFromLight);
@@ -188,7 +293,7 @@ vec3 evalDirLight(
     vec3 specular = num / denom;
 
     vec3 kS = F;
-    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+    vec3 kD = (vec3(1.0) - kS) * diffuseWeight;
     vec3 baseBrdf = kD * albedo / PI + specular;
 
     if (clearcoat > 0.001) {
@@ -241,12 +346,23 @@ void main() {
     if (uDoubleSided == 1 && !gl_FrontFacing) {
         N = -N;
     }
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    mat3 tbn = computeTbn(N, vWorldPos, uv);
+    if (uHasHeightTex == 1 && uHeightScale > 0.0001) {
+        uv = parallaxUvOffset(uv, tbn, V, uHeightScale);
+    }
     if (uHasNormalTex == 1) {
         vec3 nSample = texture(uNormalTex, uv).rgb;
-        N = perturbNormal(N, vWorldPos, uv, nSample, max(uNormalScale, 0.0));
+        N = perturbNormalWithTbn(tbn, nSample, max(uNormalScale, 0.0));
+    } else if (uHasHeightTex == 1 && uHeightScale > 0.0001) {
+        float hC = texture(uHeightTex, uv).r;
+        float hX = texture(uHeightTex, uv + vec2(0.002, 0.0)).r;
+        float hY = texture(uHeightTex, uv + vec2(0.0, 0.002)).r;
+        float bumpStr = clamp(uHeightScale * 18.0, 0.0, 4.0);
+        vec3 bumpTan = normalize(vec3((hC - hX) * bumpStr, (hC - hY) * bumpStr, 1.0));
+        N = normalize(tbn * bumpTan);
     }
 
-    vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 vcLin = pow(max(vVertexColor.rgb, vec3(0.0)), vec3(2.2));
     vec3 baseLin = pow(max(uBaseColorFactor.rgb, vec3(0.0)), vec3(2.2));
     float baseAlpha = clamp(uBaseColorFactor.a, 0.0, 1.0);
@@ -263,10 +379,39 @@ void main() {
     }
 
     vec3 albedo = baseLin * mix(vec3(1.0), vcLin, clamp(uUseVertexColor, 0.0, 1.0));
-    float metallic = clamp(uMetallic * (uHasMetalTex == 1 ? texture(uMetalTex, uv).b : 1.0), 0.0, 1.0);
-    float roughness = clamp(uRoughness * (uHasRoughTex == 1 ? texture(uRoughTex, uv).g : 1.0), 0.06, 1.0);
+    float metallic = 0.0;
+    float roughness = 0.5;
+    float diffuseWeight = 1.0;
+    vec3 F0 = vec3(0.04);
+
+    vec3 specTintLin = pow(max(uSpecularTint, vec3(0.0)), vec3(2.2));
+    vec3 specTexLin = (uHasSpecularTex == 1)
+        ? pow(max(texture(uSpecularTex, uv).rgb, vec3(0.0)), vec3(2.2))
+        : vec3(1.0);
+
+    if (uWorkflowMode == 1) {
+        float gloss = clamp(uGlossiness * (uHasRoughTex == 1 ? texture(uRoughTex, uv).g : 1.0), 0.0, 0.98);
+        roughness = clamp(1.0 - gloss, 0.06, 1.0);
+        float specScalar = (uHasSpecularTex == 1) ? 1.0 : clamp(uSpecularFactor, 0.0, 1.0);
+        F0 = clamp(specTintLin * specTexLin * specScalar, vec3(0.0), vec3(1.0));
+        metallic = max(F0.r, max(F0.g, F0.b));
+        diffuseWeight = clamp(1.0 - metallic, 0.0, 1.0);
+    } else {
+        metallic = clamp(uMetallic * (uHasMetalTex == 1 ? texture(uMetalTex, uv).b : 1.0), 0.0, 1.0);
+        roughness = clamp(uRoughness * (uHasRoughTex == 1 ? texture(uRoughTex, uv).g : 1.0), 0.06, 1.0);
+        float iorTerm = (uIor - 1.0) / max(uIor + 1.0, 1.001);
+        float dielectricF0 = clamp(iorTerm * iorTerm, 0.02, 0.25);
+        float specLevel = (uHasSpecularTex == 1)
+            ? (2.0 * clamp(uSpecularFactor, 0.0, 1.0) * specTexLin.r)
+            : (2.0 * clamp(uSpecularFactor, 0.0, 1.0));
+        vec3 dielectricSpec = clamp(vec3(dielectricF0) * specLevel * specTintLin, vec3(0.0), vec3(0.95));
+        F0 = mix(dielectricSpec, albedo, metallic);
+        diffuseWeight = 1.0 - metallic;
+    }
+
     float ao = (uHasAoTex == 1) ? mix(1.0, texture(uAoTex, uv).r, clamp(uAoStrength, 0.0, 1.0)) : 1.0;
     vec3 emission = uEmissionColor * (uHasEmissiveTex == 1 ? pow(texture(uEmissiveTex, uv).rgb, vec3(2.2)) : vec3(1.0));
+    float clearcoatEff = clamp(uClearcoat * (uHasClearcoatTex == 1 ? texture(uClearcoatTex, uv).r : 1.0), 0.0, 1.0);
 
     // Diagnostic preview channels
     if (uPreviewChannel == 1) {
@@ -302,10 +447,6 @@ void main() {
         return;
     }
 
-    float iorTerm = (uIor - 1.0) / max(uIor + 1.0, 1.001);
-    float dielectricF0 = clamp(iorTerm * iorTerm, 0.02, 0.25);
-    vec3 F0 = mix(vec3(dielectricF0), albedo, metallic);
-
     float shadowFactor = 1.0;
     if (uShadowsEnabled == 1) {
         shadowFactor = computeShadowPCF(vLightSpacePos, N, uKeyLightDir);
@@ -313,24 +454,24 @@ void main() {
 
     float ccRough = clamp(uClearcoatRoughness, 0.04, 1.0);
     vec3 Lo = vec3(0.0);
-    Lo += evalDirLight(N, V, uKeyLightDir, uKeyLightColor, albedo, metallic, roughness, F0, uClearcoat, ccRough, uSheen) * shadowFactor;
-    Lo += evalDirLight(N, V, uFillLightDir, uFillLightColor, albedo, metallic, roughness, F0, uClearcoat, ccRough, uSheen);
-    Lo += evalDirLight(N, V, uRimLightDir, uRimLightColor, albedo, metallic, roughness, F0, uClearcoat, ccRough, uSheen);
+    Lo += evalDirLight(N, V, uKeyLightDir, uKeyLightColor, albedo, diffuseWeight, roughness, F0, clearcoatEff, ccRough, uSheen) * shadowFactor;
+    Lo += evalDirLight(N, V, uFillLightDir, uFillLightColor, albedo, diffuseWeight, roughness, F0, clearcoatEff, ccRough, uSheen);
+    Lo += evalDirLight(N, V, uRimLightDir, uRimLightColor, albedo, diffuseWeight, roughness, F0, clearcoatEff, ccRough, uSheen);
 
     // Studio Hemisphere IBL diffuse + glossy sky/ground reflection
     float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 skyIrrad = vec3(0.58, 0.62, 0.70);
     vec3 groundIrrad = vec3(0.22, 0.22, 0.24);
-    vec3 ambientDiffuse = mix(groundIrrad, skyIrrad, hemi) * albedo * (1.0 - metallic) * (1.0 - uTransmission * 0.85) * uAmbientStrength * ao;
+    vec3 ambientDiffuse = mix(groundIrrad, skyIrrad, hemi) * albedo * diffuseWeight * (1.0 - uTransmission * 0.85) * uAmbientStrength * ao;
 
     vec3 R = reflect(-V, N);
     float reflHemi = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 envSpec = mix(vec3(0.16, 0.17, 0.19), vec3(0.75, 0.80, 0.90), pow(reflHemi, 1.5));
     vec3 F_env = fresnelSchlick(max(dot(N, V), 0.0), F0);
     vec3 ambientSpecular = envSpec * F_env * (1.0 - roughness * 0.72) * (0.45 + 0.55 * uAmbientStrength) * ao;
-    if (uClearcoat > 0.001) {
+    if (clearcoatEff > 0.001) {
         float ccFenv = fresnelSchlick(max(dot(N, V), 0.0), vec3(0.04)).r;
-        ambientSpecular += envSpec * ccFenv * (1.0 - ccRough * 0.8) * uClearcoat * 0.5;
+        ambientSpecular += envSpec * ccFenv * (1.0 - ccRough * 0.8) * clearcoatEff * 0.5;
     }
 
     vec3 color = ambientDiffuse + ambientSpecular + Lo + emission;
@@ -746,7 +887,20 @@ void StudioRenderer::renderLoop() {
 bool StudioRenderer::ensureGlResources() {
     if (glResourcesReady_) return true;
 
-    if (!pbrShader_.compileAndLink(kPbrVertexSrc, kPbrFragmentSrc, "StudioPBR") ||
+    glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &maxVertTexUnits_);
+    bool pbrCompiled = false;
+    if (maxVertTexUnits_ > 0) {
+        pbrCompiled = pbrShader_.compileAndLink(kPbrVertexWithDispSrc, kPbrFragmentSrc, "StudioPBR");
+        if (!pbrCompiled) {
+            LOGW("PBR shader with vertex displacement failed to link (maxVertTexUnits=%d), falling back to non-displaced vertex shader", maxVertTexUnits_);
+            maxVertTexUnits_ = 0;
+        }
+    }
+    if (!pbrCompiled) {
+        pbrCompiled = pbrShader_.compileAndLink(kPbrVertexFallbackSrc, kPbrFragmentSrc, "StudioPBR");
+    }
+
+    if (!pbrCompiled ||
         !shadowShader_.compileAndLink(kShadowVertexSrc, kShadowFragmentSrc, "ShadowDepth") ||
         !unlitShader_.compileAndLink(kUnlitVertexSrc, kUnlitFragmentSrc, "UnlitLinePoint") ||
         !resolveShader_.compileAndLink(kResolveVertexSrc, kResolveFragmentSrc, "ResolveFXAA")) {
@@ -775,6 +929,7 @@ bool StudioRenderer::ensureGlResources() {
     pbrUseVcLoc_ = pbrShader_.uniformLocation("uUseVertexColor");
     pbrDoubleSidedLoc_ = pbrShader_.uniformLocation("uDoubleSided");
     pbrPreviewChannelLoc_ = pbrShader_.uniformLocation("uPreviewChannel");
+    pbrWorkflowModeLoc_ = pbrShader_.uniformLocation("uWorkflowMode");
     pbrAlphaModeLoc_ = pbrShader_.uniformLocation("uAlphaMode");
     pbrAlphaCutoffLoc_ = pbrShader_.uniformLocation("uAlphaCutoff");
     pbrNormalScaleLoc_ = pbrShader_.uniformLocation("uNormalScale");
@@ -784,6 +939,11 @@ bool StudioRenderer::ensureGlResources() {
     pbrSheenLoc_ = pbrShader_.uniformLocation("uSheen");
     pbrIorLoc_ = pbrShader_.uniformLocation("uIor");
     pbrTransmissionLoc_ = pbrShader_.uniformLocation("uTransmission");
+    pbrSpecularFactorLoc_ = pbrShader_.uniformLocation("uSpecularFactor");
+    pbrSpecularTintLoc_ = pbrShader_.uniformLocation("uSpecularTint");
+    pbrGlossinessLoc_ = pbrShader_.uniformLocation("uGlossiness");
+    pbrHeightScaleLoc_ = pbrShader_.uniformLocation("uHeightScale");
+    pbrDispScaleLoc_ = pbrShader_.uniformLocation("uDispScale");
     pbrUvTransformLoc_ = pbrShader_.uniformLocation("uUvTransform");
     pbrUvRotLoc_ = pbrShader_.uniformLocation("uUvRotation");
     pbrHasAlbedoLoc_ = pbrShader_.uniformLocation("uHasAlbedoTex");
@@ -800,6 +960,14 @@ bool StudioRenderer::ensureGlResources() {
     pbrEmissiveTexLoc_ = pbrShader_.uniformLocation("uEmissiveTex");
     pbrHasOpacityLoc_ = pbrShader_.uniformLocation("uHasOpacityTex");
     pbrOpacityTexLoc_ = pbrShader_.uniformLocation("uOpacityTex");
+    pbrHasHeightLoc_ = pbrShader_.uniformLocation("uHasHeightTex");
+    pbrHeightTexLoc_ = pbrShader_.uniformLocation("uHeightTex");
+    pbrHasDispLoc_ = pbrShader_.uniformLocation("uHasDispTex");
+    pbrDispTexLoc_ = pbrShader_.uniformLocation("uDispTex");
+    pbrHasSpecularLoc_ = pbrShader_.uniformLocation("uHasSpecularTex");
+    pbrSpecularTexLoc_ = pbrShader_.uniformLocation("uSpecularTex");
+    pbrHasClearcoatLoc_ = pbrShader_.uniformLocation("uHasClearcoatTex");
+    pbrClearcoatTexLoc_ = pbrShader_.uniformLocation("uClearcoatTex");
 
     shadowLightSpaceLoc_ = shadowShader_.uniformLocation("uLightSpaceMatrix");
 
@@ -1161,6 +1329,7 @@ void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32
     glUniform3f(pbrEmissionLoc_, batch.emissionR, batch.emissionG, batch.emissionB);
     glUniform1f(pbrUseVcLoc_, batch.useVertexColor);
     glUniform1i(pbrDoubleSidedLoc_, doubleSidedOverride);
+    glUniform1i(pbrWorkflowModeLoc_, batch.workflowMode);
     glUniform1i(pbrAlphaModeLoc_, batch.alphaMode);
     glUniform1f(pbrAlphaCutoffLoc_, batch.alphaCutoff);
     glUniform1f(pbrNormalScaleLoc_, batch.normalScale);
@@ -1170,10 +1339,18 @@ void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32
     glUniform1f(pbrSheenLoc_, batch.sheen);
     glUniform1f(pbrIorLoc_, batch.ior);
     glUniform1f(pbrTransmissionLoc_, batch.transmission);
+    glUniform1f(pbrSpecularFactorLoc_, batch.specularFactor);
+    glUniform3f(pbrSpecularTintLoc_, batch.specularTintR, batch.specularTintG, batch.specularTintB);
+    glUniform1f(pbrGlossinessLoc_, batch.glossiness);
+    glUniform1f(pbrHeightScaleLoc_, batch.heightScale);
+    if (pbrDispScaleLoc_ >= 0) {
+        glUniform1f(pbrDispScaleLoc_, batch.displacementStrength);
+    }
     glUniform4f(pbrUvTransformLoc_, batch.uvScaleU, batch.uvScaleV, batch.uvOffsetU, batch.uvOffsetV);
     glUniform1f(pbrUvRotLoc_, batch.uvRotationRad);
 
     auto bindSlot = [&](int unit, GLint hasLoc, GLint samplerLoc, int32_t key) {
+        if (hasLoc < 0 || samplerLoc < 0) return;
         auto it = (key > 0) ? gpuTextures_.find(key) : gpuTextures_.end();
         if (it != gpuTextures_.end() && it->second != 0) {
             glActiveTexture(GL_TEXTURE0 + unit);
@@ -1191,6 +1368,14 @@ void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32
     bindSlot(5, pbrHasAoLoc_, pbrAoTexLoc_, batch.aoTexKey);
     bindSlot(6, pbrHasEmissiveLoc_, pbrEmissiveTexLoc_, batch.emissiveTexKey);
     bindSlot(7, pbrHasOpacityLoc_, pbrOpacityTexLoc_, batch.opacityTexKey);
+    bindSlot(8, pbrHasHeightLoc_, pbrHeightTexLoc_, batch.heightTexKey);
+    if (maxVertTexUnits_ > 0 && pbrHasDispLoc_ >= 0 && pbrDispTexLoc_ >= 0) {
+        bindSlot(9, pbrHasDispLoc_, pbrDispTexLoc_, batch.displacementTexKey);
+    } else if (pbrHasDispLoc_ >= 0) {
+        glUniform1i(pbrHasDispLoc_, 0);
+    }
+    bindSlot(10, pbrHasSpecularLoc_, pbrSpecularTexLoc_, batch.specularTexKey);
+    bindSlot(11, pbrHasClearcoatLoc_, pbrClearcoatTexLoc_, batch.clearcoatTexKey);
     glActiveTexture(GL_TEXTURE0);
 }
 

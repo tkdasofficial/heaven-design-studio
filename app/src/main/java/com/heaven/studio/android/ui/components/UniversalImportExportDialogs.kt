@@ -233,7 +233,7 @@ fun ImportFlowDialog(
                     ) {
                         Text("Format Compatibility Reference", style = MaterialTheme.typography.titleSmall)
                         FormatRefBlock("Native Projects", ".hstudio, .json (HEAVEN STUDIO archives)")
-                        FormatRefBlock("Full 3D Meshes / Scenes", "GLB, GLTF, FBX (ASCII/Bin), OBJ (+MTL), STL, PLY, DAE, 3DS, USDA, USDZ, VRM, 3MF, AMF, X3D, BVH (Mocap Skeleton & Clips)")
+                        FormatRefBlock("Full 3D Meshes / Scenes", "GLB, GLTF, FBX (ASCII full / Bin mesh+UVs), OBJ (+MTL), STL, PLY, DAE, 3DS, USDA, USDZ, VRM, 3MF, AMF, X3D, BVH (Mocap Skeleton & Clips)")
                         FormatRefBlock("Partial / CAD / Binary Inspection", "USDC, STEP (.step/.stp), IGES (.iges/.igs), BLEND (header + metadata/proxy)")
                         FormatRefBlock("Full 2D Images & Vectors", "PNG, JPG/JPEG, WebP, BMP, TIFF, GIF (animated frames), SVG (editable vectors), ICO, EXR, HDR, PSD (layers), AI (PDF preview)")
                         FormatRefBlock("Media & Archives", "MP4, WebM, WAV, MP3, OGG metadata/poster; JSON, XML, TXT; Safe ZIP extraction (zip-slip guarded)")
@@ -279,6 +279,7 @@ private fun FormatRefBlock(title: String, formats: String) {
 }
 
 // S-13: Universal Export & Package Output Dialog
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExportDialog(
     state: ExportFlowUiState,
@@ -291,7 +292,9 @@ fun ExportDialog(
 ) {
     val doc = state.sourceProject ?: return
     val fmt = state.selectedFormat
-    val producesZipBundle = fmt.id == "img_seq" || fmt.id == "gltf" || (fmt.id == "obj" && state.includeMaterials)
+    val producesZipBundle = fmt.id == "img_seq" || fmt.id == "gltf" ||
+        (fmt.id == "obj" && state.includeMaterials) ||
+        (fmt.id in setOf("fbx", "dae", "3ds", "usda") && state.includeTextures && doc.state3D.textures.isNotEmpty())
     val suggestedExtension = if (producesZipBundle) "zip" else fmt.extension
     val suggestedMime = when {
         producesZipBundle -> "application/zip"
@@ -351,10 +354,11 @@ fun ExportDialog(
                             .fillMaxHeight()
                             .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(8.dp))
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .padding(8.dp),
+                            .padding(8.dp)
+                            .testTag("export_formats_list"),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(ExportFormatsCatalog.allFormats.filter { it.category == selectedCat }) { spec ->
+                        items(ExportFormatsCatalog.allFormats.filter { it.category == selectedCat }, key = { it.id }) { spec ->
                             val isSel = spec.id == fmt.id
                             Row(
                                 modifier = Modifier
@@ -369,6 +373,7 @@ fun ExportDialog(
                                         if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
                                         RoundedCornerShape(6.dp)
                                     )
+                                    .testTag("export_format_${spec.id}")
                                     .clickable { onUpdate { it.copy(selectedFormat = spec) } }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -418,20 +423,77 @@ fun ExportDialog(
                                 valueRange = 25f..200f
                             )
                         } else {
-                            Text("Include Options", style = MaterialTheme.typography.titleSmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                if (fmt.supportsTextures) FilterChip(selected = state.includeTextures, onClick = { onUpdate { it.copy(includeTextures = !it.includeTextures) } }, label = { Text("Textures") })
-                                if (fmt.supportsMaterials) FilterChip(selected = state.includeMaterials, onClick = { onUpdate { it.copy(includeMaterials = !it.includeMaterials) } }, label = { Text("Materials") })
-                                if (fmt.supportsAnimation) FilterChip(selected = state.includeAnimation, onClick = { onUpdate { it.copy(includeAnimation = !it.includeAnimation) } }, label = { Text("Animation") })
+                            Text("Include Options (Gated by ${fmt.extension.uppercase()} Capabilities)", style = MaterialTheme.typography.titleSmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = state.includeMaterials && fmt.supportsMaterials,
+                                    enabled = fmt.supportsMaterials,
+                                    onClick = { onUpdate { it.copy(includeMaterials = !it.includeMaterials) } },
+                                    label = { Text("Materials") },
+                                    modifier = Modifier.testTag("export_include_materials_chip")
+                                )
+                                FilterChip(
+                                    selected = state.includeTextures && fmt.supportsTextures,
+                                    enabled = fmt.supportsTextures,
+                                    onClick = { onUpdate { it.copy(includeTextures = !it.includeTextures) } },
+                                    label = { Text("Textures") },
+                                    modifier = Modifier.testTag("export_include_textures_chip")
+                                )
+                                FilterChip(
+                                    selected = state.includeRigging && fmt.supportsRigging,
+                                    enabled = fmt.supportsRigging,
+                                    onClick = { onUpdate { it.copy(includeRigging = !it.includeRigging) } },
+                                    label = { Text("Rigging") },
+                                    modifier = Modifier.testTag("export_include_rigging_chip")
+                                )
+                                FilterChip(
+                                    selected = state.includeAnimation && fmt.supportsAnimation,
+                                    enabled = fmt.supportsAnimation,
+                                    onClick = { onUpdate { it.copy(includeAnimation = !it.includeAnimation) } },
+                                    label = { Text("Animation") },
+                                    modifier = Modifier.testTag("export_include_animation_chip")
+                                )
                             }
-                            if (fmt.supportsAxisScale) {
-                                Text("Geometry Options", style = MaterialTheme.typography.titleSmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            if (fmt.supportsAxisScale || fmt.supportsGeometry) {
+                                Text("Geometry & Coordinate Options", style = MaterialTheme.typography.titleSmall)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilterChip(selected = state.triangulate, onClick = { onUpdate { it.copy(triangulate = !it.triangulate) } }, label = { Text("Triangulate") })
                                     FilterChip(selected = state.applyModifiers, onClick = { onUpdate { it.copy(applyModifiers = !it.applyModifiers) } }, label = { Text("Apply Modifiers") })
                                     if (fmt.id in setOf("stl", "ply")) {
                                         FilterChip(selected = state.binaryVariant, onClick = { onUpdate { it.copy(binaryVariant = !it.binaryVariant) } }, label = { Text(if (state.binaryVariant) "Binary" else "ASCII") })
                                     }
+                                }
+                                if (fmt.supportsAxisScale) {
+                                    Text("Axis Conversion", style = MaterialTheme.typography.labelSmall)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("Y-Up / Right-Handed", "Z-Up / Blender-Style", "Y-Up / Left-Handed").forEachIndexed { axIdx, ax ->
+                                            FilterChip(
+                                                selected = state.axisConversion == ax,
+                                                onClick = { onUpdate { it.copy(axisConversion = ax) } },
+                                                label = { Text(ax) },
+                                                modifier = Modifier.testTag("export_axis_$axIdx")
+                                            )
+                                        }
+                                    }
+                                    Text("Scale Factor", style = MaterialTheme.typography.labelSmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        listOf(0.01f, 0.1f, 1.0f, 10.0f).forEach { sf ->
+                                            FilterChip(
+                                                selected = kotlin.math.abs(state.scaleFactor - sf) < 1e-4f,
+                                                onClick = { onUpdate { it.copy(scaleFactor = sf) } },
+                                                label = { Text("${sf}x") }
+                                            )
+                                        }
+                                    }
+                                }
+                                if (fmt.supportsGeometry && fmt.id != "bvh" && fmt.isImplementedNow) {
+                                    Text("Polygon Reduction (LOD): ${state.polygonReductionPct}%", style = MaterialTheme.typography.labelSmall)
+                                    Slider(
+                                        value = state.polygonReductionPct.toFloat(),
+                                        onValueChange = { v -> onUpdate { it.copy(polygonReductionPct = ((v / 5f).toInt() * 5).coerceIn(0, 80)) } },
+                                        valueRange = 0f..80f,
+                                        modifier = Modifier.testTag("export_poly_reduction_slider")
+                                    )
                                 }
                             }
                         }

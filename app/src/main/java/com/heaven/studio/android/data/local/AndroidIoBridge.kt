@@ -97,98 +97,11 @@ class AndroidPlatformIoHook(private val context: Context) : PlatformRasterCodecH
     }
 
     override fun renderProjectComposition(doc: ProjectDocument, options: ExportOptions2D): UniversalRasterImage? {
-        val w = doc.canvas2D.widthPx.coerceIn(16, 4096)
-        val h = doc.canvas2D.heightPx.coerceIn(16, 4096)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        return try {
-            val canvas = Canvas(bmp)
-            if (!options.transparentBackground) {
-                canvas.drawColor(options.backgroundArgb.toInt())
-            } else if (doc.canvas2D.backgroundMode == CanvasBackgroundMode.SOLID_WHITE) {
-                canvas.drawColor(android.graphics.Color.WHITE)
-            } else if (doc.canvas2D.backgroundMode == CanvasBackgroundMode.SOLID_DARK) {
-                canvas.drawColor(0xFF0F172A.toInt())
-            }
-
-            val frame = doc.state2D.frames.getOrNull(doc.state2D.currentFrameIndex)
-                ?: doc.state2D.frames.firstOrNull()
-            val layers = frame?.layers.orEmpty().filter {
-                it.isVisible && (!options.activeLayerOnly || it.id == doc.state2D.activeLayerId)
-            }
-
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            layers.asReversed().forEach { layer ->
-                layer.images.forEach { imgElem ->
-                    val file = File(context.filesDir, imgElem.filePath)
-                    if (file.exists()) {
-                        BitmapFactory.decodeFile(file.absolutePath)?.let { assetBmp ->
-                            try {
-                                paint.alpha = (layer.opacity * imgElem.opacity * 255f).roundToInt().coerceIn(0, 255)
-                                val dst = android.graphics.RectF(imgElem.x, imgElem.y, imgElem.x + imgElem.width, imgElem.y + imgElem.height)
-                                canvas.save()
-                                if (imgElem.rotationDeg != 0f) {
-                                    canvas.rotate(imgElem.rotationDeg, dst.centerX(), dst.centerY())
-                                }
-                                canvas.drawBitmap(assetBmp, null, dst, paint)
-                                canvas.restore()
-                            } finally {
-                                if (!assetBmp.isRecycled) assetBmp.recycle()
-                            }
-                        }
-                    }
-                }
-                layer.shapes.forEach { sh ->
-                    paint.style = Paint.Style.FILL
-                    paint.color = sh.fillArgb.toInt()
-                    paint.alpha = (layer.opacity * sh.opacity * 255f).roundToInt().coerceIn(0, 255)
-                    when (sh.kind) {
-                        ShapeKind2D.RECTANGLE -> canvas.drawRoundRect(sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, sh.cornerRadius, sh.cornerRadius, paint)
-                        ShapeKind2D.ELLIPSE -> canvas.drawOval(sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, paint)
-                        ShapeKind2D.LINE, ShapeKind2D.ARROW -> {
-                            paint.style = Paint.Style.STROKE; paint.strokeWidth = sh.strokeWidth; paint.color = sh.strokeArgb.toInt()
-                            canvas.drawLine(sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, paint)
-                        }
-                        else -> canvas.drawRect(sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, paint)
-                    }
-                    if (sh.strokeWidth > 0f && sh.kind != ShapeKind2D.LINE && sh.kind != ShapeKind2D.ARROW) {
-                        paint.style = Paint.Style.STROKE; paint.strokeWidth = sh.strokeWidth; paint.color = sh.strokeArgb.toInt()
-                        canvas.drawRect(sh.x, sh.y, sh.x + sh.width, sh.y + sh.height, paint)
-                    }
-                }
-                layer.paths.forEach { bp ->
-                    if (bp.nodes.size >= 2) {
-                        val path = Path().apply {
-                            moveTo(bp.nodes.first().x, bp.nodes.first().y)
-                            bp.nodes.drop(1).forEach { lineTo(it.x, it.y) }
-                            if (bp.closed) close()
-                        }
-                        bp.fillArgb?.let { f -> paint.style = Paint.Style.FILL; paint.color = f.toInt(); canvas.drawPath(path, paint) }
-                        paint.style = Paint.Style.STROKE; paint.strokeWidth = bp.strokeWidth; paint.color = bp.strokeArgb.toInt()
-                        canvas.drawPath(path, paint)
-                    }
-                }
-                layer.strokes.filter { !it.isEraser && it.points.size >= 2 }.forEach { st ->
-                    val path = Path().apply {
-                        moveTo(st.points.first().x, st.points.first().y)
-                        st.points.drop(1).forEach { lineTo(it.x, it.y) }
-                    }
-                    paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
-                    paint.strokeWidth = st.width; paint.color = st.colorArgb.toInt()
-                    paint.alpha = (layer.opacity * st.opacity * 255f).roundToInt().coerceIn(0, 255)
-                    canvas.drawPath(path, paint)
-                }
-                layer.texts.forEach { tx ->
-                    paint.style = Paint.Style.FILL; paint.color = tx.colorArgb.toInt(); paint.textSize = tx.fontSizeSp
-                    canvas.drawText(tx.text, tx.x, tx.y, paint)
-                }
-            }
-
-            val px = IntArray(w * h)
-            bmp.getPixels(px, 0, w, 0, 0, w, h)
-            UniversalRasterImage(w, h, px, hasAlpha = options.transparentBackground)
-        } finally {
-            if (!bmp.isRecycled) bmp.recycle()
-        }
+        return Canvas2DCompositionRenderer.renderToUniversalImage(
+            doc = doc,
+            options = options,
+            filesDir = context.filesDir
+        )
     }
 
     fun inspectMediaWithAndroid(format: FileFormatId, bytes: ByteArray, fileName: String): MediaAssetInfo? {

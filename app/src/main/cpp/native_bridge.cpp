@@ -376,6 +376,13 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
                 cmd.emissiveTexKey = intBuf[iBase + 11];
                 cmd.opacityTexKey = intBuf[iBase + 12];
             }
+            if (batchIntStride >= 18) {
+                cmd.heightTexKey = intBuf[iBase + 13];
+                cmd.displacementTexKey = intBuf[iBase + 14];
+                cmd.specularTexKey = intBuf[iBase + 15];
+                cmd.clearcoatTexKey = intBuf[iBase + 16];
+                cmd.workflowMode = intBuf[iBase + 17];
+            }
 
             cmd.baseColorR = floatBuf[fBase + 0];
             cmd.baseColorG = floatBuf[fBase + 1];
@@ -405,6 +412,15 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
                 cmd.uvOffsetU = floatBuf[fBase + 24];
                 cmd.uvOffsetV = floatBuf[fBase + 25];
                 cmd.uvRotationRad = floatBuf[fBase + 26];
+            }
+            if (batchFloatStride >= 34) {
+                cmd.specularFactor = floatBuf[fBase + 27];
+                cmd.specularTintR = floatBuf[fBase + 28];
+                cmd.specularTintG = floatBuf[fBase + 29];
+                cmd.specularTintB = floatBuf[fBase + 30];
+                cmd.glossiness = floatBuf[fBase + 31];
+                cmd.heightScale = floatBuf[fBase + 32];
+                cmd.displacementStrength = floatBuf[fBase + 33];
             }
 
             cmd.drawTriangles = (flags & (1 << 0)) != 0;
