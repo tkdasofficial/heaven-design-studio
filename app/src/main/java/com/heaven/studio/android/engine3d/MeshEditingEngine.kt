@@ -548,6 +548,7 @@ object MeshEditingEngine {
 
             // 2. Edge points (respect edgeCreases sharpness 0..1)
             val edgePts = HashMap<Long, Int>(edgeMap.size)
+            val pendingEdgeCreases = ArrayList<Triple<Int, Int, Float>>()
             for ((ek, adj) in edgeMap) {
                 val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
                 val mid = (cur.vertices[a] + cur.vertices[b]) * 0.5f
@@ -562,8 +563,8 @@ object MeshEditingEngine {
                 if (crease > 0.05f) {
                     val decayed = (crease - 0.35f).coerceAtLeast(0f)
                     if (decayed > 0.05f) {
-                        next.edgeCreases[EditableMesh.edgeKey(a, idx)] = decayed
-                        next.edgeCreases[EditableMesh.edgeKey(idx, b)] = decayed
+                        pendingEdgeCreases += Triple(a, idx, decayed)
+                        pendingEdgeCreases += Triple(b, idx, decayed)
                     }
                 }
             }
@@ -601,18 +602,8 @@ object MeshEditingEngine {
                 vertRemap[v] = next.addVertex(newPos, cur.uvs.getOrNull(v), cur.vertexColors.getOrNull(v), cur.sculptMasks.getOrElse(v) { 0f }, (vCrease - 0.35f).coerceAtLeast(0f))
             }
 
-            // Remap facePts/edgePts already added BEFORE vertRemap? Wait: facePts & edgePts were added directly to `next`, vertRemap indices are at end.
-            // Re-index creases added earlier to use vertRemap[a]/vertRemap[b]:
-            if (next.edgeCreases.isNotEmpty()) {
-                val remappedCreases = HashMap<Long, Float>(next.edgeCreases.size)
-                for ((k, cw) in next.edgeCreases) {
-                    val ka = EditableMesh.edgeA(k); val kb = EditableMesh.edgeB(k)
-                    val ra = if (ka < vertRemap.size) vertRemap[ka] else ka
-                    val rb = if (kb < vertRemap.size) vertRemap[kb] else kb
-                    remappedCreases[EditableMesh.edgeKey(ra, rb)] = cw
-                }
-                next.edgeCreases.clear()
-                next.edgeCreases.putAll(remappedCreases)
+            for ((origV, edgePtIdx, cw) in pendingEdgeCreases) {
+                next.edgeCreases[EditableMesh.edgeKey(vertRemap[origV], edgePtIdx)] = cw
             }
 
             // 4. Emit quads

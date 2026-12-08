@@ -796,13 +796,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun resolveExportFormatId(catalogId: String): FileFormatId? = when (catalogId) {
+    internal fun resolveExportFormatId(catalogId: String): FileFormatId? = when (catalogId) {
         "hstudio" -> FileFormatId.HSTUDIO
         "json" -> FileFormatId.JSON
         "glb", "gltf_anim" -> FileFormatId.GLB
         "gltf" -> FileFormatId.GLTF
         "vrm" -> FileFormatId.VRM
         "fbx", "fbx_anim" -> FileFormatId.FBX
+        "bvh" -> FileFormatId.BVH
         "obj" -> FileFormatId.OBJ
         "stl" -> FileFormatId.STL
         "ply" -> FileFormatId.PLY

@@ -187,11 +187,29 @@ internal fun LeftMaterialStudioPage3D(
                 }
             }
             if (scene.materials.size >= 2 && activeMat != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val altMat = scene.materials.firstOrNull { it.id != activeMat.id }
-                    if (altMat != null) {
-                        OpStepButton("Replace '${replaceSourceId?.let { id -> scene.materials.firstOrNull { it.id == id }?.name } ?: altMat.name}' -> '${activeMat.name}'", "mat_replace_btn") {
-                            viewModel.replaceMaterialOnObjects(replaceSourceId ?: altMat.id, activeMat.id, selectedOnly = true)
+                val candidates = scene.materials.filter { it.id != activeMat.id }
+                val effectiveSource = candidates.firstOrNull { it.id == replaceSourceId } ?: candidates.firstOrNull()
+                if (effectiveSource != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (candidates.size > 1) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Source:", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
+                                candidates.forEach { cand ->
+                                    StudioSegmentedTab(
+                                        label = cand.name,
+                                        selected = cand.id == effectiveSource.id,
+                                        onClick = { replaceSourceId = cand.id },
+                                        modifier = Modifier.testTag("mat_replace_src_${cand.id}")
+                                    )
+                                }
+                            }
+                        }
+                        OpStepButton("Replace '${effectiveSource.name}' -> '${activeMat.name}'", "mat_replace_btn") {
+                            viewModel.replaceMaterialOnObjects(effectiveSource.id, activeMat.id, selectedOnly = true)
                         }
                     }
                 }

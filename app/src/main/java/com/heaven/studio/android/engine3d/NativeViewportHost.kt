@@ -296,7 +296,7 @@ class NativeViewportHost(
             val mat = effectiveScene.materials[i]
             materialLookupScratch[mat.id] = mat
         }
-        syncSceneTextures(effectiveScene.textures)
+        syncSceneTextures(effectiveScene.textures, effectiveScene.materials)
 
         val displayMode = effectiveScene.displayMode
         val displayModeInt = when (displayMode) {
@@ -627,13 +627,24 @@ class NativeViewportHost(
         return "${PrimitiveMeshGenerator.meshSignature(obj, maxSegmentsCap, lodTier)}|u:$uvHash|m:$fmHash:${obj.materialIds.size}"
     }
 
-    private fun syncSceneTextures(textures: List<TextureAsset>) {
+    private fun syncSceneTextures(textures: List<TextureAsset>, materials: List<MaterialSlot3D>) {
         if (!nativeReady || nativeHandle == 0L || textures.isEmpty()) return
         textureLookupScratch.clear()
         for (tex in textures) {
             textureLookupScratch[tex.id] = tex
-            val wrapCode = 0
-            val filterCode = 2
+            val uvTr = materials.firstOrNull { mat ->
+                mat.textureBindings.values.any { it.textureId == tex.id }
+            }?.uvTransform
+            val wrapCode = when (uvTr?.wrapMode ?: TextureWrapMode.REPEAT) {
+                TextureWrapMode.REPEAT -> 0
+                TextureWrapMode.CLAMP -> 1
+                TextureWrapMode.MIRROR -> 2
+            }
+            val filterCode = when (uvTr?.filterMode ?: TextureFilterMode.TRILINEAR) {
+                TextureFilterMode.NEAREST -> 0
+                TextureFilterMode.LINEAR -> 1
+                TextureFilterMode.TRILINEAR -> 2
+            }
             val prev = uploadedTextures[tex.id]
             if (prev == null || prev.revision != tex.revision || prev.wrapCode != wrapCode || prev.filterCode != filterCode) {
                 val texKey = prev?.texKey ?: (nextTexKeyCounter++)

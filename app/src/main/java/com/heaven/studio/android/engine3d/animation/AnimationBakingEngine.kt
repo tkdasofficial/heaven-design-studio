@@ -1,9 +1,15 @@
 package com.heaven.studio.android.engine3d.animation
 
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.rigging.BoneHierarchySolver
 import java.util.UUID
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sqrt
 
 /**
  * Pure-JVM Animation Baking & Curve Cleanup Engine with non-destructive preview summaries.
@@ -63,44 +69,86 @@ object AnimationBakingEngine {
                 val arm = objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE && it.armatureData != null }
                     ?: return clip to "No armature found."
                 val armData = arm.armatureData!!
-                val ikBones = armData.bones.filter { it.useIk || it.constraints.any { c -> c.enabled } }
-                val targetBones = if (ikBones.isNotEmpty()) armData.bones else armData.bones
+                val targetBones = armData.bones
                 val step = 1
                 val perBoneRot = targetBones.associate { it.id to ArrayList<Triple<Float, Float, Float>>() }
+                val perBoneLoc = targetBones.associate { it.id to ArrayList<Triple<Float, Float, Float>>() }
                 val frames = (clip.startFrame..clip.endFrame step step).toList()
+                val rad2deg = (180.0 / PI).toFloat()
                 for (f in frames) {
                     val eval = AnimationEvaluator.evaluateSceneAtFrame(clip, objects, emptyList(), f.toFloat(), syncPoseRegistry = false)
                     val evalArm = eval.objects.firstOrNull { it.id == arm.id }?.armatureData ?: armData
                     val solved = BoneHierarchySolver.solveArmature(evalArm, useRestPoseOnly = false)
                     targetBones.forEach { b ->
-                        val localM = solved.poseWorldMatrices[b.id]
-                        if (localM != null) {
-                            // Derive effective Euler rotation delta cleanly from local pose + IK contribution
+                        val restWorldB = solved.restWorldMatrices[b.id]
+                        val poseWorldB = solved.poseWorldMatrices[b.id]
+                        if (restWorldB != null && poseWorldB != null) {
+                            val pRestInv = b.parentId?.let { solved.restInverseMatrices[it] }
+                            val restLocalB = if (pRestInv != null) Math3D.multiply(pRestInv, restWorldB) else restWorldB
+                            val pPoseW = b.parentId?.let { solved.poseWorldMatrices[it] }
+                            val localPoseB = if (pPoseW != null) Math3D.multiply(BoneHierarchySolver.invertMatrix4(pPoseW), poseWorldB) else poseWorldB
+                            val offsetMat = Math3D.multiply(BoneHierarchySolver.invertMatrix4(restLocalB), localPoseB)
+
+                            val sx = sqrt(offsetMat[0] * offsetMat[0] + offsetMat[1] * offsetMat[1] + offsetMat[2] * offsetMat[2]).coerceAtLeast(1e-5f)
+                            val sy = sqrt(offsetMat[4] * offsetMat[4] + offsetMat[5] * offsetMat[5] + offsetMat[6] * offsetMat[6]).coerceAtLeast(1e-5f)
+                            val sz = sqrt(offsetMat[8] * offsetMat[8] + offsetMat[9] * offsetMat[9] + offsetMat[10] * offsetMat[10]).coerceAtLeast(1e-5f)
+                            val r00 = offsetMat[0] / sx
+                            val r10 = offsetMat[1] / sx
+                            val r20 = offsetMat[2] / sx
+                            val r11 = offsetMat[5] / sy
+                            val r21 = offsetMat[6] / sy
+                            val r12 = offsetMat[9] / sz
+                            val r22 = offsetMat[10] / sz
+
+                            val sinY = (-r20).coerceIn(-1f, 1f)
+                            val ryRad = asin(sinY)
+                            val cosY = cos(ryRad)
+                            val rxRad: Float
+                            val rzRad: Float
+                            if (abs(cosY) > 1e-4f) {
+                                rxRad = atan2(r21, r22)
+                                rzRad = atan2(r10, r00)
+                            } else {
+                                rxRad = atan2(-r12, r11)
+                                rzRad = 0f
+                            }
+                            perBoneRot[b.id]?.add(Triple(rxRad * rad2deg, ryRad * rad2deg, rzRad * rad2deg))
+                            perBoneLoc[b.id]?.add(Triple(offsetMat[12], offsetMat[13], offsetMat[14]))
+                        } else {
                             val eb = evalArm.bones.firstOrNull { it.id == b.id } ?: b
                             perBoneRot[b.id]?.add(Triple(eb.poseRotX, eb.poseRotY, eb.poseRotZ))
-                        } else {
-                            perBoneRot[b.id]?.add(Triple(0f, 0f, 0f))
+                            perBoneLoc[b.id]?.add(Triple(eb.poseLocX, eb.poseLocY, eb.poseLocZ))
                         }
                     }
                 }
                 val fkTracks = targetBones.map { b ->
                     val samples = perBoneRot[b.id].orEmpty()
-                    val rxKeys = samples.mapIndexed { idx, s -> AnimationKeyframe("bfk_x_${b.id}_$idx", frames[idx].toFloat(), s.first, KeyframeInterpolationType.LINEAR) }
-                    val ryKeys = samples.mapIndexed { idx, s -> AnimationKeyframe("bfk_y_${b.id}_$idx", frames[idx].toFloat(), s.second, KeyframeInterpolationType.LINEAR) }
-                    val rzKeys = samples.mapIndexed { idx, s -> AnimationKeyframe("bfk_z_${b.id}_$idx", frames[idx].toFloat(), s.third, KeyframeInterpolationType.LINEAR) }
+                    val rxVals = InterpolationEngine.unwrapEulerSequence(samples.map { it.first })
+                    val ryVals = InterpolationEngine.unwrapEulerSequence(samples.map { it.second })
+                    val rzVals = InterpolationEngine.unwrapEulerSequence(samples.map { it.third })
+                    val rxKeys = rxVals.mapIndexed { idx, v -> AnimationKeyframe("bfk_x_${b.id}_$idx", frames[idx].toFloat(), v, KeyframeInterpolationType.LINEAR) }
+                    val ryKeys = ryVals.mapIndexed { idx, v -> AnimationKeyframe("bfk_y_${b.id}_$idx", frames[idx].toFloat(), v, KeyframeInterpolationType.LINEAR) }
+                    val rzKeys = rzVals.mapIndexed { idx, v -> AnimationKeyframe("bfk_z_${b.id}_$idx", frames[idx].toFloat(), v, KeyframeInterpolationType.LINEAR) }
                     val fkBlendKeys = listOf(AnimationKeyframe("bfk_blend_${b.id}", clip.startFrame.toFloat(), 0f, KeyframeInterpolationType.STEPPED))
+                    val channels = mutableListOf(
+                        AnimationChannel("ch_rx_${b.id}", AnimationProperty.ROT_X, keyframes = rxKeys),
+                        AnimationChannel("ch_ry_${b.id}", AnimationProperty.ROT_Y, keyframes = ryKeys),
+                        AnimationChannel("ch_rz_${b.id}", AnimationProperty.ROT_Z, keyframes = rzKeys),
+                        AnimationChannel("ch_ik_${b.id}", AnimationProperty.IK_FK_BLEND, keyframes = fkBlendKeys)
+                    )
+                    val locSamples = perBoneLoc[b.id].orEmpty()
+                    if (locSamples.any { abs(it.first) > 1e-4f || abs(it.second) > 1e-4f || abs(it.third) > 1e-4f }) {
+                        channels += AnimationChannel("ch_lx_${b.id}", AnimationProperty.LOC_X, keyframes = locSamples.mapIndexed { idx, l -> AnimationKeyframe("bfk_lx_${b.id}_$idx", frames[idx].toFloat(), l.first, KeyframeInterpolationType.LINEAR) })
+                        channels += AnimationChannel("ch_ly_${b.id}", AnimationProperty.LOC_Y, keyframes = locSamples.mapIndexed { idx, l -> AnimationKeyframe("bfk_ly_${b.id}_$idx", frames[idx].toFloat(), l.second, KeyframeInterpolationType.LINEAR) })
+                        channels += AnimationChannel("ch_lz_${b.id}", AnimationProperty.LOC_Z, keyframes = locSamples.mapIndexed { idx, l -> AnimationKeyframe("bfk_lz_${b.id}_$idx", frames[idx].toFloat(), l.third, KeyframeInterpolationType.LINEAR) })
+                    }
                     AnimationTrack(
                         id = "trk_fk_${b.id}",
                         name = "${b.name} (FK Baked)",
                         targetKind = AnimationTargetKind.BONE,
                         targetObjectId = arm.id,
                         targetBoneId = b.id,
-                        channels = listOf(
-                            AnimationChannel("ch_rx_${b.id}", AnimationProperty.ROT_X, keyframes = rxKeys),
-                            AnimationChannel("ch_ry_${b.id}", AnimationProperty.ROT_Y, keyframes = ryKeys),
-                            AnimationChannel("ch_rz_${b.id}", AnimationProperty.ROT_Z, keyframes = rzKeys),
-                            AnimationChannel("ch_ik_${b.id}", AnimationProperty.IK_FK_BLEND, keyframes = fkBlendKeys)
-                        )
+                        channels = channels
                     )
                 }
                 val nonArmTracks = clip.tracks.filter { it.targetObjectId != arm.id || it.targetKind != AnimationTargetKind.BONE }

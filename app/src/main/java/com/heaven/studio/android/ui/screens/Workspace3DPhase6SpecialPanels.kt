@@ -333,8 +333,47 @@ internal fun StateMachinePanel3D(
                         cur.copy(states = cur.states + newNode)
                     }
                 },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).testTag("anim_sm_add_state_btn")
             ) { Text("+ State", fontSize = 10.sp) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(
+                onClick = {
+                    viewModel.updateStateMachine3D { cur ->
+                        val pId = "p_trig_${cur.parameters.size + 1}"
+                        val newParam = AnimParameter(pId, "Trigger${cur.parameters.size + 1}", AnimParamType.TRIGGER)
+                        cur.copy(parameters = cur.parameters + newParam)
+                    }
+                },
+                modifier = Modifier.weight(1f).testTag("anim_sm_add_param_btn")
+            ) { Text("+ Trigger", fontSize = 10.sp) }
+            OutlinedButton(
+                onClick = {
+                    viewModel.updateStateMachine3D { cur ->
+                        if (cur.states.size < 2) return@updateStateMachine3D cur
+                        val fromId = cur.activeStateId ?: cur.states.first().id
+                        val toId = cur.states.firstOrNull { it.id != fromId }?.id ?: return@updateStateMachine3D cur
+                        val conds = cur.parameters.firstOrNull()?.let { p ->
+                            val op = when (p.type) {
+                                AnimParamType.TRIGGER -> AnimComparisonOp.TRIGGERED
+                                AnimParamType.BOOL -> AnimComparisonOp.TRUE
+                                AnimParamType.FLOAT -> AnimComparisonOp.GREATER
+                            }
+                            listOf(AnimTransitionCondition(p.id, op, 0.5f))
+                        }.orEmpty()
+                        val tr = AnimStateTransition(
+                            id = "tr_${cur.transitions.size + 1}",
+                            fromStateId = fromId,
+                            toStateId = toId,
+                            blendDurationSec = 0.25f,
+                            conditions = conds
+                        )
+                        cur.copy(transitions = cur.transitions + tr)
+                    }
+                },
+                enabled = sm.states.size >= 2,
+                modifier = Modifier.weight(1f).testTag("anim_sm_add_transition_btn")
+            ) { Text("+ Transition", fontSize = 10.sp) }
         }
 
         Text("Parameters", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)

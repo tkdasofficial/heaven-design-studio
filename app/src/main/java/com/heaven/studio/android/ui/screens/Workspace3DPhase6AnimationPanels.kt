@@ -586,9 +586,39 @@ internal fun CharacterAndRetargetPanel3D(
                 Surface(color = StudioPanelCharcoal, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, StudioBorderBalancedDark)) {
                     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Foot Lock (${footBone.name})", fontSize = 11.sp, color = StudioPureWhite)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Start:", fontSize = 10.sp, color = StudioTextSecondaryBalanced)
+                                TextButton(
+                                    onClick = { footStart = (footStart - 1).coerceAtLeast(activeClip.startFrame) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp).testTag("foot_start_dec")
+                                ) { Text("-", fontSize = 12.sp) }
+                                Text("F$footStart", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioPureWhite)
+                                TextButton(
+                                    onClick = { footStart = (footStart + 1).coerceAtMost(footEnd) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp).testTag("foot_start_inc")
+                                ) { Text("+", fontSize = 12.sp) }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("End:", fontSize = 10.sp, color = StudioTextSecondaryBalanced)
+                                TextButton(
+                                    onClick = { footEnd = (footEnd - 1).coerceAtLeast(footStart) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp).testTag("foot_end_dec")
+                                ) { Text("-", fontSize = 12.sp) }
+                                Text("F$footEnd", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioPureWhite)
+                                TextButton(
+                                    onClick = { footEnd = (footEnd + 1).coerceAtMost(activeClip.endFrame) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp).testTag("foot_end_inc")
+                                ) { Text("+", fontSize = 12.sp) }
+                            }
+                        }
                         Button(
                             onClick = { viewModel.stabilizeFootContact3D(footBone.id, footStart, footEnd) },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("anim_pin_foot_btn")
                         ) { Text("Pin Foot Contact F$footStart..F$footEnd", fontSize = 10.sp) }
                     }
                 }
