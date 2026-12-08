@@ -258,15 +258,7 @@ private fun buildLocalToolSearchItems(
     vm: WorkspaceViewModel
 ): List<ToolSearchItem> {
     if (!is3D) {
-        val aiItem = ToolSearchItem(
-            id = "ai_create_2d",
-            name = "AI Create (Offline Reconstruction)",
-            category = "AI Create",
-            availabilityLabel = "100% Offline",
-            availableInCurrentMode = true,
-            onSelect = { vm.toggleAiCreate2D() }
-        )
-        return listOf(aiItem) + Tool2D.entries.map { tool ->
+        return Tool2D.entries.map { tool ->
             ToolSearchItem(
                 id = "t2d_${tool.name}",
                 name = tool.label,
@@ -278,14 +270,6 @@ private fun buildLocalToolSearchItems(
         }
     }
     val list = mutableListOf<ToolSearchItem>()
-    list += ToolSearchItem(
-        id = "ai_create_3d",
-        name = "AI Create (Offline 3D Reconstruction)",
-        category = "AI Create",
-        availabilityLabel = "100% Offline",
-        availableInCurrentMode = true,
-        onSelect = { vm.openAiCreate3D() }
-    )
     PrimitiveType.entries.forEach { p ->
         list += ToolSearchItem(
             id = "prim_${p.name}",

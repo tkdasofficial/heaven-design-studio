@@ -121,8 +121,6 @@ fun Workspace2DScreen(
     WorkspaceShell(
         shellState = shellState,
         reducedMotion = reducedMotion,
-        onToggleAiCreate = { viewModel.toggleAiCreate2D() },
-        aiCreateSelected = ui2D.aiCreateActive && shellState.rightPanelOpen && !shellState.viewportFocusMode,
         topBarCenterSlot = {
             // 2D Top Bar Canvas Zoom & Guides Controls
             Text(

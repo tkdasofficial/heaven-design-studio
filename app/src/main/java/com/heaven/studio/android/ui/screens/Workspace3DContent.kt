@@ -1,11 +1,16 @@
 package com.heaven.studio.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
@@ -13,13 +18,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,8 +37,8 @@ import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.ViewSidebar
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -149,21 +160,26 @@ fun Workspace3DScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val isCompactWorkspaceHeight = maxHeight < 480.dp
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioWorkspaceBackdrop)
-            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.ime))
+            .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.ime))
+            .clipToBounds()
     ) {
+    val isCompactWorkspaceHeight = maxHeight < 480.dp
+    val panelWidth = (maxWidth * 0.27f).coerceIn(196.dp, 240.dp)
+    val showLeft = ui3D.activeSidePanel == SidePanel3D.LEFT
+    val showRight = ui3D.activeSidePanel == SidePanel3D.RIGHT
+
+    Column(modifier = Modifier.fillMaxSize()) {
         // Clean, Non-Overlapping Centered Top Toolbar
         MinimalTopBar3D(
-            projectName = doc.metadata.name,
-            saveState = shellState.saveState,
             canUndo = shellState.canUndo,
             canRedo = shellState.canRedo,
             ui3D = ui3D,
+            displayMode = scene.displayMode,
+            liveCameraFlow = viewModel.liveCamera3D,
             primarySelected = primarySelected,
             showProjectMenu = showProjectMenu,
             onToggleProjectMenu = { showProjectMenu = it },
@@ -172,9 +188,26 @@ fun Workspace3DScreen(
             onUndo = { viewModel.undo() },
             onRedo = { viewModel.redo() },
             onToggleLeftPanel = { viewModel.toggle3DLeftPanel() },
+            onToggleOrganizePanel = { viewModel.toggleOrganizePanel3D() },
             onToggleRightPanel = { viewModel.toggle3DRightPanel() },
-            aiCreateOpen = ui3D.activeSidePanel == SidePanel3D.RIGHT && ui3D.currentRightPage == RightPanelPage3D.AI_CREATE,
-            onToggleAiCreate = { viewModel.toggleAiCreate3D() },
+            onCycleDisplayMode = {
+                val entries = ViewportDisplayMode.entries
+                val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
+                viewModel.update3DScene("Display: ${next.label}") { it.copy(displayMode = next) }
+            },
+            onToggleProjection = {
+                val curCam = viewModel.liveCamera3D.value
+                val next = if (curCam.projection == ProjectionMode.PERSPECTIVE) {
+                    ProjectionMode.ORTHOGRAPHIC
+                } else {
+                    ProjectionMode.PERSPECTIVE
+                }
+                viewModel.update3DScene("Projection: ${next.label}") { it.copy(camera = curCam.copy(projection = next)) }
+            },
+            onToggleMoveMode = { viewModel.toggleObjectMoveMode() },
+            onToggleAnimateMode = {
+                viewModel.set3DMode(if (ui3D.mode == Mode3D.ANIMATE) Mode3D.OBJECT else Mode3D.ANIMATE)
+            },
             onOpenRename = { nameDialogError = null; showRenameDialog = true },
             onOpenSaveAs = { nameDialogError = null; showSaveAsDialog = true },
             onOpenDetails = { showProjectInfoDialog = true },
@@ -184,76 +217,21 @@ fun Workspace3DScreen(
             onOpenHelp = onOpenHelp
         )
 
-        // Main Body: Mutually Exclusive Reveal Panels + Responsive Central Viewport
+        // Main Workspace Area below Top Bar: Fixed Viewport + Bottom Dock
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(StudioWorkspaceBackdrop)
         ) {
-            val panelWidth = (maxWidth * 0.27f).coerceIn(196.dp, 240.dp)
-            val showLeft = ui3D.activeSidePanel == SidePanel3D.LEFT
-            val showRight = ui3D.activeSidePanel == SidePanel3D.RIGHT
-
-            // Snap layout width cleanly in 1 frame so TextureView never reallocates EGL buffers mid-animation
-            val widthSpec = snap<Dp>()
-            val alphaSpec = if (settings.reducedMotion) {
-                snap<Float>()
-            } else {
-                tween<Float>(durationMillis = 150, easing = FastOutSlowInEasing)
-            }
-
-            val animatedLeftWidth by animateDpAsState(
-                targetValue = if (showLeft) panelWidth else 0.dp,
-                animationSpec = widthSpec,
-                label = "leftPanelW"
-            )
-            val animatedRightWidth by animateDpAsState(
-                targetValue = if (showRight) panelWidth else 0.dp,
-                animationSpec = widthSpec,
-                label = "rightPanelW"
-            )
-            val leftAlpha by animateFloatAsState(
-                targetValue = if (showLeft) 1f else 0f,
-                animationSpec = alphaSpec,
-                label = "leftPanelAlpha"
-            )
-            val rightAlpha by animateFloatAsState(
-                targetValue = if (showRight) 1f else 0f,
-                animationSpec = alphaSpec,
-                label = "rightPanelAlpha"
-            )
-
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (animatedLeftWidth > 0.5.dp) {
-                    Box(
-                        modifier = Modifier
-                            .width(animatedLeftWidth)
-                            .fillMaxHeight()
-                            .clipToBounds()
-                            .graphicsLayer { alpha = leftAlpha },
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        LeftPanelContainer3D(
-                            width = panelWidth,
-                            ui3D = ui3D,
-                            scene = scene,
-                            selectedObjects = selectedObjects,
-                            primarySelected = primarySelected,
-                            reducedMotion = settings.reducedMotion,
-                            viewModel = viewModel,
-                            onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
-                        )
-                    }
-                }
-
+            Column(modifier = Modifier.fillMaxSize()) {
                 // Centered 3D Preview Viewport (Auto Fit 16:9 / Compact 16:9 / Expanded)
                 val viewportPaddingH = if (settings.viewportLayoutMode == ViewportLayoutMode.EXPANDED) 4.dp else 10.dp
                 val viewportPaddingV = if (settings.viewportLayoutMode == ViewportLayoutMode.EXPANDED) 4.dp else 6.dp
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
+                        .fillMaxWidth()
                         .padding(horizontal = viewportPaddingH, vertical = viewportPaddingV),
                     contentAlignment = Alignment.Center
                 ) {
@@ -372,24 +350,6 @@ fun Workspace3DScreen(
                                         scene = scene,
                                         ui3D = ui3D,
                                         liveCameraFlow = viewModel.liveCamera3D,
-                                        onToggleMoveMode = { viewModel.toggleObjectMoveMode() },
-                                        onToggleAnimateMode = {
-                                            viewModel.set3DMode(if (ui3D.mode == Mode3D.ANIMATE) Mode3D.OBJECT else Mode3D.ANIMATE)
-                                        },
-                                        onCycleDisplayMode = {
-                                            val entries = ViewportDisplayMode.entries
-                                            val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
-                                            viewModel.update3DScene("Display: ${next.label}") { it.copy(displayMode = next) }
-                                        },
-                                        onToggleProjection = {
-                                            val curCam = viewModel.liveCamera3D.value
-                                            val next = if (curCam.projection == ProjectionMode.PERSPECTIVE) {
-                                                ProjectionMode.ORTHOGRAPHIC
-                                            } else {
-                                                ProjectionMode.PERSPECTIVE
-                                            }
-                                            viewModel.update3DScene("Projection: ${next.label}") { it.copy(camera = curCam.copy(projection = next)) }
-                                        },
                                         onFrameAll = { viewModel.frameAll3D() },
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -513,64 +473,136 @@ fun Workspace3DScreen(
                     }
                 }
 
-                if (animatedRightWidth > 0.5.dp) {
-                    Box(
-                        modifier = Modifier
-                            .width(animatedRightWidth)
-                            .fillMaxHeight()
-                            .clipToBounds()
-                            .graphicsLayer { alpha = rightAlpha },
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        RightPanelContainer3D(
-                            width = panelWidth,
-                            ui3D = ui3D,
-                            scene = scene,
-                            settings = settings,
-                            primarySelected = primarySelected,
-                            adaptiveConfig = adaptiveConfig,
-                            reducedMotion = settings.reducedMotion,
-                            viewModel = viewModel,
-                            onUpdateSetting = onUpdateSetting,
-                            onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
-                        )
-                    }
+                // Compact Docked Bottom Controls (Animation Dock + Operation Strip + Icon-First Toolbar)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(StudioWorkspaceBackdrop)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Workspace3DPhase6AnimationDock(
+                        ui3D = ui3D,
+                        scene = scene,
+                        primarySelected = primarySelected,
+                        viewModel = viewModel,
+                        compactHeight = isCompactWorkspaceHeight
+                    )
+
+                    ActiveOperationControlStrip3D(
+                        ui3D = ui3D,
+                        scene = scene,
+                        primarySelected = primarySelected,
+                        viewModel = viewModel
+                    )
+
+                    BottomContextualToolbar3D(
+                        ui3D = ui3D,
+                        scene = scene,
+                        primarySelected = primarySelected,
+                        viewModel = viewModel
+                    )
                 }
             }
         }
+    }
 
-        // Compact Docked Bottom Controls (Animation Dock + Operation Strip + Icon-First Toolbar)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(StudioWorkspaceBackdrop)
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+    // Full-Height Left Slide-In Drawer + Edge Close Arrow Handle (extends over top bar opening button)
+    val slideDurationMs = 240
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showLeft,
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .fillMaxHeight(),
+        enter = if (settings.reducedMotion) {
+            fadeIn(snap())
+        } else {
+            slideInHorizontally(
+                animationSpec = tween(durationMillis = slideDurationMs, easing = FastOutSlowInEasing),
+                initialOffsetX = { -it }
+            ) + fadeIn(tween(durationMillis = 160, easing = FastOutSlowInEasing))
+        },
+        exit = if (settings.reducedMotion) {
+            fadeOut(snap())
+        } else {
+            slideOutHorizontally(
+                animationSpec = tween(durationMillis = slideDurationMs, easing = FastOutSlowInEasing),
+                targetOffsetX = { -it }
+            ) + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing))
+        },
+        label = "leftDrawerSlide"
+    ) {
+        Row(
+            modifier = Modifier.fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Workspace3DPhase6AnimationDock(
+            LeftPanelContainer3D(
+                width = panelWidth,
                 ui3D = ui3D,
                 scene = scene,
+                selectedObjects = selectedObjects,
                 primarySelected = primarySelected,
+                reducedMotion = settings.reducedMotion,
                 viewModel = viewModel,
-                compactHeight = isCompactWorkspaceHeight
+                onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
             )
-
-            ActiveOperationControlStrip3D(
-                ui3D = ui3D,
-                scene = scene,
-                primarySelected = primarySelected,
-                viewModel = viewModel
-            )
-
-            BottomContextualToolbar3D(
-                ui3D = ui3D,
-                scene = scene,
-                primarySelected = primarySelected,
-                viewModel = viewModel
+            PanelEdgeCloseHandle3D(
+                isLeftPanel = true,
+                testTag = "left_panel_edge_close",
+                onClose = { viewModel.close3DPanels() }
             )
         }
     }
+
+    // Full-Height Right Slide-In Drawer + Edge Close Arrow Handle (extends over top bar opening button)
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showRight,
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .fillMaxHeight(),
+        enter = if (settings.reducedMotion) {
+            fadeIn(snap())
+        } else {
+            slideInHorizontally(
+                animationSpec = tween(durationMillis = slideDurationMs, easing = FastOutSlowInEasing),
+                initialOffsetX = { it }
+            ) + fadeIn(tween(durationMillis = 160, easing = FastOutSlowInEasing))
+        },
+        exit = if (settings.reducedMotion) {
+            fadeOut(snap())
+        } else {
+            slideOutHorizontally(
+                animationSpec = tween(durationMillis = slideDurationMs, easing = FastOutSlowInEasing),
+                targetOffsetX = { it }
+            ) + fadeOut(tween(durationMillis = 160, easing = FastOutSlowInEasing))
+        },
+        label = "rightDrawerSlide"
+    ) {
+        Row(
+            modifier = Modifier.fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PanelEdgeCloseHandle3D(
+                isLeftPanel = false,
+                testTag = "right_panel_edge_close",
+                onClose = { viewModel.close3DPanels() }
+            )
+            RightPanelContainer3D(
+                width = panelWidth,
+                ui3D = ui3D,
+                scene = scene,
+                settings = settings,
+                primarySelected = primarySelected,
+                adaptiveConfig = adaptiveConfig,
+                reducedMotion = settings.reducedMotion,
+                viewModel = viewModel,
+                onUpdateSetting = onUpdateSetting,
+                onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
+            )
+        }
+    }
+
     if (ui3D.nodeEditorOpen) {
         ShaderNodeEditorOverlay(ui3D = ui3D, scene = scene, viewModel = viewModel)
     }
@@ -643,11 +675,11 @@ fun Workspace3DScreen(
 
 @Composable
 private fun MinimalTopBar3D(
-    projectName: String,
-    saveState: SaveState,
     canUndo: Boolean,
     canRedo: Boolean,
     ui3D: Workspace3DUiState,
+    displayMode: ViewportDisplayMode,
+    liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
     primarySelected: SceneObject3D?,
     showProjectMenu: Boolean,
     onToggleProjectMenu: (Boolean) -> Unit,
@@ -656,9 +688,12 @@ private fun MinimalTopBar3D(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onToggleLeftPanel: () -> Unit,
+    onToggleOrganizePanel: () -> Unit,
     onToggleRightPanel: () -> Unit,
-    aiCreateOpen: Boolean,
-    onToggleAiCreate: () -> Unit,
+    onCycleDisplayMode: () -> Unit,
+    onToggleProjection: () -> Unit,
+    onToggleMoveMode: () -> Unit,
+    onToggleAnimateMode: () -> Unit,
     onOpenRename: () -> Unit,
     onOpenSaveAs: () -> Unit,
     onOpenDetails: () -> Unit,
@@ -667,37 +702,60 @@ private fun MinimalTopBar3D(
     onOpenSettings: () -> Unit,
     onOpenHelp: () -> Unit
 ) {
+    val organizeOpen = ui3D.activeSidePanel == SidePanel3D.LEFT &&
+        ui3D.currentLeftPage == LeftPanelPage3D.OBJECT_ORGANIZATION
+    val leftPanelOpen = ui3D.activeSidePanel == SidePanel3D.LEFT
+    val rightPanelOpen = ui3D.activeSidePanel == SidePanel3D.RIGHT
+
     Surface(color = StudioPanelCharcoal) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(46.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Left cluster (weighted to avoid colliding with centered pill on narrower screens)
+            // Left cluster: Back, Menu, Organize, and the 4 viewport mode icon controls
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 StudioIconButton(
                     icon = Icons.AutoMirrored.Outlined.ArrowBack,
                     label = "Home",
                     testTag = "workspace_home_button",
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     compact = true,
                     onClick = onHomeBack
                 )
+                Box(
+                    modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!leftPanelOpen) {
+                        StudioIconButton(
+                            icon = Icons.Rounded.Menu,
+                            label = "Tools Panel",
+                            testTag = "left_panel_toggle",
+                            selected = false,
+                            shape = CircleShape,
+                            compact = true,
+                            onClick = onToggleLeftPanel
+                        )
+                    }
+                }
                 StudioIconButton(
-                    icon = Icons.AutoMirrored.Outlined.ViewSidebar,
-                    label = "Tools Panel",
-                    testTag = "left_panel_toggle",
-                    selected = ui3D.activeSidePanel == SidePanel3D.LEFT,
-                    shape = RoundedCornerShape(8.dp),
+                    icon = Icons.Outlined.FolderOpen,
+                    label = "Organize",
+                    testTag = "top_organize_button",
+                    selected = organizeOpen,
+                    shape = CircleShape,
                     compact = true,
-                    onClick = onToggleLeftPanel
+                    onClick = onToggleOrganizePanel
                 )
                 Box(
                     modifier = Modifier
@@ -705,36 +763,54 @@ private fun MinimalTopBar3D(
                         .height(18.dp)
                         .background(StudioHairlineBorder)
                 )
-                Row(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onSaveNow)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                        .testTag("save_status_pill"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = projectName,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = StudioTextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    SaveStatusDot3D(state = saveState)
+                val displayIcon = when (displayMode) {
+                    ViewportDisplayMode.WIREFRAME -> Icons.Outlined.GridOn
+                    ViewportDisplayMode.SOLID -> Icons.Outlined.ViewInAr
+                    ViewportDisplayMode.MATERIAL_PREVIEW -> Icons.Outlined.Palette
+                    ViewportDisplayMode.RENDERED_PREVIEW -> Icons.Outlined.WbSunny
+                    ViewportDisplayMode.X_RAY -> Icons.Outlined.FilterNone
                 }
+                StudioIconButton(
+                    icon = displayIcon,
+                    label = "Shading: ${displayMode.label}",
+                    testTag = "viewport_display_mode_toggle",
+                    selected = displayMode != ViewportDisplayMode.SOLID,
+                    shape = CircleShape,
+                    compact = true,
+                    onClick = onCycleDisplayMode
+                )
+                TopBarProjectionToggle(
+                    liveCameraFlow = liveCameraFlow,
+                    onToggleProjection = onToggleProjection
+                )
+                StudioIconButton(
+                    icon = if (ui3D.objectMoveMode) Icons.Outlined.OpenWith else Icons.Outlined.Autorenew,
+                    label = if (ui3D.objectMoveMode) "Move Object" else "Orbit Camera",
+                    testTag = "object_move_mode_toggle",
+                    selected = ui3D.objectMoveMode,
+                    shape = CircleShape,
+                    compact = true,
+                    onClick = onToggleMoveMode
+                )
+                StudioIconButton(
+                    icon = Icons.Outlined.Animation,
+                    label = "Animate Mode",
+                    testTag = "viewport_animate_mode_toggle",
+                    selected = ui3D.mode == Mode3D.ANIMATE,
+                    shape = CircleShape,
+                    compact = true,
+                    onClick = onToggleAnimateMode
+                )
             }
 
             // Center: Geometrically Centered Mode & Selection Pill
             Surface(
                 color = StudioButtonIdleFill,
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
                 border = BorderStroke(1.dp, StudioButtonIdleBorder)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -757,7 +833,7 @@ private fun MinimalTopBar3D(
                 }
             }
 
-            // Right cluster (symmetric weight guarantees no overlap at narrow widths)
+            // Right cluster: Circular Undo/Redo, Customize (Tune), and subtle Three-Dot Menu
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
@@ -768,7 +844,7 @@ private fun MinimalTopBar3D(
                     label = "Undo",
                     testTag = "workspace_undo_button",
                     enabled = canUndo,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     compact = true,
                     onClick = onUndo
                 )
@@ -777,7 +853,7 @@ private fun MinimalTopBar3D(
                     label = "Redo",
                     testTag = "workspace_redo_button",
                     enabled = canRedo,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     compact = true,
                     onClick = onRedo
                 )
@@ -787,82 +863,82 @@ private fun MinimalTopBar3D(
                         .height(18.dp)
                         .background(StudioBorderBalancedDark)
                 )
-                StudioIconButton(
-                    icon = Icons.Outlined.AutoAwesome,
-                    label = "AI Create",
-                    testTag = "ai_create_toggle",
-                    selected = aiCreateOpen,
-                    shape = RoundedCornerShape(8.dp),
-                    compact = true,
-                    onClick = onToggleAiCreate
-                )
-                StudioIconButton(
-                    icon = Icons.Outlined.Tune,
-                    label = "Properties Panel",
-                    testTag = "right_panel_toggle",
-                    selected = ui3D.activeSidePanel == SidePanel3D.RIGHT && !aiCreateOpen,
-                    shape = RoundedCornerShape(8.dp),
-                    compact = true,
-                    onClick = onToggleRightPanel
-                )
+                Box(
+                    modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!rightPanelOpen) {
+                        StudioIconButton(
+                            icon = Icons.Outlined.Tune,
+                            label = "Properties Panel",
+                            testTag = "right_panel_toggle",
+                            selected = false,
+                            shape = CircleShape,
+                            compact = true,
+                            onClick = onToggleRightPanel
+                        )
+                    }
+                }
                 Box {
                     StudioIconButton(
                         icon = Icons.Outlined.MoreVert,
                         label = "Project Menu",
                         testTag = "workspace_project_menu_button",
-                        shape = RoundedCornerShape(8.dp),
+                        tint = if (showProjectMenu) StudioTextPrimary else StudioTextSecondaryBalanced,
+                        outlined = false,
+                        shape = CircleShape,
                         compact = true,
                         onClick = { onToggleProjectMenu(true) }
                     )
                     DropdownMenu(
                         expanded = showProjectMenu,
                         onDismissRequest = { onToggleProjectMenu(false) },
-                        containerColor = StudioSurfaceElevatedDark
+                        containerColor = StudioPanelCharcoal
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Save Locally", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.Save, null, tint = StudioPureWhite) },
+                            text = { Text("Save Locally", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Save, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onSaveNow() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Save As / Copy…", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.SaveAs, null, tint = StudioPureWhite) },
+                            text = { Text("Save As / Copy…", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.SaveAs, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenSaveAs() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Rename Project…", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null, tint = StudioPureWhite) },
+                            text = { Text("Rename Project…", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenRename() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Project Details", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.Info, null, tint = StudioPureWhite) },
+                            text = { Text("Project Details", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Info, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenDetails() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Tool Search", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = StudioPureWhite) },
+                            text = { Text("Tool Search", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenToolSearch() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Export…", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.IosShare, null, tint = StudioPureWhite) },
+                            text = { Text("Export…", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.IosShare, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenExport() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Settings", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.Settings, null, tint = StudioPureWhite) },
+                            text = { Text("Settings", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Settings, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenSettings() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Help & Shortcuts", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, tint = StudioPureWhite) },
+                            text = { Text("Help & Shortcuts", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onOpenHelp() }
                         )
                         HorizontalDivider(color = StudioBorderBalancedDark)
                         DropdownMenuItem(
-                            text = { Text("Close Project", color = StudioPureWhite) },
-                            leadingIcon = { Icon(Icons.Outlined.Close, null, tint = StudioPureWhite) },
+                            text = { Text("Close Project", color = StudioTextPrimary) },
+                            leadingIcon = { Icon(Icons.Outlined.Close, null, tint = StudioTextSecondaryBalanced) },
                             onClick = { onToggleProjectMenu(false); onHomeBack() }
                         )
                     }
@@ -874,20 +950,20 @@ private fun MinimalTopBar3D(
 }
 
 @Composable
-private fun SaveStatusDot3D(state: SaveState) {
-    val dotColor = when (state) {
-        SaveState.NEW -> StudioTextSecondaryBalanced
-        SaveState.MODIFIED -> StudioWarning
-        SaveState.SAVING -> StudioInfo
-        SaveState.SAVED -> StudioSuccess
-        SaveState.SAVE_FAILED -> StudioDanger
-        SaveState.RECOVERED -> StudioInfo
-    }
-    Box(
-        modifier = Modifier
-            .size(7.dp)
-            .clip(CircleShape)
-            .background(dotColor)
+private fun TopBarProjectionToggle(
+    liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    onToggleProjection: () -> Unit
+) {
+    val cam by liveCameraFlow.collectAsStateWithLifecycle()
+    val isOrtho = cam.projection == ProjectionMode.ORTHOGRAPHIC
+    StudioIconButton(
+        icon = if (isOrtho) Icons.Outlined.CropSquare else Icons.Outlined.Videocam,
+        label = if (isOrtho) "Projection: Orthographic" else "Projection: Perspective",
+        testTag = "viewport_projection_toggle",
+        selected = isOrtho,
+        shape = CircleShape,
+        compact = true,
+        onClick = onToggleProjection
     )
 }
 
@@ -1213,7 +1289,7 @@ private fun BottomContextualToolbar3D(
     val metrics = LocalStudioMetrics.current
     Surface(
         color = StudioPanelCharcoal,
-        shape = RoundedCornerShape(12.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, StudioHairlineBorder),
         modifier = Modifier.testTag("bottom_context_toolbar")
     ) {
@@ -1221,7 +1297,7 @@ private fun BottomContextualToolbar3D(
             modifier = Modifier
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             items(visibleOps, key = { it.name }) { op ->
                 val isSelected = when (op) {
@@ -1253,8 +1329,8 @@ private fun BottomContextualToolbar3D(
                 val icon = bottomOpIcon(op)
                 Surface(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 38.dp, minHeight = 38.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                        .clip(CircleShape)
                         .hoverable(interactionSource = interactionSource)
                         .focusable(interactionSource = interactionSource)
                         .clickable(
@@ -1263,12 +1339,12 @@ private fun BottomContextualToolbar3D(
                         ) { viewModel.selectBottomOp3D(op) }
                         .testTag("bottom_op_${op.name.lowercase()}"),
                     color = btnBg,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = CircleShape,
                     border = BorderStroke(1.dp, btnBorder)
                 ) {
                     if (metrics.alwaysShowIconLabels) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -1287,7 +1363,7 @@ private fun BottomContextualToolbar3D(
                         }
                     } else {
                         Box(
-                            modifier = Modifier.size(38.dp),
+                            modifier = Modifier.size(40.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1331,10 +1407,6 @@ private fun Viewport3DOverlayHUD(
     scene: Workspace3DDocument,
     ui3D: Workspace3DUiState,
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
-    onToggleMoveMode: () -> Unit,
-    onToggleAnimateMode: () -> Unit,
-    onCycleDisplayMode: () -> Unit,
-    onToggleProjection: () -> Unit,
     onFrameAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1369,100 +1441,6 @@ private fun Viewport3DOverlayHUD(
             }
         }
 
-        // Top-Left: Shading, Projection & Object Move Mode Quick Pills
-        Surface(
-            modifier = Modifier.align(Alignment.TopStart),
-            color = StudioPanelCharcoal.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioHairlineBorder)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = scene.displayMode.label.uppercase(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 0.6.sp
-                    ),
-                    color = StudioTextPrimary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = onCycleDisplayMode)
-                        .padding(horizontal = 5.dp, vertical = 3.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(12.dp)
-                        .background(StudioHairlineBorder)
-                )
-                val cam by liveCameraFlow.collectAsStateWithLifecycle()
-                Text(
-                    text = if (cam.projection == ProjectionMode.PERSPECTIVE) "PERSP" else "ORTHO",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace
-                    ),
-                    color = StudioTextSecondaryBalanced,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = onToggleProjection)
-                        .padding(horizontal = 5.dp, vertical = 3.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(12.dp)
-                        .background(StudioHairlineBorder)
-                )
-                Surface(
-                    color = if (ui3D.objectMoveMode) StudioPureWhite else StudioButtonIdleFill,
-                    shape = RoundedCornerShape(5.dp),
-                    border = BorderStroke(1.dp, if (ui3D.objectMoveMode) StudioPureWhite else StudioButtonIdleBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .clickable(onClick = onToggleMoveMode)
-                        .testTag("object_move_mode_toggle")
-                ) {
-                    Text(
-                        text = if (ui3D.objectMoveMode) "MOVE ON" else "ORBIT",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.5.sp
-                        ),
-                        color = if (ui3D.objectMoveMode) StudioSelectedOnWhite else StudioTextSecondaryBalanced,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Surface(
-                    color = if (ui3D.mode == Mode3D.ANIMATE) StudioPureWhite else StudioButtonIdleFill,
-                    shape = RoundedCornerShape(5.dp),
-                    border = BorderStroke(1.dp, if (ui3D.mode == Mode3D.ANIMATE) StudioPureWhite else StudioButtonIdleBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .clickable(onClick = onToggleAnimateMode)
-                        .testTag("viewport_animate_mode_toggle")
-                ) {
-                    Text(
-                        text = "ANIMATE",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.5.sp
-                        ),
-                        color = if (ui3D.mode == Mode3D.ANIMATE) StudioSelectedOnWhite else StudioTextSecondaryBalanced,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-        }
-
         // Top-Right: Live 3D Axis Orientation Gizmo (Isolated leaf observer)
         ViewportAxisGizmoPill(
             liveCameraFlow = liveCameraFlow,
@@ -1470,7 +1448,7 @@ private fun Viewport3DOverlayHUD(
             modifier = Modifier.align(Alignment.TopEnd)
         )
 
-        // Bottom-Left: Camera Distance & Grid Scale Readout (Isolated leaf observer)
+        // Bottom-Left: Toggleable Dot Icon for Camera Distance & Grid Scale Readout
         ViewportCameraReadoutPill(
             objectCount = scene.objects.size,
             liveCameraFlow = liveCameraFlow,
@@ -1534,22 +1512,118 @@ private fun ViewportCameraReadoutPill(
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
     modifier: Modifier = Modifier
 ) {
+    var expanded by remember { mutableStateOf(false) }
     val cam by liveCameraFlow.collectAsStateWithLifecycle()
-    Surface(
-        modifier = modifier,
-        color = StudioPanelCharcoal.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, StudioHairlineBorder)
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .semantics {
+                contentDescription = if (expanded) "Hide viewport info" else "Show viewport info"
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { expanded = !expanded }
+            .testTag("viewport_info_dot_toggle"),
+        contentAlignment = Alignment.BottomStart
     ) {
-        val gridStep = computeDynamicGridStep(cam.distance)
-        Text(
-            text = "Dist ${formatCompactMeters(cam.distance)} · Grid ${formatCompactMeters(gridStep)} · $objectCount obj",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace
-            ),
-            color = StudioTextSecondaryBalanced,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-        )
+        Surface(
+            color = StudioPanelCharcoal.copy(alpha = 0.78f),
+            shape = CircleShape,
+            border = BorderStroke(1.dp, StudioHairlineBorder)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (expanded) StudioPureWhite else StudioTextSecondaryBalanced)
+                )
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandHorizontally(),
+                    exit = shrinkHorizontally()
+                ) {
+                    val gridStep = computeDynamicGridStep(cam.distance)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Dist ${formatCompactMeters(cam.distance)} · Grid ${formatCompactMeters(gridStep)} · $objectCount obj",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            ),
+                            color = StudioTextSecondaryBalanced,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .testTag("viewport_info_readout_text")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelEdgeCloseHandle3D(
+    isLeftPanel: Boolean,
+    testTag: String,
+    onClose: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isActive = isHovered || isFocused || isPressed
+
+    val tabShape = if (isLeftPanel) {
+        RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp)
+    } else {
+        RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp)
+    }
+
+    Box(
+        modifier = Modifier
+            .offset(x = if (isLeftPanel) (-1).dp else 1.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 56.dp)
+            .hoverable(interactionSource = interactionSource)
+            .focusable(interactionSource = interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClose
+            )
+            .semantics {
+                contentDescription = if (isLeftPanel) "Close Tools Panel" else "Close Properties Panel"
+            }
+            .testTag(testTag),
+        contentAlignment = if (isLeftPanel) Alignment.CenterStart else Alignment.CenterEnd
+    ) {
+        Surface(
+            modifier = Modifier
+                .width(26.dp)
+                .height(52.dp)
+                .clip(tabShape)
+                .indication(interactionSource = interactionSource, indication = LocalIndication.current),
+            color = if (isActive) StudioButtonHoverFill else StudioPanelCharcoal,
+            shape = tabShape,
+            border = BorderStroke(1.dp, if (isActive) StudioButtonHoverBorder else StudioBorderBalancedDark),
+            shadowElevation = 6.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isLeftPanel) Icons.Outlined.ChevronLeft else Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = if (isActive) StudioPureWhite else StudioTextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }

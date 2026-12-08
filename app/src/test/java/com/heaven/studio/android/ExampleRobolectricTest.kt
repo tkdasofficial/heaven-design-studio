@@ -319,33 +319,61 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `shared AI Create panel opens inside 3D workspace right panel without changing layout architecture`() {
+    fun `3D top bar organize and viewport controls, removed AI Create, and toggleable viewport info dot work cleanly`() {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("home_create_project_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("choice_modeling_3d").performClick()
         composeTestRule.onNodeWithTag("create_continue_button").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("create_name_input").performTextReplacement("AI Create 3D Test")
+        composeTestRule.onNodeWithTag("create_name_input").performTextReplacement("Clean TopBar 3D")
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("create_submit_button").performClick()
         composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithTag("ai_create_toggle").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithTag("viewport_3d_frame").fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithTag("ai_create_toggle").performClick()
+
+        // AI Create button is removed; top bar Organize + 4 viewport controls are present
+        composeTestRule.onNodeWithTag("ai_create_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("top_organize_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("viewport_display_mode_toggle").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("viewport_projection_toggle").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("object_move_mode_toggle").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("viewport_animate_mode_toggle").assertIsDisplayed()
+
+        // Viewport info starts collapsed as a dot, expands on tap, and collapses back on second tap
+        composeTestRule.onNodeWithTag("viewport_info_dot_toggle").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("viewport_info_readout_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("viewport_info_dot_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("viewport_info_readout_text").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("viewport_info_dot_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("viewport_info_readout_text").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("viewport_info_dot_toggle").assertIsDisplayed()
+
+        // Top Organize button opens Left Panel directly to Organize page
+        composeTestRule.onNodeWithTag("top_organize_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("left_panel_container").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Organize", substring = false).assertIsDisplayed()
+
+        // Right Panel Customize menu does not contain AI Create
+        composeTestRule.onNodeWithTag("right_panel_toggle").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("right_panel_container").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("ai_create_panel").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("ai_mode_quick").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("ai_mode_multi_view").performScrollTo().performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("ai_slot_slot_front").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("right_cat_ai_create").assertDoesNotExist()
     }
 
     @Test
     fun `home screen renders offline header, actions, and opens settings`() {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("HEAVEN STUDIO").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Workspace").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("filter_all").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("filter_filter_2d").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("filter_filter_3d").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("filter_animation").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_search_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_settings_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("home_create_project_button").assertIsDisplayed()
@@ -386,17 +414,21 @@ class ExampleRobolectricTest {
         val closedBounds = composeTestRule.onNodeWithTag("viewport_3d_frame").fetchSemanticsNode().boundsInRoot
         assertEquals(16f / 9f, closedBounds.width / closedBounds.height, 0.03f)
 
-        // Open Left Panel via Left toggle -> Left opens, Right stays closed
+        // Open Left Panel via Hamburger toggle -> Left slides in full height over top bar and hides left_panel_toggle
         composeTestRule.onNodeWithTag("left_panel_toggle").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("left_panel_container").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("left_panel_edge_close").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("left_panel_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Tools & Scene").assertDoesNotExist()
         composeTestRule.onNodeWithTag("right_panel_container").assertDoesNotExist()
 
         val leftBounds = composeTestRule.onNodeWithTag("left_panel_container").fetchSemanticsNode().boundsInRoot
         val vpWithLeft = composeTestRule.onNodeWithTag("viewport_3d_frame").fetchSemanticsNode().boundsInRoot
-        assertEquals(16f / 9f, vpWithLeft.width / vpWithLeft.height, 0.03f)
-        assertTrue("Viewport left edge must not overlap left panel", vpWithLeft.left >= leftBounds.right - 1f)
-        assertTrue("Viewport should resize or shift when left panel opens", vpWithLeft.left > closedBounds.left)
+        assertEquals(0f, leftBounds.left, 2f)
+        assertEquals(0f, leftBounds.top, 2f)
+        assertEquals(closedBounds.width, vpWithLeft.width, 1f)
+        assertEquals(closedBounds.height, vpWithLeft.height, 1f)
 
         // Navigate Left Panel -> Object Creation -> Primitive Selection -> Cube Settings -> Add Cube
         composeTestRule.onNodeWithTag("left_cat_object_creation").performClick()
@@ -421,18 +453,23 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("left_cat_object_creation").assertIsDisplayed()
 
-        // Tap Right Panel toggle while Left is open -> Left auto-closes, Right opens, Cube selection stays intact
+        // Tap Right Panel toggle while Left is open -> Left closes (restoring left_panel_toggle), Right slides in full height (hiding right_panel_toggle)
         composeTestRule.onNodeWithTag("right_panel_toggle").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("left_panel_container").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("left_panel_toggle").assertIsDisplayed()
         composeTestRule.onNodeWithTag("right_panel_container").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("right_panel_edge_close").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("right_panel_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Properties").assertDoesNotExist()
         composeTestRule.onNodeWithTag("workspace_mode_label").assertTextEquals("Object Mode")
         composeTestRule.onNodeWithTag("workspace_selection_label").assertTextEquals("Cube")
 
         val rightBounds = composeTestRule.onNodeWithTag("right_panel_container").fetchSemanticsNode().boundsInRoot
         val vpWithRight = composeTestRule.onNodeWithTag("viewport_3d_frame").fetchSemanticsNode().boundsInRoot
-        assertEquals(16f / 9f, vpWithRight.width / vpWithRight.height, 0.03f)
-        assertTrue("Viewport right edge must not overlap right panel", vpWithRight.right <= rightBounds.left + 1f)
+        assertEquals(0f, rightBounds.top, 2f)
+        assertEquals(closedBounds.width, vpWithRight.width, 1f)
+        assertEquals(closedBounds.height, vpWithRight.height, 1f)
 
         composeTestRule.onNodeWithTag("right_cat_transform").performClick()
         composeTestRule.waitForIdle()
@@ -448,15 +485,18 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("rebase_origin_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("right_panel_toggle").performClick()
+        // Edge close arrow buttons close Right and Left panels cleanly and restore opening buttons
+        composeTestRule.onNodeWithTag("right_panel_edge_close").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("right_panel_container").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("right_panel_toggle").assertIsDisplayed()
         composeTestRule.onNodeWithTag("left_panel_toggle").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("left_panel_container").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("left_panel_toggle").performClick()
+        composeTestRule.onNodeWithTag("left_panel_edge_close").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("left_panel_container").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("left_panel_toggle").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("bottom_context_toolbar").assertIsDisplayed()
         composeTestRule.onNodeWithTag("bottom_op_stretch").performScrollTo().performClick()
@@ -477,7 +517,7 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("workspace_mode_label").assertTextEquals("Edit Mode")
         composeTestRule.onNodeWithTag("workspace_selection_label").assertTextEquals("Cube")
-        composeTestRule.onNodeWithTag("left_panel_toggle").performClick()
+        composeTestRule.onNodeWithTag("left_panel_edge_close").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("bottom_op_extrude").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("op_extrude_step").assertIsDisplayed().performClick()

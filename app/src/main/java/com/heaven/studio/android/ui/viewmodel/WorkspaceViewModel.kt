@@ -1571,6 +1571,21 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun toggleOrganizePanel3D() {
+        _ui3D.update { state ->
+            val isAlreadyShowing = state.activeSidePanel == SidePanel3D.LEFT &&
+                state.currentLeftPage == LeftPanelPage3D.OBJECT_ORGANIZATION
+            if (isAlreadyShowing) {
+                state.copy(activeSidePanel = SidePanel3D.NONE)
+            } else {
+                state.copy(
+                    activeSidePanel = SidePanel3D.LEFT,
+                    leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU, LeftPanelPage3D.OBJECT_ORGANIZATION)
+                )
+            }
+        }
+    }
+
     fun toggleAiCreate3D() {
         _ui3D.update { state ->
             val isAlreadyShowing = state.activeSidePanel == SidePanel3D.RIGHT && state.currentRightPage == RightPanelPage3D.AI_CREATE

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -143,6 +144,7 @@ fun WorkspaceShell(
                         label = "Undo",
                         testTag = "workspace_undo_button",
                         enabled = shellState.canUndo,
+                        shape = CircleShape,
                         compact = true,
                         onClick = onUndo
                     )
@@ -151,6 +153,7 @@ fun WorkspaceShell(
                         label = "Redo",
                         testTag = "workspace_redo_button",
                         enabled = shellState.canRedo,
+                        shape = CircleShape,
                         compact = true,
                         onClick = onRedo
                     )
@@ -183,28 +186,20 @@ fun WorkspaceShell(
                         onClick = onOpenToolSearch
                     )
                     StudioIconButton(
-                        icon = Icons.Outlined.ViewSidebar,
+                        icon = Icons.Rounded.Menu,
                         label = "Toggle Left Panel",
                         testTag = "workspace_toggle_left_button",
                         selected = shellState.leftPanelOpen && !shellState.viewportFocusMode,
+                        shape = CircleShape,
                         compact = true,
                         onClick = onToggleLeftPanel
                     )
-                    if (onToggleAiCreate != null) {
-                        StudioIconButton(
-                            icon = Icons.Outlined.AutoAwesome,
-                            label = "AI Create",
-                            testTag = "ai_create_toggle",
-                            selected = aiCreateSelected,
-                            compact = true,
-                            onClick = onToggleAiCreate
-                        )
-                    }
                     StudioIconButton(
                         icon = Icons.Outlined.Tune,
                         label = "Toggle Right Panel",
                         testTag = "workspace_toggle_right_button",
                         selected = shellState.rightPanelOpen && !shellState.viewportFocusMode,
+                        shape = CircleShape,
                         compact = true,
                         onClick = onToggleRightPanel
                     )
@@ -223,6 +218,8 @@ fun WorkspaceShell(
                             icon = Icons.Outlined.MoreVert,
                             label = "Project Menu",
                             testTag = "workspace_project_menu_button",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            outlined = false,
                             shape = CircleShape,
                             compact = true,
                             onClick = { showProjectMenu = true }

@@ -105,16 +105,19 @@ internal fun LeftPanelContainer3D(
             .requiredWidth(width)
             .fillMaxHeight()
             .testTag("left_panel_container"),
-        color = StudioSurfaceNearBlack
+        color = StudioSurfaceNearBlack,
+        shadowElevation = 10.dp
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                PanelNavHeader3D(
-                    title = if (page == LeftPanelPage3D.PRIMITIVE_SETTINGS) ui3D.pendingPrimitive.label else page.title,
-                    showBack = isSubPage,
-                    backTestTag = "left_panel_back",
-                    onBack = { viewModel.navigateLeftBack3D() }
-                )
+                if (isSubPage) {
+                    PanelNavHeader3D(
+                        title = if (page == LeftPanelPage3D.PRIMITIVE_SETTINGS) ui3D.pendingPrimitive.label else page.title,
+                        showBack = true,
+                        backTestTag = "left_panel_back",
+                        onBack = { viewModel.navigateLeftBack3D() }
+                    )
+                }
 
                 AnimatedContent(
                     targetState = page,
@@ -221,7 +224,6 @@ private fun LeftMainMenu3D(
             testTag = "left_cat_environment_studio",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.ENVIRONMENT_STUDIO) }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.AccountTree,
             title = "Hierarchy",
@@ -235,7 +237,6 @@ private fun LeftMainMenu3D(
             testTag = "left_cat_object_selection",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.OBJECT_SELECTION) }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.Edit,
             title = "Edit Mode",
@@ -279,7 +280,6 @@ private fun LeftMainMenu3D(
             testTag = "left_cat_retopology",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.RETOPOLOGY_CLEANUP) }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         val boneTotal = scene.objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE }?.armatureData?.bones?.size
         PanelCategoryRow3D(
             icon = Icons.Outlined.Accessibility,
@@ -318,8 +318,6 @@ private fun LeftMainMenu3D(
                 viewModel.navigateLeft3D(LeftPanelPage3D.RIG_VALIDATION_POSE)
             }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
-        Text("UV MAPPING", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(horizontal = 4.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.Texture,
             title = "UV Unwrap Studio",
@@ -356,8 +354,6 @@ private fun LeftMainMenu3D(
                 viewModel.navigateLeft3D(LeftPanelPage3D.UV_VALIDATION_PREP)
             }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
-        Text("MATERIALS & TEXTURING", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(horizontal = 4.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.Palette,
             title = "Material Studio",
@@ -381,8 +377,6 @@ private fun LeftMainMenu3D(
             testTag = "left_cat_texture_bake_studio",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.TEXTURE_BAKE_STUDIO) }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
-        Text("ANIMATION", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(horizontal = 4.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.Animation,
             title = "Animation Studio",
@@ -393,7 +387,6 @@ private fun LeftMainMenu3D(
                 viewModel.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
             }
         )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
             icon = Icons.Outlined.FolderOpen,
             title = "Organize",
@@ -1050,17 +1043,20 @@ internal fun RightPanelContainer3D(
             .requiredWidth(width)
             .fillMaxHeight()
             .testTag("right_panel_container"),
-        color = StudioSurfaceNearBlack
+        color = StudioSurfaceNearBlack,
+        shadowElevation = 10.dp
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             VerticalDivider(color = StudioBorderBalancedDark)
             Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                PanelNavHeader3D(
-                    title = page.title,
-                    showBack = isSubPage,
-                    backTestTag = "right_panel_back",
-                    onBack = { viewModel.navigateRightBack3D() }
-                )
+                if (isSubPage) {
+                    PanelNavHeader3D(
+                        title = page.title,
+                        showBack = true,
+                        backTestTag = "right_panel_back",
+                        onBack = { viewModel.navigateRightBack3D() }
+                    )
+                }
 
                 AnimatedContent(
                     targetState = page,
@@ -1234,14 +1230,6 @@ private fun RightMainMenu3D(
             title = "Timeline",
             testTag = "right_cat_animation",
             onClick = { viewModel.navigateRight3D(RightPanelPage3D.ANIMATION) }
-        )
-        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
-        PanelCategoryRow3D(
-            icon = Icons.Outlined.AutoAwesome,
-            title = "AI Create",
-            trailingCount = "Offline",
-            testTag = "right_cat_ai_create",
-            onClick = { viewModel.navigateRight3D(RightPanelPage3D.AI_CREATE) }
         )
     }
 }
@@ -1833,7 +1821,7 @@ internal fun PanelCategoryRow3D(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 40.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(CircleShape)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .focusable(enabled = enabled, interactionSource = interactionSource)
             .clickable(
@@ -1844,11 +1832,11 @@ internal fun PanelCategoryRow3D(
             )
             .testTag(testTag),
         color = rowBg,
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, rowBorder)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

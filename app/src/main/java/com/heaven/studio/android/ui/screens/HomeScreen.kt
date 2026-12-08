@@ -2,9 +2,16 @@ package com.heaven.studio.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -24,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -234,335 +242,508 @@ fun HomeScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
 
-        // Landscape Main Split: Large Project Browser (Left) + Narrower Workspace Action Panel (Right)
-        Row(
+        // Responsive Mobile-First Body: Wide Landscape Split vs Compact Vertical Stack
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // LEFT / MAIN: Project Browser (4.2)
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "My Projects",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+            val isWideLayout = maxWidth >= 560.dp
+            val sideRailWidth = (maxWidth * 0.25f).coerceIn(188.dp, 218.dp)
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box {
-                            OutlinedButton(
-                                onClick = { showSortMenu = true },
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.background,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("home_sort_button")
-                            ) {
-                                Icon(Icons.Outlined.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(state.sort.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                            }
-                            DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
-                                ProjectSort.entries.forEach { sortOpt ->
-                                    DropdownMenuItem(
-                                        text = { Text(sortOpt.label) },
-                                        leadingIcon = {
-                                            if (state.sort == sortOpt) Icon(Icons.Outlined.Check, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            onSortChange(sortOpt)
-                                            showSortMenu = false
-                                        }
+            @Composable
+            fun BrowserSection(modifier: Modifier = Modifier) {
+                Column(
+                    modifier = modifier,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Header row: My Projects + count pill on left, Sort pill + View toggle on right
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "My Projects",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1
+                            )
+                            if (state.projects.isNotEmpty()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Text(
+                                        text = "${state.projects.size}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                         }
 
-                        StudioIconButton(
-                            icon = if (state.isGridMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-                            label = if (state.isGridMode) "Switch to List View" else "Switch to Grid View",
-                            testTag = "home_view_toggle_button",
-                            compact = true,
-                            onClick = onToggleGridMode
-                        )
-                    }
-                }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box {
+                                Surface(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable { showSortMenu = true }
+                                        .testTag("home_sort_button"),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Sort,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = state.sort.label,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Icon(
+                                            Icons.Outlined.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                                    ProjectSort.entries.forEach { sortOpt ->
+                                        DropdownMenuItem(
+                                            text = { Text(sortOpt.label) },
+                                            leadingIcon = {
+                                                if (state.sort == sortOpt) Icon(Icons.Outlined.Check, contentDescription = null)
+                                            },
+                                            onClick = {
+                                                onSortChange(sortOpt)
+                                                showSortMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
 
-                // Filter Tabs + Multi-select Action Bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                            StudioIconButton(
+                                icon = if (state.isGridMode) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                                label = if (state.isGridMode) "Switch to List View" else "Switch to Grid View",
+                                testTag = "home_view_toggle_button",
+                                shape = CircleShape,
+                                compact = true,
+                                onClick = onToggleGridMode
+                            )
+                        }
+                    }
+
+                    // Compact Horizontal Pill Filter Strip + Multi-select Action Bar
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState())
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ProjectFilter.entries.forEach { f ->
-                            StudioSegmentedTab(
-                                label = f.label,
-                                selected = state.filter == f,
-                                onClick = { onFilterChange(f) },
-                                modifier = Modifier.testTag("filter_${f.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    if (state.selectedProjectIds.isNotEmpty()) {
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .horizontalScroll(rememberScrollState())
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    "${state.selectedProjectIds.size} selected",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                            ProjectFilter.entries.forEach { f ->
+                                val chipLabel = if (f == ProjectFilter.ALL) "All" else f.label
+                                HomeFilterPill(
+                                    label = chipLabel,
+                                    selected = state.filter == f,
+                                    onClick = { onFilterChange(f) },
+                                    modifier = Modifier.testTag("filter_${f.name.lowercase()}")
                                 )
-                                if (state.selectedProjectIds.size == 1) {
-                                    val selDoc = state.projects.firstOrNull { it.metadata.id in state.selectedProjectIds }
-                                    if (selDoc != null) {
-                                        TextButton(onClick = { onOpenProject(selDoc.metadata.id) }) { Text("Open") }
-                                        TextButton(onClick = { onExportProject(selDoc) }) { Text("Export") }
-                                    }
-                                }
-                                TextButton(onClick = { onArchiveProjects(state.selectedProjectIds) }) { Text("Archive") }
-                                TextButton(
-                                    onClick = { deleteConfirmIds = state.selectedProjectIds },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = StudioDanger)
-                                ) { Text("Delete") }
-                                IconButton(onClick = onClearSelection, modifier = Modifier.size(36.dp)) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "Clear selection", modifier = Modifier.size(16.dp))
-                                }
                             }
                         }
-                    }
-                }
 
-                // Project Browser Content or Empty States (S-18)
-                if (state.projects.isEmpty()) {
-                    val hasFilters = state.filter != ProjectFilter.ALL || state.searchQuery.isNotBlank()
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp))
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.widthIn(max = 440.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (hasFilters) Icons.Outlined.SearchOff else Icons.Outlined.Layers,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(38.dp)
-                            )
-                            Text(
-                                text = if (hasFilters) "No matching projects found" else "Your local project library is empty",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (hasFilters) "Adjust your search query or project type filter to see local projects."
-                                else "Create a new 2D or 3D project to begin modeling or illustrating offline, or open the import flow.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (hasFilters) {
-                                    Button(
-                                        onClick = {
-                                            onSearchQueryChange("")
-                                            onFilterChange(ProjectFilter.ALL)
-                                        },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 46.dp).testTag("empty_clear_filters_button")
-                                    ) {
-                                        Text("Clear Search & Filters")
+                        if (state.selectedProjectIds.isNotEmpty()) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        "${state.selectedProjectIds.size} selected",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (state.selectedProjectIds.size == 1) {
+                                        val selDoc = state.projects.firstOrNull { it.metadata.id in state.selectedProjectIds }
+                                        if (selDoc != null) {
+                                            TextButton(
+                                                onClick = { onOpenProject(selDoc.metadata.id) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                            ) { Text("Open", style = MaterialTheme.typography.labelSmall) }
+                                            TextButton(
+                                                onClick = { onExportProject(selDoc) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                            ) { Text("Export", style = MaterialTheme.typography.labelSmall) }
+                                        }
                                     }
-                                } else {
-                                    Button(
-                                        onClick = onCreateNewProject,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 46.dp)
-                                    ) {
-                                        Text("Create New Project")
-                                    }
-                                    OutlinedButton(
-                                        onClick = onOpenImport,
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.background,
-                                            contentColor = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.defaultMinSize(minHeight = 46.dp)
-                                    ) {
-                                        Text("Import Project")
+                                    TextButton(
+                                        onClick = { onArchiveProjects(state.selectedProjectIds) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                    ) { Text("Archive", style = MaterialTheme.typography.labelSmall) }
+                                    TextButton(
+                                        onClick = { deleteConfirmIds = state.selectedProjectIds },
+                                        colors = ButtonDefaults.textButtonColors(contentColor = StudioDanger),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                    ) { Text("Delete", style = MaterialTheme.typography.labelSmall) }
+                                    IconButton(onClick = onClearSelection, modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Outlined.Close, contentDescription = "Clear selection", modifier = Modifier.size(15.dp))
                                     }
                                 }
                             }
                         }
                     }
-                } else if (state.isGridMode) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 196.dp),
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(state.projects, key = { it.metadata.id }) { doc ->
-                            ProjectGridCard(
-                                doc = doc,
-                                selected = doc.metadata.id in state.selectedProjectIds,
-                                onTap = {
-                                    if (state.multiSelectMode) onToggleSelectProject(doc.metadata.id)
-                                    else onOpenProject(doc.metadata.id)
-                                },
-                                onLongPress = { onEnterMultiSelect(doc.metadata.id) },
-                                onOpen = { onOpenProject(doc.metadata.id) },
-                                onRename = { dialogNameError = null; renameTarget = doc },
-                                onDuplicate = { dialogNameError = null; duplicateTarget = doc },
-                                onArchive = { onArchiveProjects(setOf(doc.metadata.id)) },
-                                onExport = { onExportProject(doc) },
-                                onDetails = { detailsTarget = doc },
-                                onDelete = { deleteConfirmIds = setOf(doc.metadata.id) }
-                            )
+
+                    // Project Browser Content or Clean Mobile Empty State
+                    if (state.projects.isEmpty()) {
+                        val hasFilters = state.filter != ProjectFilter.ALL || state.searchQuery.isNotBlank()
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.widthIn(max = 400.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(46.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (hasFilters) Icons.Outlined.SearchOff else Icons.Outlined.Layers,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (hasFilters) "No matching projects" else "No projects yet",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Text(
+                                        text = if (hasFilters) "Adjust your search or filter to view local projects."
+                                        else "Create a new 2D or 3D project, or import an existing file.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (hasFilters) {
+                                            Button(
+                                                onClick = {
+                                                    onSearchQueryChange("")
+                                                    onFilterChange(ProjectFilter.ALL)
+                                                },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("empty_clear_filters_button")
+                                            ) {
+                                                Text("Clear Filters", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = onCreateNewProject,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MaterialTheme.colorScheme.primary,
+                                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                                ),
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("New Project", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            OutlinedButton(
+                                                onClick = onOpenImport,
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                                            ) {
+                                                Text("Import", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(state.projects, key = { it.metadata.id }) { doc ->
-                            ProjectListRow(
-                                doc = doc,
-                                selected = doc.metadata.id in state.selectedProjectIds,
-                                onTap = {
-                                    if (state.multiSelectMode) onToggleSelectProject(doc.metadata.id)
-                                    else onOpenProject(doc.metadata.id)
-                                },
-                                onLongPress = { onEnterMultiSelect(doc.metadata.id) },
-                                onOpen = { onOpenProject(doc.metadata.id) },
-                                onRename = { dialogNameError = null; renameTarget = doc },
-                                onDuplicate = { dialogNameError = null; duplicateTarget = doc },
-                                onArchive = { onArchiveProjects(setOf(doc.metadata.id)) },
-                                onExport = { onExportProject(doc) },
-                                onDetails = { detailsTarget = doc },
-                                onDelete = { deleteConfirmIds = setOf(doc.metadata.id) }
-                            )
+                    } else if (state.isGridMode) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 172.dp),
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(state.projects, key = { it.metadata.id }) { doc ->
+                                ProjectGridCard(
+                                    doc = doc,
+                                    selected = doc.metadata.id in state.selectedProjectIds,
+                                    onTap = {
+                                        if (state.multiSelectMode) onToggleSelectProject(doc.metadata.id)
+                                        else onOpenProject(doc.metadata.id)
+                                    },
+                                    onLongPress = { onEnterMultiSelect(doc.metadata.id) },
+                                    onOpen = { onOpenProject(doc.metadata.id) },
+                                    onRename = { dialogNameError = null; renameTarget = doc },
+                                    onDuplicate = { dialogNameError = null; duplicateTarget = doc },
+                                    onArchive = { onArchiveProjects(setOf(doc.metadata.id)) },
+                                    onExport = { onExportProject(doc) },
+                                    onDetails = { detailsTarget = doc },
+                                    onDelete = { deleteConfirmIds = setOf(doc.metadata.id) }
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(state.projects, key = { it.metadata.id }) { doc ->
+                                ProjectListRow(
+                                    doc = doc,
+                                    selected = doc.metadata.id in state.selectedProjectIds,
+                                    onTap = {
+                                        if (state.multiSelectMode) onToggleSelectProject(doc.metadata.id)
+                                        else onOpenProject(doc.metadata.id)
+                                    },
+                                    onLongPress = { onEnterMultiSelect(doc.metadata.id) },
+                                    onOpen = { onOpenProject(doc.metadata.id) },
+                                    onRename = { dialogNameError = null; renameTarget = doc },
+                                    onDuplicate = { dialogNameError = null; duplicateTarget = doc },
+                                    onArchive = { onArchiveProjects(setOf(doc.metadata.id)) },
+                                    onExport = { onExportProject(doc) },
+                                    onDetails = { detailsTarget = doc },
+                                    onDelete = { deleteConfirmIds = setOf(doc.metadata.id) }
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // RIGHT: Narrower Workspace Action Panel (4.3)
-            Surface(
-                modifier = Modifier.width(226.dp).fillMaxHeight(),
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
+            if (isWideLayout) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BrowserSection(modifier = Modifier.weight(1f).fillMaxHeight())
+
+                    // Right Action Panel (no "Workspace" header text)
+                    Surface(
+                        modifier = Modifier.width(sideRailWidth).fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onCreateNewProject,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 46.dp)
+                                        .testTag("home_create_project_button")
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Create New Project", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+
+                                OutlinedButton(
+                                    onClick = onOpenImport,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 44.dp)
+                                        .testTag("home_import_project_button")
+                                ) {
+                                    Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Import Project", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Spacer(Modifier.height(2.dp))
+                                HomeSideUtilityRow(
+                                    icon = Icons.Outlined.Archive,
+                                    label = "Archived",
+                                    badgeText = "${state.archivedProjects.size}",
+                                    onClick = { showArchiveModal = true },
+                                    modifier = Modifier.testTag("home_archive_button")
+                                )
+                                HomeSideUtilityRow(
+                                    icon = Icons.Outlined.HelpOutline,
+                                    label = "Help & Shortcuts",
+                                    onClick = onOpenHelp,
+                                    modifier = Modifier.testTag("home_help_button")
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Compact Portrait / Narrow Mobile Layout
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            "Workspace",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    BrowserSection(modifier = Modifier.weight(1f).fillMaxWidth())
 
-                        Button(
-                            onClick = onCreateNewProject,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("home_create_project_button")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Create New Project", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenImport,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.background,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("home_import_project_button")
-                        ) {
-                            Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Import Project", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(Modifier.height(2.dp))
-                        TextButton(
-                            onClick = { showArchiveModal = true },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 46.dp).testTag("home_archive_button")
-                        ) {
-                            Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Archive Projects (${state.archivedProjects.size})", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        TextButton(
-                            onClick = onOpenHelp,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 46.dp).testTag("home_help_button")
-                        ) {
-                            Icon(Icons.Outlined.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Help & Shortcuts", modifier = Modifier.weight(1f), maxLines = 1)
+                            Button(
+                                onClick = onCreateNewProject,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("home_create_project_button")
+                            ) {
+                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Create", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenImport,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("home_import_project_button")
+                            ) {
+                                Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Import", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            StudioIconButton(
+                                icon = Icons.Outlined.Archive,
+                                label = "Archived (${state.archivedProjects.size})",
+                                testTag = "home_archive_button",
+                                shape = CircleShape,
+                                compact = true,
+                                onClick = { showArchiveModal = true }
+                            )
+                            StudioIconButton(
+                                icon = Icons.Outlined.HelpOutline,
+                                label = "Help & Shortcuts",
+                                testTag = "home_help_button",
+                                shape = CircleShape,
+                                compact = true,
+                                onClick = onOpenHelp
+                            )
                         }
                     }
                 }
@@ -650,12 +831,12 @@ private fun ProjectGridCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .testTag("project_card_${doc.metadata.id}"),
         color = bg,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(if (selected) 2.5.dp else 1.dp, border)
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, border)
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ProjectContentThumbnail(doc = doc, modifier = Modifier.fillMaxWidth().height(92.dp))
@@ -729,11 +910,11 @@ private fun ProjectListRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(12.dp))
             .combinedClickable(onClick = onTap, onLongClick = onLongPress),
         color = bg,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(if (selected) 2.5.dp else 1.dp, border)
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, border)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -882,6 +1063,136 @@ private fun ArchiveProjectsDialog(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isHoverOrFocus = isHovered || isFocused
+
+    val bg = when {
+        selected -> MaterialTheme.colorScheme.primary
+        isHoverOrFocus -> MaterialTheme.colorScheme.surfaceContainerHigh
+        else -> MaterialTheme.colorScheme.surfaceContainer
+    }
+    val fg = when {
+        selected -> MaterialTheme.colorScheme.onPrimary
+        isHoverOrFocus -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val border = when {
+        selected -> MaterialTheme.colorScheme.primary
+        isHoverOrFocus -> MaterialTheme.colorScheme.outline
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = 52.dp, minHeight = 40.dp)
+            .hoverable(interactionSource = interactionSource)
+            .focusable(interactionSource = interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = bg,
+            shape = CircleShape,
+            border = BorderStroke(1.dp, border),
+            modifier = Modifier
+                .height(30.dp)
+                .defaultMinSize(minWidth = 50.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = fg,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeSideUtilityRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeText: String? = null
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val isHoverOrFocus = isHovered || isFocused
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 42.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .hoverable(interactionSource = interactionSource)
+            .focusable(interactionSource = interactionSource)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            ),
+        color = if (isHoverOrFocus) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(17.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (badgeText != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
                 }
             }
         }
