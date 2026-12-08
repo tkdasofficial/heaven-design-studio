@@ -1,5 +1,6 @@
 package com.heaven.studio.android.io
 
+import com.heaven.studio.android.domain.model.AnimationExportCompatibilityReport
 import com.heaven.studio.android.domain.model.MaterialExportCompatibilityReport
 import com.heaven.studio.android.domain.model.ProjectDocument
 import com.heaven.studio.android.domain.model.RigExportCompatibilityReport
@@ -122,6 +123,12 @@ enum class FileFormatId(
         extensions = setOf("vrm"), category = IoAssetCategory.MODEL_3D,
         canImport = true, canExport = true, supportTier = IoSupportTier.FULL,
         capabilitySummary = "Reads/writes VRM 0.x/1.0 glTF containers, humanoid meshes, PBR/MToon base colors, embedded textures, skeleton, and VRM metadata."
+    ),
+    BVH(
+        id = "bvh", label = "BVH (Biovision Motion Capture)", primaryExtension = "bvh",
+        extensions = setOf("bvh"), category = IoAssetCategory.MODEL_3D,
+        canImport = true, canExport = true, supportTier = IoSupportTier.FULL,
+        capabilitySummary = "Reads/writes ASCII Biovision Hierarchy (.bvh) skeletal motion capture files with hierarchy, offsets, channels, and frame transforms."
     ),
     FMT_3MF(
         id = "3mf", label = "3MF (3D Manufacturing)", primaryExtension = "3mf",
@@ -279,6 +286,12 @@ data class UniversalUvChannel(
     val isLightmap: Boolean = false
 )
 
+data class UniversalMorphTarget(
+    val name: String,
+    val positionDeltas: FloatArray,
+    val normalDeltas: FloatArray? = null
+)
+
 data class UniversalMesh(
     val id: String,
     val name: String,
@@ -293,7 +306,9 @@ data class UniversalMesh(
     val jointWeights: FloatArray? = null,
     val uvChannelName: String = "UVMap",
     val extraUvChannels: List<UniversalUvChannel> = emptyList(),
-    val uvSeams: LongArray? = null
+    val uvSeams: LongArray? = null,
+    val morphTargets: List<UniversalMorphTarget> = emptyList(),
+    val morphWeights: FloatArray? = null
 ) {
     val vertexCount: Int get() = positions.size / 3
     val triangleCount: Int get() = indices.size / 3
@@ -327,7 +342,8 @@ data class UniversalKeyframeTrack(
     val property: String,
     val timesSec: FloatArray,
     val values: FloatArray,
-    val componentsPerSample: Int
+    val componentsPerSample: Int,
+    val interpolation: String = "LINEAR"
 )
 
 data class UniversalAnimationClip(
@@ -514,7 +530,8 @@ data class UniversalExportOutput(
     val warnings: List<String> = emptyList(),
     val rigCompatibilityReport: RigExportCompatibilityReport? = null,
     val uvCompatibilityReport: UvExportCompatibilityReport? = null,
-    val materialCompatibilityReport: MaterialExportCompatibilityReport? = null
+    val materialCompatibilityReport: MaterialExportCompatibilityReport? = null,
+    val animationCompatibilityReport: AnimationExportCompatibilityReport? = null
 ) {
     val requiresBundleZip: Boolean get() = companionFiles.isNotEmpty()
 }

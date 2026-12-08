@@ -45,6 +45,7 @@ object FileValidationEngine {
             FileFormatId.PSD -> validatePsd(bytes, issues)
             FileFormatId.EXR -> validateExr(bytes, issues)
             FileFormatId.WAV -> validateWav(bytes, issues)
+            FileFormatId.BVH -> validateBvh(bytes, issues)
             FileFormatId.ZIP, FileFormatId.USDZ, FileFormatId.FMT_3MF -> validateZipSafety(bytes, detected.format, issues)
             else -> Unit
         }
@@ -228,6 +229,16 @@ object FileValidationEngine {
             String(bytes, 8, 4, Charsets.US_ASCII) != "WAVE"
         ) {
             issues += ValidationIssue(ValidationSeverity.ERROR, "WAV_HEADER", "Invalid RIFF/WAVE audio header.")
+        }
+    }
+
+    private fun validateBvh(bytes: ByteArray, issues: MutableList<ValidationIssue>) {
+        val text = String(bytes, 0, minOf(bytes.size, 262_144), Charsets.UTF_8)
+        if (!text.contains("HIERARCHY", ignoreCase = true) || !text.contains("ROOT", ignoreCase = true)) {
+            issues += ValidationIssue(ValidationSeverity.ERROR, "BVH_HIERARCHY", "BVH file is missing HIERARCHY / ROOT section.")
+        }
+        if (!text.contains("MOTION", ignoreCase = true)) {
+            issues += ValidationIssue(ValidationSeverity.WARNING, "BVH_NO_MOTION", "BVH contains skeleton hierarchy but no MOTION frame section.")
         }
     }
 

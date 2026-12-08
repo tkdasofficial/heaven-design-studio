@@ -134,6 +134,33 @@ object GltfGlbCodec {
             return out
         }
 
+        fun readFloatsFlat(accIdx: Int): FloatArray? {
+            val (bb, strideVal, acc) = readAccessor(accIdx) ?: return null
+            val count = acc.intVal("count", 0)
+            val ct = acc.intVal("componentType", 5126)
+            val srcComps = when (acc.str("type")) {
+                "SCALAR" -> 1; "VEC2" -> 2; "VEC3" -> 3; "VEC4" -> 4; "MAT4" -> 16; else -> return null
+            }
+            val cs = compSize(ct)
+            val stride = if (strideVal > 0) strideVal else srcComps * cs
+            val base = bb.position()
+            val out = FloatArray(count * srcComps)
+            for (i in 0 until count) {
+                val p = base + i * stride
+                if (p + srcComps * cs > bb.limit()) break
+                for (c in 0 until srcComps) {
+                    val cp = p + c * cs
+                    out[i * srcComps + c] = when (ct) {
+                        5126 -> bb.getFloat(cp)
+                        5121 -> (bb.get(cp).toInt() and 0xFF) / 255f
+                        5123 -> (bb.getShort(cp).toInt() and 0xFFFF) / 65535f
+                        else -> 0f
+                    }
+                }
+            }
+            return out
+        }
+
         fun readJointInts(accIdx: Int, expectedComps: Int = 4): IntArray? {
             val (bb, strideVal, acc) = readAccessor(accIdx) ?: return null
             val count = acc.intVal("count", 0)
@@ -300,6 +327,18 @@ object GltfGlbCodec {
                 val idx = prim.num("indices")?.toInt()?.let { readIndices(it, pos.size / 3) } ?: IntArray(pos.size / 3) { it }
                 val matIdx = prim.intVal("material", 0).coerceAtLeast(0)
                 val ds = materials.getOrNull(matIdx)?.doubleSided ?: false
+                val targetNames = ((prim.obj("extras")?.arr("targetNames")) as? List<*>)?.mapNotNull { it?.toString() }
+                    ?: ((mObj.obj("extras")?.arr("targetNames")) as? List<*>)?.mapNotNull { it?.toString() }
+                    ?: emptyList()
+                val rawTargets = (prim.arr("targets") as? List<Map<String, Any?>>).orEmpty()
+                val parsedTargets = rawTargets.mapIndexedNotNull { tIdx, tgt ->
+                    val tPosAcc = tgt.intVal("POSITION", -1)
+                    val tPos = tPosAcc.takeIf { it >= 0 }?.let { readFloats(it, 3) } ?: return@mapIndexedNotNull null
+                    val tNorm = tgt.intVal("NORMAL", -1).takeIf { it >= 0 }?.let { readFloats(it, 3) }
+                    val tName = targetNames.getOrNull(tIdx)?.takeIf { it.isNotBlank() } ?: "Key_${tIdx + 1}"
+                    UniversalMorphTarget(tName, tPos, tNorm)
+                }
+                val defaultWeights = (mObj.arr("weights") as? List<Number>)?.map { it.toFloat() }?.toFloatArray()
                 val subName = if (prims.size > 1) "${mName}_$pIdx" else mName
                 outMeshes += UniversalMesh(
                     id = "mesh_${outMeshes.size}",
@@ -314,7 +353,9 @@ object GltfGlbCodec {
                     jointIndices = joints0,
                     jointWeights = weights0,
                     uvChannelName = uvNames.firstOrNull()?.takeIf { it.isNotBlank() } ?: "UVMap",
-                    extraUvChannels = extraUvs
+                    extraUvChannels = extraUvs,
+                    morphTargets = parsedTargets,
+                    morphWeights = defaultWeights
                 )
             }
         }
@@ -390,11 +431,38 @@ object GltfGlbCodec {
                 val targetNode = target.num("node")?.toInt() ?: return@mapNotNull null
                 val path = target.str("path") ?: return@mapNotNull null
                 val sampler = samplers.getOrNull(ch.intVal("sampler", -1)) ?: return@mapNotNull null
+                val interp = sampler.str("interpolation") ?: "LINEAR"
                 val times = sampler.num("input")?.toInt()?.let { readFloats(it, 1) } ?: return@mapNotNull null
-                val comps = if (path == "rotation") 4 else 3
-                val vals = sampler.num("output")?.toInt()?.let { readFloats(it, comps) } ?: return@mapNotNull null
+                if (times.isEmpty()) return@mapNotNull null
+                val outAccIdx = sampler.num("output")?.toInt() ?: return@mapNotNull null
+                val rawVals = readFloatsFlat(outAccIdx) ?: return@mapNotNull null
+                val comps = when (path) {
+                    "rotation" -> 4
+                    "weights" -> {
+                        val meshMorphCount = nodes.getOrNull(targetNode)?.meshIndices?.firstOrNull()
+                            ?.let { outMeshes.getOrNull(it)?.morphTargets?.size }
+                        val inferred = if (interp == "CUBICSPLINE") {
+                            rawVals.size / (times.size * 3).coerceAtLeast(1)
+                        } else {
+                            rawVals.size / times.size.coerceAtLeast(1)
+                        }
+                        (meshMorphCount?.takeIf { it > 0 } ?: inferred).coerceAtLeast(1)
+                    }
+                    else -> 3
+                }
+                // Collapse CUBICSPLINE [inTangent, value, outTangent] triplets down to evaluated key values
+                val vals = if (interp == "CUBICSPLINE" && rawVals.size >= times.size * comps * 3) {
+                    FloatArray(times.size * comps).also { collapsed ->
+                        for (k in times.indices) {
+                            val srcBase = (k * 3 + 1) * comps
+                            for (c in 0 until comps) {
+                                collapsed[k * comps + c] = rawVals.getOrElse(srcBase + c) { 0f }
+                            }
+                        }
+                    }
+                } else rawVals
                 times.maxOrNull()?.let { if (it > maxDur) maxDur = it }
-                UniversalKeyframeTrack("node_$targetNode", path, times, vals, comps)
+                UniversalKeyframeTrack("node_$targetNode", path, times, vals, comps, interp)
             }
             UniversalAnimationClip("anim_$aIdx", anim.str("name") ?: "Action_${aIdx + 1}", maxDur, tracks)
         }
@@ -511,13 +579,60 @@ object GltfGlbCodec {
             if (options.includeMaterials && mesh.materialIndex in scene.materials.indices) {
                 prim["material"] = mesh.materialIndex
             }
-            if (exportedUvNames.isNotEmpty()) {
-                prim["extras"] = mapOf(
-                    "uvChannelNames" to exportedUvNames,
-                    "uvChannelLightmap" to exportedLmFlags
-                )
+            val exportedTargetNames = ArrayList<String>()
+            if (mesh.morphTargets.isNotEmpty()) {
+                val targetDicts = ArrayList<Map<String, Int>>(mesh.morphTargets.size)
+                mesh.morphTargets.forEach { mt ->
+                    if (mt.positionDeltas.size == vCount * 3) {
+                        var tMinX = Float.POSITIVE_INFINITY; var tMinY = Float.POSITIVE_INFINITY; var tMinZ = Float.POSITIVE_INFINITY
+                        var tMaxX = Float.NEGATIVE_INFINITY; var tMaxY = Float.NEGATIVE_INFINITY; var tMaxZ = Float.NEGATIVE_INFINITY
+                        val scaledDeltas = FloatArray(mt.positionDeltas.size) { k -> mt.positionDeltas[k] * options.scaleFactor }
+                        for (vi in 0 until vCount) {
+                            val dx = scaledDeltas[vi * 3]; val dy = scaledDeltas[vi * 3 + 1]; val dz = scaledDeltas[vi * 3 + 2]
+                            if (dx < tMinX) tMinX = dx; if (dy < tMinY) tMinY = dy; if (dz < tMinZ) tMinZ = dz
+                            if (dx > tMaxX) tMaxX = dx; if (dy > tMaxY) tMaxY = dy; if (dz > tMaxZ) tMaxZ = dz
+                        }
+                        val tPosBv = appendBytes(floatsToLeBytes(scaledDeltas), 34962)
+                        val tPosAcc = accessors.size
+                        accessors += mapOf(
+                            "bufferView" to tPosBv, "componentType" to 5126, "count" to vCount, "type" to "VEC3",
+                            "min" to listOf(tMinX, tMinY, tMinZ), "max" to listOf(tMaxX, tMaxY, tMaxZ)
+                        )
+                        val tMap = LinkedHashMap<String, Int>()
+                        tMap["POSITION"] = tPosAcc
+                        mt.normalDeltas?.takeIf { it.size == vCount * 3 }?.let { nd ->
+                            val tNormBv = appendBytes(floatsToLeBytes(nd), 34962)
+                            tMap["NORMAL"] = accessors.size
+                            accessors += mapOf("bufferView" to tNormBv, "componentType" to 5126, "count" to vCount, "type" to "VEC3")
+                        }
+                        targetDicts += tMap
+                        exportedTargetNames += mt.name
+                    }
+                }
+                if (targetDicts.isNotEmpty()) {
+                    prim["targets"] = targetDicts
+                }
             }
-            gltfMeshes += mapOf("name" to mesh.name.ifBlank { "Mesh_$idx" }, "primitives" to listOf(prim))
+            val extrasMap = LinkedHashMap<String, Any?>()
+            if (exportedUvNames.isNotEmpty()) {
+                extrasMap["uvChannelNames"] = exportedUvNames
+                extrasMap["uvChannelLightmap"] = exportedLmFlags
+            }
+            if (exportedTargetNames.isNotEmpty()) {
+                extrasMap["targetNames"] = exportedTargetNames
+            }
+            if (extrasMap.isNotEmpty()) prim["extras"] = extrasMap
+
+            val meshMap = LinkedHashMap<String, Any?>()
+            meshMap["name"] = mesh.name.ifBlank { "Mesh_$idx" }
+            meshMap["primitives"] = listOf(prim)
+            if (exportedTargetNames.isNotEmpty()) {
+                val weightsList = FloatArray(exportedTargetNames.size) { wi ->
+                    mesh.morphWeights?.getOrElse(wi) { 0f } ?: 0f
+                }.toList()
+                meshMap["weights"] = weightsList
+            }
+            gltfMeshes += meshMap
         }
 
         // Export Images, Samplers, and Textures when present
@@ -688,6 +803,100 @@ object GltfGlbCodec {
             }
         }
 
+        val gltfAnimations = ArrayList<Map<String, Any?>>()
+        if (options.includeAnimation && scene.animations.isNotEmpty()) {
+            scene.animations.forEach { clip ->
+                val samplers = ArrayList<Map<String, Any?>>()
+                val channels = ArrayList<Map<String, Any?>>()
+                clip.tracks.forEach { trk ->
+                    val nodeIdx = nodeIdToGltfIdx[trk.targetNodeId] ?: return@forEach
+                    val ts = trk.timesSec
+                    if (ts.isEmpty()) return@forEach
+                    var tMin = Float.POSITIVE_INFINITY
+                    var tMax = Float.NEGATIVE_INFINITY
+                    for (t in ts) {
+                        if (t < tMin) tMin = t
+                        if (t > tMax) tMax = t
+                    }
+                    val inputBv = appendBytes(floatsToLeBytes(ts))
+                    val inputAcc = accessors.size
+                    accessors += mapOf(
+                        "bufferView" to inputBv,
+                        "componentType" to 5126,
+                        "count" to ts.size,
+                        "type" to "SCALAR",
+                        "min" to listOf(tMin),
+                        "max" to listOf(tMax)
+                    )
+
+                    val (outPath, outComps, baseValues) = when (trk.property.lowercase()) {
+                        "translation" -> Triple("translation", 3, trk.values)
+                        "scale" -> Triple("scale", 3, trk.values)
+                        "rotation" -> Triple("rotation", 4, trk.values)
+                        "rotation_euler" -> {
+                            val qVals = FloatArray(ts.size * 4)
+                            for (k in ts.indices) {
+                                val rx = trk.values.getOrElse(k * trk.componentsPerSample) { 0f }
+                                val ry = trk.values.getOrElse(k * trk.componentsPerSample + 1) { 0f }
+                                val rz = trk.values.getOrElse(k * trk.componentsPerSample + 2) { 0f }
+                                val q = eulerDegToQuat(rx, ry, rz)
+                                qVals[k * 4] = q[0]; qVals[k * 4 + 1] = q[1]; qVals[k * 4 + 2] = q[2]; qVals[k * 4 + 3] = q[3]
+                            }
+                            Triple("rotation", 4, qVals)
+                        }
+                        "weights" -> Triple("weights", trk.componentsPerSample.coerceAtLeast(1), trk.values)
+                        else -> return@forEach
+                    }
+
+                    val interp = when (trk.interpolation.uppercase()) {
+                        "STEP", "STEPPED" -> "STEP"
+                        "CUBICSPLINE" -> "CUBICSPLINE"
+                        else -> "LINEAR"
+                    }
+
+                    val gltfOutType = when {
+                        outPath == "weights" -> "SCALAR"
+                        outComps == 4 -> "VEC4"
+                        else -> "VEC3"
+                    }
+                    val packedVals = if (interp == "CUBICSPLINE") {
+                        // glTF 2.0 spec requires [inTangent, value, outTangent] triplets
+                        FloatArray(ts.size * outComps * 3).also { out ->
+                            for (k in ts.indices) {
+                                val srcOff = k * outComps
+                                val dstValOff = (k * 3 + 1) * outComps
+                                for (c in 0 until outComps) {
+                                    out[dstValOff + c] = baseValues.getOrElse(srcOff + c) { 0f }
+                                }
+                            }
+                        }
+                    } else {
+                        baseValues
+                    }
+                    val outAccessorCount = if (outPath == "weights") {
+                        packedVals.size
+                    } else {
+                        ts.size * if (interp == "CUBICSPLINE") 3 else 1
+                    }
+                    val outBv = appendBytes(floatsToLeBytes(packedVals))
+                    val outAcc = accessors.size
+                    accessors += mapOf(
+                        "bufferView" to outBv,
+                        "componentType" to 5126,
+                        "count" to outAccessorCount,
+                        "type" to gltfOutType
+                    )
+
+                    val sIdx = samplers.size
+                    samplers += mapOf("input" to inputAcc, "interpolation" to interp, "output" to outAcc)
+                    channels += mapOf("sampler" to sIdx, "target" to mapOf("node" to nodeIdx, "path" to outPath))
+                }
+                if (channels.isNotEmpty()) {
+                    gltfAnimations += mapOf("name" to clip.name, "samplers" to samplers, "channels" to channels)
+                }
+            }
+        }
+
         val binRaw = binStream.toByteArray()
 
         val root = LinkedHashMap<String, Any?>()
@@ -697,6 +906,7 @@ object GltfGlbCodec {
         root["nodes"] = gltfNodes
         root["meshes"] = gltfMeshes
         if (gltfSkins.isNotEmpty()) root["skins"] = gltfSkins
+        if (gltfAnimations.isNotEmpty()) root["animations"] = gltfAnimations
         if (gltfMaterials.isNotEmpty()) root["materials"] = gltfMaterials
         if (gltfTextures.isNotEmpty()) root["textures"] = gltfTextures
         if (gltfImages.isNotEmpty()) root["images"] = gltfImages

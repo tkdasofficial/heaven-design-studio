@@ -474,6 +474,22 @@ object ProjectJsonCodec {
                 })
             }
         })
+        if (s.animationClips.isNotEmpty()) {
+            put("animationClips", JSONArray().apply {
+                s.animationClips.forEach { put(AnimationJsonCodec.encodeClipData(it)) }
+            })
+        }
+        if (s.poseLibrary.isNotEmpty()) {
+            put("poseLibrary", AnimationJsonCodec.encodePoseLibrary(s.poseLibrary))
+        }
+        if (s.retargetProfiles.isNotEmpty()) {
+            put("retargetProfiles", AnimationJsonCodec.encodeRetargetProfiles(s.retargetProfiles))
+        }
+        if (s.mechanicalDrivers.isNotEmpty()) {
+            put("mechanicalDrivers", AnimationJsonCodec.encodeMechanicalDrivers(s.mechanicalDrivers))
+        }
+        put("stateMachine", AnimationJsonCodec.encodeStateMachine(s.stateMachine))
+        put("animPreferences", AnimationJsonCodec.encodeAnimPreferences(s.animPreferences))
     }
 
     private fun decode3DState(obj: JSONObject): Workspace3DDocument {
@@ -560,6 +576,18 @@ object ProjectJsonCodec {
             )
         }.ifEmpty { listOf(AnimationClip3D("clip_1", "Action_01", 1, 120)) }
 
+        val animClipsArr = obj.optJSONArray("animationClips")
+        val animationClips = if (animClipsArr != null && animClipsArr.length() > 0) {
+            List(animClipsArr.length()) { i -> AnimationJsonCodec.decodeClipData(animClipsArr.getJSONObject(i), i) }
+        } else {
+            clips.map { c -> AnimationClipData(c.id, c.name, c.startFrame, c.endFrame) }
+        }
+        val poseLibrary = AnimationJsonCodec.decodePoseLibrary(obj.optJSONArray("poseLibrary"))
+        val retargetProfiles = AnimationJsonCodec.decodeRetargetProfiles(obj.optJSONArray("retargetProfiles"))
+        val mechanicalDrivers = AnimationJsonCodec.decodeMechanicalDrivers(obj.optJSONArray("mechanicalDrivers"))
+        val stateMachine = AnimationJsonCodec.decodeStateMachine(obj.optJSONObject("stateMachine"))
+        val animPreferences = AnimationJsonCodec.decodeAnimPreferences(obj.optJSONObject("animPreferences"))
+
         return Workspace3DDocument(
             objects = objects,
             materials = materials,
@@ -581,7 +609,13 @@ object ProjectJsonCodec {
             environment = environment,
             largeWorld = largeWorld,
             textures = textures,
-            materialPreviewChannel = previewChannel
+            materialPreviewChannel = previewChannel,
+            animationClips = animationClips,
+            poseLibrary = poseLibrary,
+            retargetProfiles = retargetProfiles,
+            mechanicalDrivers = mechanicalDrivers,
+            stateMachine = stateMachine,
+            animPreferences = animPreferences
         )
     }
 
@@ -720,6 +754,9 @@ object ProjectJsonCodec {
         }
         o.uvData?.let { uv ->
             put("uvData", UVDataSerializer.encodeMeshUvData(uv))
+        }
+        if (o.shapeKeys.isNotEmpty()) {
+            put("shapeKeys", AnimationJsonCodec.encodeShapeKeys(o.shapeKeys))
         }
     }
 
@@ -878,7 +915,8 @@ object ProjectJsonCodec {
                 if (mArr != null) List(mArr.length()) { k -> mArr.optString(k) }.filter { it.isNotEmpty() }
                 else if (matStr.isNotEmpty() && matStr != "null") listOf(matStr) else emptyList()
             },
-            faceMaterialIndices = o.optString("faceMaterialIndicesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToIntArray(it) }
+            faceMaterialIndices = o.optString("faceMaterialIndicesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToIntArray(it) },
+            shapeKeys = AnimationJsonCodec.decodeShapeKeys(o.optJSONArray("shapeKeys"))
         )
     }
 

@@ -52,8 +52,12 @@ object UniversalFileEngine {
                         issues = mergedIssues.distinctBy { it.message },
                         dependencies = (validation.dependencies + scene.dependencies).distinctBy { it.rawPath }
                     )
-                    val summary = "${detected.format.label}: ${scene.meshes.size} mesh(es), ${scene.totalVertices} verts, ${scene.totalTriangles} tris" +
-                        if (scene.animations.isNotEmpty()) ", ${scene.animations.size} animation clip(s)" else ""
+                    val summary = if (scene.meshes.isEmpty() && scene.skins.isNotEmpty()) {
+                        "${detected.format.label}: ${scene.skins.sumOf { it.jointNames.size }} joint(s), ${scene.animations.size} animation clip(s)"
+                    } else {
+                        "${detected.format.label}: ${scene.meshes.size} mesh(es), ${scene.totalVertices} verts, ${scene.totalTriangles} tris" +
+                            if (scene.animations.isNotEmpty()) ", ${scene.animations.size} animation clip(s)" else ""
+                    }
                     UniversalImportResult(detected, finalReport, UniversalImportPayload.Scene3D(scene), summary)
                 }
                 IoAssetCategory.IMAGE_2D -> {

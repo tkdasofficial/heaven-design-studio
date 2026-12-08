@@ -229,14 +229,14 @@ object ExportFormatsCatalog {
         ExportFormatSpec("gltf_anim", "GLB Scene + Animation", "glb", ExportCategory.ANIMATION_MOTION, true, true, true, true, false, true, true, "Binary glTF 2.0 containing scene hierarchy and keyframe animation tracks."),
         ExportFormatSpec("gif_anim", "Animated GIF Loop", "gif", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, true, "Exports all 2D timeline frames into a looping GIF89a animation with per-frame durations."),
         ExportFormatSpec("img_seq", "Image Sequence (PNG ZIP)", "zip", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, true, "Exports every 2D animation frame as numbered PNGs inside a ZIP package."),
-        ExportFormatSpec("bvh", "BVH", "bvh", ExportCategory.ANIMATION_MOTION, false, false, true, true, false, true, false, "Biovision Hierarchy skeleton motion export is planned."),
+        ExportFormatSpec("bvh", "BVH (Motion Capture)", "bvh", ExportCategory.ANIMATION_MOTION, false, false, true, true, false, true, true, "Biovision Hierarchy (.bvh) skeleton hierarchy and motion curve export."),
         ExportFormatSpec("alembic_anim", "Alembic Motion", "abc", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, true, false, "Baked vertex/transform motion cache export is planned."),
         ExportFormatSpec("mp4", "MP4 Video", "mp4", ExportCategory.ANIMATION_MOTION, false, false, false, true, false, false, false, "H.264 video encoding is planned for a future phase (import inspection is supported now).")
     )
 
     val supported3DImportExtensions = setOf(
         "glb", "gltf", "fbx", "obj", "stl", "ply", "dae", "3ds",
-        "usd", "usda", "usdz", "vrm", "3mf", "amf", "x3d"
+        "usd", "usda", "usdz", "vrm", "bvh", "3mf", "amf", "x3d"
     )
     val partial3DImportExtensions = setOf("usdc", "step", "stp", "iges", "igs", "blend")
     val planned3DImportExtensions = setOf("abc")
@@ -248,6 +248,6 @@ object ExportFormatsCatalog {
     val planned2DImportExtensions = setOf("tga")
     val supportedMediaExtensions = setOf("mp4", "m4v", "webm", "wav", "mp3", "ogg", "oga")
     val supportedDataAndArchiveExtensions = setOf("json", "xml", "txt", "md", "csv", "zip")
-    val plannedAnimImportExtensions = setOf("bvh")
+    val plannedAnimImportExtensions = emptySet<String>()
     val supportedProjectExtensions = setOf("hstudio", "json")
 }

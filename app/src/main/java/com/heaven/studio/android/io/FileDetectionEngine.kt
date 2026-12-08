@@ -242,6 +242,9 @@ object FileDetectionEngine {
             val fmt = if (ext == "usd") FileFormatId.USD else FileFormatId.USDA
             return Triple(fmt, "preamble(#usda)", "ASCII Universal Scene Description")
         }
+        if (lower.startsWith("hierarchy") && (ext == "bvh" || lower.contains("root ") || lower.contains("motion"))) {
+            return Triple(FileFormatId.BVH, "preamble(HIERARCHY)", "Biovision Hierarchy BVH motion capture")
+        }
         if (lower.startsWith("iso-10303-21;")) {
             return Triple(FileFormatId.STEP, "preamble(STEP)", "ISO-10303-21 STEP CAD exchange")
         }

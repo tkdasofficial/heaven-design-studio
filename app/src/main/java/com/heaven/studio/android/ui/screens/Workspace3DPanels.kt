@@ -158,6 +158,7 @@ internal fun LeftPanelContainer3D(
                         LeftPanelPage3D.MATERIAL_STUDIO -> LeftMaterialStudioPage3D(ui3D, scene, primarySelected, viewModel)
                         LeftPanelPage3D.TEXTURE_PAINT_STUDIO -> LeftTexturePaintStudioPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.TEXTURE_BAKE_STUDIO -> LeftTextureBakeStudioPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.ANIMATION_STUDIO -> LeftAnimationStudioPage3D(ui3D, scene, primarySelected, viewModel)
                         LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(ui3D, selectedObjects, viewModel, onRequestDeleteConfirm)
                     }
                 }
@@ -379,6 +380,18 @@ private fun LeftMainMenu3D(
             title = "Texture Baking & ORM",
             testTag = "left_cat_texture_bake_studio",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.TEXTURE_BAKE_STUDIO) }
+        )
+        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
+        Text("ANIMATION", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(horizontal = 4.dp))
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Animation,
+            title = "Animation Studio",
+            trailingCount = if (scene.animationClips.isNotEmpty()) "${scene.animationClips.size}" else null,
+            testTag = "left_cat_animation_studio",
+            onClick = {
+                viewModel.set3DMode(Mode3D.ANIMATE)
+                viewModel.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
+            }
         )
         HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
@@ -1701,60 +1714,12 @@ private fun RightAnimationPage3D(
     selectedObject: SceneObject3D?,
     viewModel: WorkspaceViewModel
 ) {
-    var interpolation by remember { mutableStateOf(KeyframeInterpolation.BEZIER) }
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text("Frame ${scene.currentFrame} / ${scene.endFrame}", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioIconButton(Icons.Outlined.SkipPrevious, "Start", "tl3d_start", compact = true, onClick = { viewModel.scrubFrame3D(scene.startFrame) })
-            StudioIconButton(
-                icon = if (ui3D.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                label = if (ui3D.isPlaying) "Pause" else "Play",
-                testTag = "tl3d_play",
-                selected = ui3D.isPlaying,
-                shape = CircleShape,
-                compact = true,
-                onClick = { viewModel.togglePlayback3D() }
-            )
-            StudioIconButton(Icons.Outlined.SkipNext, "End", "tl3d_end", compact = true, onClick = { viewModel.scrubFrame3D(scene.endFrame) })
-            StudioSegmentedTab("Loop", scene.loopPlayback, { viewModel.update3DScene { it.copy(loopPlayback = !it.loopPlayback) } }, Modifier.weight(1f))
-        }
-        Slider(
-            value = scene.currentFrame.toFloat(),
-            onValueChange = {
-                viewModel.notifyInteraction3D()
-                viewModel.scrubFrame3D(it.toInt())
-            },
-            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
-            valueRange = scene.startFrame.toFloat()..scene.endFrame.toFloat()
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            KeyframeInterpolation.entries.forEach { interp ->
-                StudioSegmentedTab(interp.label, interpolation == interp, { interpolation = interp }, Modifier.weight(1f))
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(
-                onClick = { viewModel.insertKeyframe3D(interpolation) },
-                enabled = selectedObject != null,
-                modifier = Modifier.weight(1f).testTag("tl3d_insert_keyframe"),
-                shape = RoundedCornerShape(8.dp)
-            ) { Text("+ Keyframe", style = MaterialTheme.typography.labelSmall) }
-            OutlinedButton(
-                onClick = { viewModel.deleteKeyframeAtCurrentFrame3D() },
-                enabled = selectedObject != null,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(8.dp)
-            ) { Text("- Keyframe", style = MaterialTheme.typography.labelSmall) }
-        }
-        Text(
-            "Supports Keyframe Location, Rotation & Scale across Hierarchy Parts",
-            style = MaterialTheme.typography.labelSmall,
-            color = StudioTextSecondaryBalanced
-        )
-    }
+    Workspace3DPhase6RightAnimationPage(
+        scene = scene,
+        ui3D = ui3D,
+        selectedObject = selectedObject,
+        viewModel = viewModel
+    )
 }
 
 // =========================================================================

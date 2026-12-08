@@ -4,6 +4,7 @@ import com.heaven.studio.android.domain.model.Modifier3D
 import com.heaven.studio.android.domain.model.ModifierType
 import com.heaven.studio.android.domain.model.PrimitiveType
 import com.heaven.studio.android.domain.model.SceneObject3D
+import com.heaven.studio.android.engine3d.animation.MorphTargetEngine
 import com.heaven.studio.android.engine3d.rigging.DeformationEngine
 import com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry
 import kotlin.math.*
@@ -53,7 +54,8 @@ object PrimitiveMeshGenerator {
         val ppSig = if (pp == null) "" else "${pp.width},${pp.height},${pp.depth},${pp.radius},${pp.innerRadius},${pp.segments},${pp.rings},${pp.resolution},${pp.subdivisions},${pp.sides},${pp.polygonPoints.size}"
         val curveSig = obj.curveData?.let { "${it.splineType.name}:${it.points.size}:${it.closed}:${it.bevelRadius}:${it.extrudeDepth}:${it.resolution}" } ?: ""
         val rigSig = RigRenderPoseRegistry.signatureSuffixForObject(obj)
-        return "${obj.kind.name}|${obj.primitiveType}|${obj.customMesh?.meshId ?: ""}:${obj.customMesh?.geometryRevision ?: 0L}|${obj.paramA}|${obj.paramB}|$ppSig|$curveSig|${obj.vertexOffsetScale}|${obj.taperFactor}|${obj.extraSubdivisions}|$maxSegmentsCap|${lodTier.name}|$modSig$rigSig"
+        val morphSig = MorphTargetEngine.shapeKeySignatureSuffix(obj)
+        return "${obj.kind.name}|${obj.primitiveType}|${obj.customMesh?.meshId ?: ""}:${obj.customMesh?.geometryRevision ?: 0L}|${obj.paramA}|${obj.paramB}|$ppSig|$curveSig|${obj.vertexOffsetScale}|${obj.taperFactor}|${obj.extraSubdivisions}|$maxSegmentsCap|${lodTier.name}|$modSig$morphSig$rigSig"
     }
 
     fun estimateBoundingRadius(obj: SceneObject3D): Double {
@@ -205,6 +207,9 @@ object PrimitiveMeshGenerator {
             val mod = obj.modifiers[i]
             if (!mod.enabled) continue
             result = applyModifierPreview(result, mod, obj, sceneLookup)
+        }
+        if (obj.shapeKeys.isNotEmpty() && lodTier != LodTier.LOD3_PROXY_BOX) {
+            result = MorphTargetEngine.applyMorphTargets(result, obj)
         }
         val rb = obj.rigBinding
         if (rb != null) {

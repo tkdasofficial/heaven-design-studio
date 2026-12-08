@@ -233,7 +233,7 @@ fun ImportFlowDialog(
                     ) {
                         Text("Format Compatibility Reference", style = MaterialTheme.typography.titleSmall)
                         FormatRefBlock("Native Projects", ".hstudio, .json (HEAVEN STUDIO archives)")
-                        FormatRefBlock("Full 3D Meshes / Scenes", "GLB, GLTF, FBX (ASCII/Bin), OBJ (+MTL), STL, PLY, DAE, 3DS, USDA, USDZ, VRM, 3MF, AMF, X3D")
+                        FormatRefBlock("Full 3D Meshes / Scenes", "GLB, GLTF, FBX (ASCII/Bin), OBJ (+MTL), STL, PLY, DAE, 3DS, USDA, USDZ, VRM, 3MF, AMF, X3D, BVH (Mocap Skeleton & Clips)")
                         FormatRefBlock("Partial / CAD / Binary Inspection", "USDC, STEP (.step/.stp), IGES (.iges/.igs), BLEND (header + metadata/proxy)")
                         FormatRefBlock("Full 2D Images & Vectors", "PNG, JPG/JPEG, WebP, BMP, TIFF, GIF (animated frames), SVG (editable vectors), ICO, EXR, HDR, PSD (layers), AI (PDF preview)")
                         FormatRefBlock("Media & Archives", "MP4, WebM, WAV, MP3, OGG metadata/poster; JSON, XML, TXT; Safe ZIP extraction (zip-slip guarded)")
@@ -467,6 +467,7 @@ fun ExportDialog(
                                         "x3d" -> com.heaven.studio.android.io.FileFormatId.X3D
                                         "amf" -> com.heaven.studio.android.io.FileFormatId.AMF
                                         "3mf" -> com.heaven.studio.android.io.FileFormatId.FMT_3MF
+                                        "bvh" -> com.heaven.studio.android.io.FileFormatId.BVH
                                         "hstudio", "json" -> com.heaven.studio.android.io.FileFormatId.HSTUDIO
                                         else -> null
                                     }
@@ -490,6 +491,29 @@ fun ExportDialog(
                                         }
                                         if (rigReport.preservedFeatures.isNotEmpty()) {
                                             Text("Preserved: ${rigReport.preservedFeatures.joinToString()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    val hasAnimOrMorphs = doc.state3D.animationClips.any { it.tracks.isNotEmpty() || it.layers.any { l -> l.tracks.isNotEmpty() } } ||
+                                        doc.state3D.keyframes.isNotEmpty() ||
+                                        doc.state3D.objects.any { it.shapeKeys.isNotEmpty() }
+                                    if (hasAnimOrMorphs && rigFormatId != null && state.includeAnimation) {
+                                        val animReport = remember(rigFormatId, doc.state3D.animationClips, doc.state3D.objects) {
+                                            com.heaven.studio.android.io.codecs3d.Universal3DEngine.inspectAnimationExportCompatibility(rigFormatId, doc.state3D)
+                                        }
+                                        HorizontalDivider()
+                                        Text(
+                                            text = "Animation Export: ${animReport.clipCountExported} Clip(s), ${animReport.trackCountExported} Track(s) (${animReport.formatLabel})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (animReport.supportsClips) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
+                                        )
+                                        if (animReport.preservedFeatures.isNotEmpty()) {
+                                            Text("Preserved: ${animReport.preservedFeatures.joinToString()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (animReport.lostOrSampledFeatures.isNotEmpty()) {
+                                            Text("Sampled / Omitted: ${animReport.lostOrSampledFeatures.joinToString()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                        }
+                                        animReport.warnings.forEach { w ->
+                                            Text("• $w", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                         }
                                     }
                                 }

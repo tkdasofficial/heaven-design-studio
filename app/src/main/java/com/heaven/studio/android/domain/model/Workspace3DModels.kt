@@ -66,6 +66,7 @@ enum class LeftPanelPage3D(val title: String) {
     MATERIAL_STUDIO("Material Studio"),
     TEXTURE_PAINT_STUDIO("Texture & Paint"),
     TEXTURE_BAKE_STUDIO("Bake & Optimize"),
+    ANIMATION_STUDIO("Animation Studio"),
     OBJECT_ORGANIZATION("Organization")
 }
 
@@ -447,7 +448,9 @@ data class SceneObject3D(
     val uvData: MeshUvData? = null,
     // Phase 5 Multi-material & per-face material assignment
     val materialIds: List<String> = emptyList(),
-    val faceMaterialIndices: IntArray? = null
+    val faceMaterialIndices: IntArray? = null,
+    // Phase 6 Morph Targets / Shape Keys
+    val shapeKeys: List<ShapeKeySpec> = emptyList()
 ) {
     fun allAssignedMaterialIds(): List<String> {
         val out = LinkedHashSet<String>()
@@ -625,5 +628,12 @@ data class Workspace3DDocument(
     val largeWorld: LargeWorldSettings = LargeWorldSettings(),
     // Phase 5 Project-level Texture Assets & Material Preview Channel
     val textures: List<TextureAsset> = emptyList(),
-    val materialPreviewChannel: MaterialPreviewChannel = MaterialPreviewChannel.COMBINED_PBR
+    val materialPreviewChannel: MaterialPreviewChannel = MaterialPreviewChannel.COMBINED_PBR,
+    // Phase 6 3D Animation Engine State
+    val animationClips: List<AnimationClipData> = listOf(AnimationClipData("clip_1", "Action_01", 1, 120)),
+    val poseLibrary: List<PoseAsset> = emptyList(),
+    val retargetProfiles: List<RetargetProfile> = emptyList(),
+    val mechanicalDrivers: List<MechanicalDriverSpec> = emptyList(),
+    val stateMachine: AnimationStateMachine = AnimationStateMachine(),
+    val animPreferences: AnimTimelinePreferences = AnimTimelinePreferences()
 )

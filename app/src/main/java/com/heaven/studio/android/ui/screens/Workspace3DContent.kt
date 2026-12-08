@@ -49,6 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.Math3D
+import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.engine3d.Vec3d
 import com.heaven.studio.android.engine3d.Viewport3DRenderState
 import com.heaven.studio.android.engine3d.Viewport3DView
 import com.heaven.studio.android.engine3d.computeDynamicGridStep
@@ -146,7 +149,8 @@ fun Workspace3DScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val isCompactWorkspaceHeight = maxHeight < 480.dp
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -369,6 +373,9 @@ fun Workspace3DScreen(
                                         ui3D = ui3D,
                                         liveCameraFlow = viewModel.liveCamera3D,
                                         onToggleMoveMode = { viewModel.toggleObjectMoveMode() },
+                                        onToggleAnimateMode = {
+                                            viewModel.set3DMode(if (ui3D.mode == Mode3D.ANIMATE) Mode3D.OBJECT else Mode3D.ANIMATE)
+                                        },
                                         onCycleDisplayMode = {
                                             val entries = ViewportDisplayMode.entries
                                             val next = entries[(entries.indexOf(scene.displayMode) + 1) % entries.size]
@@ -532,7 +539,7 @@ fun Workspace3DScreen(
             }
         }
 
-        // Compact Docked Bottom Controls (Operation Strip + Icon-First Toolbar)
+        // Compact Docked Bottom Controls (Animation Dock + Operation Strip + Icon-First Toolbar)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -541,6 +548,14 @@ fun Workspace3DScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Workspace3DPhase6AnimationDock(
+                ui3D = ui3D,
+                scene = scene,
+                primarySelected = primarySelected,
+                viewModel = viewModel,
+                compactHeight = isCompactWorkspaceHeight
+            )
+
             ActiveOperationControlStrip3D(
                 ui3D = ui3D,
                 scene = scene,
@@ -1317,12 +1332,43 @@ private fun Viewport3DOverlayHUD(
     ui3D: Workspace3DUiState,
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
     onToggleMoveMode: () -> Unit,
+    onToggleAnimateMode: () -> Unit,
     onCycleDisplayMode: () -> Unit,
     onToggleProjection: () -> Unit,
     onFrameAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.padding(8.dp)) {
+        // Motion Arc 3D trajectory overlay when enabled
+        if (scene.animPreferences.showMotionArcs && ui3D.motionArcPoints.size >= 2) {
+            val cam by liveCameraFlow.collectAsStateWithLifecycle()
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val mats = Workspace3DPhase2Controller.buildViewportMatrices(
+                    cam = cam,
+                    origin = Vec3d(0.0, 0.0, 0.0),
+                    maxRenderDist = 2000.0,
+                    viewW = size.width,
+                    viewH = size.height
+                )
+                var prevScreen: Pair<Float, Float>? = null
+                ui3D.motionArcPoints.forEach { pt ->
+                    val proj = Math3D.projectPoint(Vec3(pt.x, pt.y, pt.z), mats.vp, size.width, size.height)
+                    if (proj != null && prevScreen != null) {
+                        drawLine(
+                            color = Color(0xFF38BDF8),
+                            start = Offset(prevScreen!!.first, prevScreen!!.second),
+                            end = Offset(proj.first, proj.second),
+                            strokeWidth = 2.4f
+                        )
+                    }
+                    if (proj != null) {
+                        drawCircle(Color(0xFFFACC15), radius = 3.2f, center = Offset(proj.first, proj.second))
+                        prevScreen = proj
+                    }
+                }
+            }
+        }
+
         // Top-Left: Shading, Projection & Object Move Mode Quick Pills
         Surface(
             modifier = Modifier.align(Alignment.TopStart),
@@ -1391,6 +1437,26 @@ private fun Viewport3DOverlayHUD(
                             letterSpacing = 0.5.sp
                         ),
                         color = if (ui3D.objectMoveMode) StudioSelectedOnWhite else StudioTextSecondaryBalanced,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Surface(
+                    color = if (ui3D.mode == Mode3D.ANIMATE) StudioPureWhite else StudioButtonIdleFill,
+                    shape = RoundedCornerShape(5.dp),
+                    border = BorderStroke(1.dp, if (ui3D.mode == Mode3D.ANIMATE) StudioPureWhite else StudioButtonIdleBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable(onClick = onToggleAnimateMode)
+                        .testTag("viewport_animate_mode_toggle")
+                ) {
+                    Text(
+                        text = "ANIMATE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp
+                        ),
+                        color = if (ui3D.mode == Mode3D.ANIMATE) StudioSelectedOnWhite else StudioTextSecondaryBalanced,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }

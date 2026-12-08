@@ -87,8 +87,9 @@ object DeformationEngine {
         val vCount = baseBuffers.vertexCount
         if (vCount <= 0) return baseBuffers
 
-        val restVerts = binding.restVertices?.takeIf { it.size == baseBuffers.vertices.size } ?: baseBuffers.vertices
-        val restNorms = binding.restNormals?.takeIf { it.size == baseBuffers.normals.size } ?: baseBuffers.normals
+        val hasActiveMorphs = meshObj.shapeKeys.any { !it.muted && kotlin.math.abs(it.weight) > 1e-4f && it.vertexIndices.isNotEmpty() }
+        val restVerts = if (hasActiveMorphs) baseBuffers.vertices else (binding.restVertices?.takeIf { it.size == baseBuffers.vertices.size } ?: baseBuffers.vertices)
+        val restNorms = if (hasActiveMorphs) baseBuffers.normals else (binding.restNormals?.takeIf { it.size == baseBuffers.normals.size } ?: baseBuffers.normals)
         val heatmap = WeightVisualizationEngine.computeHeatmapColors(
             binding = binding,
             vertexCount = vCount,

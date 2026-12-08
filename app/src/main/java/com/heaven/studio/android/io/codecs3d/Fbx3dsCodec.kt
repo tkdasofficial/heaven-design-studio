@@ -644,6 +644,67 @@ object Fbx3dsCodec {
             }
         }
 
+        // Export AnimationStacks / AnimationLayers / AnimationCurveNodes when animation clips are present
+        if (options.includeAnimation && scene.animations.isNotEmpty()) {
+            val kTimeSec = 46186158000L
+            val jointIdToFbxModel = HashMap<String, Long>()
+            primarySkin?.jointNodeIds?.forEachIndexed { ji, jNodeId ->
+                jointModelIds[ji]?.let { jointIdToFbxModel[jNodeId] = it }
+            }
+            scene.meshes.indices.forEach { mIdx ->
+                val nodeForMesh = scene.nodes.firstOrNull { mIdx in it.meshIndices }
+                if (nodeForMesh != null) jointIdToFbxModel[nodeForMesh.id] = 200_000L + mIdx * 10L
+            }
+            var animUid = 800_000L
+            scene.animations.forEachIndexed { clipIdx, clip ->
+                val stackId = animUid++
+                val layerId = animUid++
+                sb.appendLine("""  AnimationStack: $stackId, "AnimStack::${clip.name}", "" {""")
+                sb.appendLine("""    Properties70: { P: "LocalStop", "KTime", "Time", "",${(clip.durationSec * kTimeSec).toLong()} }""")
+                sb.appendLine("  }")
+                sb.appendLine("""  AnimationLayer: $layerId, "AnimLayer::BaseLayer_$clipIdx", "" {}""")
+                connections.appendLine("""  C: "OO",$layerId,$stackId""")
+                clip.tracks.forEach { trk ->
+                    val targetModelId = jointIdToFbxModel[trk.targetNodeId] ?: return@forEach
+                    val propAttr = when (trk.property.lowercase()) {
+                        "translation" -> "Lcl Translation"
+                        "rotation", "rotation_euler" -> "Lcl Rotation"
+                        "scale" -> "Lcl Scaling"
+                        else -> return@forEach
+                    }
+                    val cnId = animUid++
+                    sb.appendLine("""  AnimationCurveNode: $cnId, "AnimCurveNode::$propAttr", "" {}""")
+                    connections.appendLine("""  C: "OO",$cnId,$layerId""")
+                    connections.appendLine("""  C: "OP",$cnId,$targetModelId,"$propAttr"""")
+                    val axisNames = arrayOf("d|X", "d|Y", "d|Z")
+                    val timesFbx = trk.timesSec.joinToString(",") { ((it * kTimeSec).toLong()).toString() }
+                    for (axis in 0..2) {
+                        val cId = animUid++
+                        val axisVals = trk.timesSec.indices.joinToString(",") { ki ->
+                            if (trk.property == "rotation" && trk.componentsPerSample >= 4) {
+                                val euler = com.heaven.studio.android.engine3d.animation.InterpolationEngine.quatToEulerDeg(
+                                    com.heaven.studio.android.engine3d.animation.Quat4(
+                                        trk.values.getOrElse(ki * 4) { 0f },
+                                        trk.values.getOrElse(ki * 4 + 1) { 0f },
+                                        trk.values.getOrElse(ki * 4 + 2) { 0f },
+                                        trk.values.getOrElse(ki * 4 + 3) { 1f }
+                                    )
+                                )
+                                when (axis) { 0 -> euler.first; 1 -> euler.second; else -> euler.third }.toString()
+                            } else {
+                                trk.values.getOrElse(ki * trk.componentsPerSample + axis) { 0f }.toString()
+                            }
+                        }
+                        sb.appendLine("""  AnimationCurve: $cId, "AnimCurve::", "" {""")
+                        sb.appendLine("""    KeyTime: *${trk.timesSec.size} { a: $timesFbx }""")
+                        sb.appendLine("""    KeyValueFloat: *${trk.timesSec.size} { a: $axisVals }""")
+                        sb.appendLine("  }")
+                        connections.appendLine("""  C: "OP",$cId,$cnId,"${axisNames[axis]}"""")
+                    }
+                }
+            }
+        }
+
         sb.appendLine("}")
         sb.appendLine("Connections:  {\n$connections}")
         return UniversalExportOutput(FileFormatId.FBX, "$cleanBase.fbx", sb.toString().toByteArray(Charsets.UTF_8))

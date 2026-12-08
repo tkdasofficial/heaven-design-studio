@@ -41,8 +41,13 @@ import com.heaven.studio.android.engine3d.WorldRenderTelemetry
 import com.heaven.studio.android.engine3d.rigging.*
 import com.heaven.studio.android.engine3d.materials.*
 import com.heaven.studio.android.engine3d.textures.*
+import com.heaven.studio.android.engine3d.animation.*
+import com.heaven.studio.android.io.FileDetectionEngine
 import com.heaven.studio.android.io.FileFormatId
+import com.heaven.studio.android.io.UniversalScene3D
+import com.heaven.studio.android.io.codecs3d.BvhCodec
 import com.heaven.studio.android.io.codecs3d.Universal3DEngine
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -189,7 +194,32 @@ data class Workspace3DUiState(
     val lastPaintHitInfo: String = "",
     val materialRevision: Long = 0L,
     val paintStrokeCanUndo: Boolean = false,
-    val paintStrokeCanRedo: Boolean = false
+    val paintStrokeCanRedo: Boolean = false,
+    // Phase 6: Professional 3D Animation Engine State
+    val animDockExpanded: Boolean = false,
+    val animGraphExpanded: Boolean = false,
+    val animSubTab: AnimWorkspaceSubTab = AnimWorkspaceSubTab.TIMELINE,
+    val animRightSubTab: AnimWorkspaceSubTab = AnimWorkspaceSubTab.CLIPS,
+    val subFrame: Float = 1f,
+    val selectedKeyframeIds: Set<String> = emptySet(),
+    val selectedTrackId: String? = null,
+    val selectedChannelId: String? = null,
+    val selectedLayerId: String = "layer_base",
+    val selectedVisemeId: VisemeId = VisemeId.AA,
+    val graphZoomX: Float = 1f,
+    val graphZoomY: Float = 1f,
+    val graphPanX: Float = 0f,
+    val graphPanY: Float = 0f,
+    val pendingBakePreview: BakePreviewSummary? = null,
+    val pendingBakeOp: BakeOperationType? = null,
+    val lastRetargetReport: RetargetingReport? = null,
+    val lastImportedBvhScene: UniversalScene3D? = null,
+    val lastAnimationEvents: List<AnimationEvent> = emptyList(),
+    val stateMachineElapsedSec: Float = 0f,
+    val stateMachineStatusText: String = "",
+    val stateMachineBlendProgress: Float = 0f,
+    val motionArcPoints: List<MotionArcPoint> = emptyList(),
+    val activeFacialCapabilities: FacialRigCapabilities? = null
 ) {
     val currentLeftPage: LeftPanelPage3D get() = leftNavStack.lastOrNull() ?: LeftPanelPage3D.MAIN_MENU
     val currentRightPage: RightPanelPage3D get() = rightNavStack.lastOrNull() ?: RightPanelPage3D.MAIN_MENU
@@ -455,7 +485,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             selectionMagnifier = settings.defaultPrecisionMode,
             lastRigAnalysisReport = initialArmature?.armatureData?.generationReport,
             savedMaterialLibrary = savedLib,
-            selectedTextureId = doc.state3D.textures.firstOrNull()?.id
+            selectedTextureId = doc.state3D.textures.firstOrNull()?.id,
+            animDockExpanded = doc.metadata.type == ProjectType.ANIMATION_3D,
+            activeFacialCapabilities = FacialAndLipSyncEngine.inspectFacialRigCapabilities(
+                doc.state3D.objects,
+                doc.state3D.objects.firstOrNull()?.id
+            )
         )
         RigRenderPoseRegistry.syncScene(
             objects = doc.state3D.objects,
@@ -1357,7 +1392,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 activeBottomOp = nextOp,
                 editSelectionMode = if (mode == Mode3D.UV_EDIT) EditSelectionMode.EDGE else it.editSelectionMode,
                 weightHeatmapEnabled = nextHeatmap,
-                weightPaintMode = if (mode == Mode3D.RIGGING) it.weightPaintMode else false
+                weightPaintMode = if (mode == Mode3D.RIGGING) it.weightPaintMode else false,
+                animDockExpanded = if (mode == Mode3D.ANIMATE) true else it.animDockExpanded
             )
         }
         if (mode == Mode3D.UV_EDIT) {
@@ -1365,6 +1401,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (mode == Mode3D.TEXTURE_PAINT) {
             ensureActivePaintTextureIfMissing()
+        }
+        if (mode == Mode3D.ANIMATE) {
+            refreshFacialCapabilities3D()
         }
         syncRigRegistryNow()
         _shell.update { it.copy(statusHint = "${mode.label} Mode") }
@@ -1813,11 +1852,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         if (sel.isEmpty()) return
         if (isContinuous) notifyInteraction3D()
         mutateProject(isContinuous = isContinuous, statusMsg = status) { doc ->
-            doc.copy(
-                state3D = doc.state3D.copy(
-                    objects = doc.state3D.objects.map { if (it.id in sel && !it.isLocked) fn(it) else it }
-                )
+            val before = doc.state3D
+            val after = before.copy(
+                objects = before.objects.map { if (it.id in sel && !it.isLocked) fn(it) else it }
             )
+            val withAutoKey = Workspace3DPhase6AnimationController.autoKeyDifferencesIfEnabled(before, after, sel)
+            doc.copy(state3D = withAutoKey)
         }
     }
 
@@ -1829,7 +1869,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         if (isContinuous) notifyInteraction3D()
         mutateProject(isContinuous = isContinuous, statusMsg = status) { doc ->
-            doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map { if (it.id == id) fn(it) else it }))
+            val before = doc.state3D
+            val after = before.copy(objects = before.objects.map { if (it.id == id) fn(it) else it })
+            val withAutoKey = Workspace3DPhase6AnimationController.autoKeyDifferencesIfEnabled(before, after, setOf(id))
+            doc.copy(state3D = withAutoKey)
         }
     }
 
@@ -2600,72 +2643,87 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         return EditableMesh.fromSceneObject(obj).diagnostics()
     }
 
-    // 3D Animation Timeline (S-12)
+    // 3D Animation Timeline & Phase 6 Evaluator
     fun insertKeyframe3D(interpolation: KeyframeInterpolation = KeyframeInterpolation.BEZIER) {
-        val selId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
-        val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id == selId } ?: return
-        val frame = scene.currentFrame
-        val kf = Keyframe3D(
-            id = "kf_${UUID.randomUUID().toString().take(8)}",
-            objectId = obj.id,
-            frame = frame,
-            locX = obj.transform.locX, locY = obj.transform.locY, locZ = obj.transform.locZ,
-            rotX = obj.transform.rotX, rotY = obj.transform.rotY, rotZ = obj.transform.rotZ,
-            scaleX = obj.transform.scaleX, scaleY = obj.transform.scaleY, scaleZ = obj.transform.scaleZ,
-            interpolation = interpolation
-        )
-        mutateProject(statusMsg = "Inserted keyframe at frame $frame") { doc ->
-            val filtered = doc.state3D.keyframes.filterNot { it.objectId == obj.id && it.frame == frame }
-            doc.copy(state3D = doc.state3D.copy(keyframes = (filtered + kf).sortedBy { it.frame }))
+        val mappedInterp = when (interpolation) {
+            KeyframeInterpolation.CONSTANT -> KeyframeInterpolationType.STEPPED
+            KeyframeInterpolation.LINEAR -> KeyframeInterpolationType.LINEAR
+            KeyframeInterpolation.BEZIER -> KeyframeInterpolationType.BEZIER
         }
+        insertSmartKeyframe3D(mappedInterp)
     }
 
     fun deleteKeyframeAtCurrentFrame3D() {
         val selId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
-        val frame = _shell.value.project?.state3D?.currentFrame ?: return
-        mutateProject(statusMsg = "Deleted keyframe at frame $frame") { doc ->
-            doc.copy(state3D = doc.state3D.copy(keyframes = doc.state3D.keyframes.filterNot { it.objectId == selId && it.frame == frame }))
+        val frame = _ui3D.value.subFrame
+        mutateProject(statusMsg = "Deleted keyframe at frame ${frame.roundToInt()}") { doc ->
+            doc.copy(
+                state3D = Workspace3DPhase6AnimationController.deleteKeyframesAtFrame(
+                    doc.state3D,
+                    frame,
+                    selId
+                )
+            )
         }
     }
 
     fun scrubFrame3D(frame: Int) {
+        scrubFrameFloat3D(frame.toFloat())
+    }
+
+    fun scrubFrameFloat3D(frameFloat: Float, previousFrame: Float? = null) {
         val scene = _shell.value.project?.state3D ?: return
-        val clamped = frame.coerceIn(scene.startFrame, scene.endFrame)
-        val keyframesByObject = if (scene.keyframes.isEmpty()) emptyMap() else scene.keyframes.groupBy { it.objectId }
-        val evaluatedObjects = scene.objects.map { obj ->
-            val kfs = keyframesByObject[obj.id]
-            if (kfs.isNullOrEmpty()) obj
-            else {
-                val sorted = if (kfs.size > 1) kfs.sortedBy { it.frame } else kfs
-                val prev = sorted.lastOrNull { it.frame <= clamped }
-                val next = sorted.firstOrNull { it.frame >= clamped }
-                val t = when {
-                    prev == null && next != null -> Transform3D(next.locX, next.locY, next.locZ, next.rotX, next.rotY, next.rotZ, next.scaleX, next.scaleY, next.scaleZ)
-                    prev != null && next == null -> Transform3D(prev.locX, prev.locY, prev.locZ, prev.rotX, prev.rotY, prev.rotZ, prev.scaleX, prev.scaleY, prev.scaleZ)
-                    prev != null && next != null && prev.frame == next.frame -> Transform3D(prev.locX, prev.locY, prev.locZ, prev.rotX, prev.rotY, prev.rotZ, prev.scaleX, prev.scaleY, prev.scaleZ)
-                    prev != null && next != null -> {
-                        val rawAlpha = (clamped - prev.frame).toFloat() / (next.frame - prev.frame).toFloat()
-                        val alpha = when (prev.interpolation) {
-                            KeyframeInterpolation.CONSTANT -> 0f
-                            KeyframeInterpolation.LINEAR -> rawAlpha
-                            KeyframeInterpolation.BEZIER -> rawAlpha * rawAlpha * (3f - 2f * rawAlpha)
-                        }
-                        fun lerpF(a: Float, b: Float) = a + (b - a) * alpha
-                        fun lerpD(a: Double, b: Double) = a + (b - a) * alpha.toDouble()
-                        Transform3D(
-                            lerpD(prev.locX, next.locX), lerpD(prev.locY, next.locY), lerpD(prev.locZ, next.locZ),
-                            lerpF(prev.rotX, next.rotX), lerpF(prev.rotY, next.rotY), lerpF(prev.rotZ, next.rotZ),
-                            lerpD(prev.scaleX, next.scaleX), lerpD(prev.scaleY, next.scaleY), lerpD(prev.scaleZ, next.scaleZ)
-                        )
-                    }
-                    else -> obj.transform
-                }
-                obj.copy(transform = t)
+        val activeClip = Workspace3DPhase6AnimationController.resolveActiveClip(scene)
+        val clampedFloat = frameFloat.coerceIn(activeClip.startFrame.toFloat(), activeClip.endFrame.coerceAtLeast(activeClip.startFrame).toFloat())
+        val clampedInt = clampedFloat.roundToInt()
+
+        val evalResult = AnimationEvaluator.evaluateSceneAtFrame(
+            clip = activeClip,
+            objects = scene.objects,
+            materials = scene.materials,
+            frame = clampedFloat,
+            legacyKeyframes = scene.keyframes,
+            drivers = scene.mechanicalDrivers,
+            previousFrame = previousFrame,
+            syncPoseRegistry = false
+        )
+
+        val arcPoints = if (scene.animPreferences.showMotionArcs) {
+            val selObj = _ui3D.value.selectedObjectIds.firstOrNull()?.let { id ->
+                evalResult.objects.firstOrNull { it.id == id }
             }
+            if (selObj != null) {
+                PoseAndCharacterEngine.computeMotionArc(
+                    clip = activeClip,
+                    objects = evalResult.objects,
+                    targetObjectId = selObj.id,
+                    targetBoneId = selObj.armatureData?.activeBoneId,
+                    startFrame = activeClip.startFrame,
+                    endFrame = activeClip.endFrame,
+                    step = 2,
+                    drivers = scene.mechanicalDrivers
+                )
+            } else emptyList()
+        } else emptyList()
+
+        _ui3D.update { st ->
+            st.copy(
+                subFrame = clampedFloat,
+                rigPoseRevision = st.rigPoseRevision + 1L,
+                lastAnimationEvents = if (evalResult.triggeredEvents.isNotEmpty()) evalResult.triggeredEvents else st.lastAnimationEvents,
+                motionArcPoints = arcPoints
+            )
         }
-        mutateProject(recordUndo = false) { doc ->
-            doc.copy(state3D = doc.state3D.copy(currentFrame = clamped, objects = evaluatedObjects))
+
+        val eventHint = evalResult.triggeredEvents.firstOrNull()?.let { "Event: ${it.name}" }
+        mutateProject(recordUndo = false, statusMsg = eventHint ?: "") { doc ->
+            doc.copy(
+                state3D = doc.state3D.copy(
+                    currentFrame = clampedInt,
+                    objects = evalResult.objects,
+                    materials = evalResult.materials
+                )
+            )
         }
     }
 
@@ -2677,14 +2735,24 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             playbackJob = viewModelScope.launch {
                 while (isActive && _ui3D.value.isPlaying) {
                     val scene = _shell.value.project?.state3D ?: break
-                    delay((1000 / scene.fps.coerceIn(1, 60)).toLong())
-                    val nf = scene.currentFrame + 1
-                    if (nf <= scene.endFrame) {
-                        scrubFrame3D(nf)
-                    } else if (scene.loopPlayback) {
-                        scrubFrame3D(scene.startFrame)
+                    val activeClip = Workspace3DPhase6AnimationController.resolveActiveClip(scene)
+                    val fps = activeClip.fps.coerceIn(1, 120)
+                    val speed = scene.animPreferences.playbackSpeed.coerceIn(0.1f, 4.0f)
+                    val stepDelayMs = (1000f / (fps * speed)).toLong().coerceIn(8L, 500L)
+                    delay(stepDelayMs)
+
+                    if (scene.stateMachine.enabled && scene.stateMachine.states.isNotEmpty()) {
+                        stepStateMachinePlayback3D(dtSec = stepDelayMs / 1000f)
                     } else {
-                        _ui3D.update { it.copy(isPlaying = false) }
+                        val prevF = _ui3D.value.subFrame
+                        val nf = scene.currentFrame + 1
+                        if (nf <= activeClip.endFrame) {
+                            scrubFrameFloat3D(nf.toFloat(), prevF)
+                        } else if (activeClip.loopEnabled) {
+                            scrubFrameFloat3D(activeClip.startFrame.toFloat(), null)
+                        } else {
+                            _ui3D.update { it.copy(isPlaying = false) }
+                        }
                     }
                 }
             }
@@ -2693,8 +2761,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun addAnimationClip3D(name: String) {
         mutateProject(statusMsg = "Added clip $name") { doc ->
-            val clip = AnimationClip3D("clip_${UUID.randomUUID().toString().take(6)}", name.ifBlank { "Clip ${doc.state3D.clips.size + 1}" })
-            doc.copy(state3D = doc.state3D.copy(clips = doc.state3D.clips + clip, activeClipId = clip.id))
+            doc.copy(state3D = Workspace3DPhase6AnimationController.createClip(doc.state3D, name))
         }
     }
 

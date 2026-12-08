@@ -508,5 +508,52 @@ private fun buildLocalToolSearchItems(
         availableInCurrentMode = true,
         onSelect = { vm.navigateLeft3D(LeftPanelPage3D.TEXTURE_BAKE_STUDIO) }
     )
+    list += ToolSearchItem(
+        id = "phase6_anim_studio",
+        name = "3D Animation Studio (Timeline, Dope Sheet & F-Curve Graph)",
+        category = "3D Animation & Mocap",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.ANIMATE)
+            vm.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase6_bvh_retarget",
+        name = "Mocap BVH Import & Retargeting Studio",
+        category = "3D Animation & Mocap",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.ANIMATE)
+            vm.setAnimRightSubTab(AnimWorkspaceSubTab.CHARACTER_RETARGET)
+            vm.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase6_shape_keys",
+        name = "Morph Targets / Shape Keys & Facial Lip-Sync",
+        category = "3D Animation & Mocap",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.ANIMATE)
+            vm.setAnimRightSubTab(AnimWorkspaceSubTab.SHAPE_KEYS)
+            vm.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase6_state_machine",
+        name = "Animation State Machine & Mechanical Drivers",
+        category = "3D Animation & Mocap",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.ANIMATE)
+            vm.setAnimRightSubTab(AnimWorkspaceSubTab.STATE_MACHINE)
+            vm.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
+        }
+    )
     return list
 }

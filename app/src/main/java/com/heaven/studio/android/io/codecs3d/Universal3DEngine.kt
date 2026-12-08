@@ -14,14 +14,20 @@ import com.heaven.studio.android.engine3d.textures.TextureAssetManager
 import com.heaven.studio.android.engine3d.uv.UVImportExportAdapter
 import com.heaven.studio.android.io.*
 import com.heaven.studio.android.io.codecs2d.RasterHdrPsdCodec
+import com.heaven.studio.android.engine3d.animation.InterpolationEngine
+import com.heaven.studio.android.engine3d.animation.Quat4
 import java.util.UUID
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
  * Facade routing every 3D format to its real parser/exporter and bridging UniversalScene3D
- * seamlessly to/from HEAVEN STUDIO ProjectDocument (meshes, UVs, hierarchy, materials, keyframes).
+ * seamlessly to/from HEAVEN STUDIO ProjectDocument (meshes, UVs, hierarchy, materials, morphs, animations).
  */
 object Universal3DEngine {
 
@@ -42,6 +48,7 @@ object Universal3DEngine {
                 GltfGlbCodec.importGltf(bytes, fileName, options.siblingFiles)
             }
             FileFormatId.GLTF -> GltfGlbCodec.importGltf(bytes, fileName, options.siblingFiles)
+            FileFormatId.BVH -> BvhCodec.importBvh(bytes, fileName)
             FileFormatId.OBJ -> ObjMtlCodec.importObj(bytes, fileName, options.siblingFiles)
             FileFormatId.STL -> StlPlyCodec.importStl(bytes, fileName)
             FileFormatId.PLY -> StlPlyCodec.importPly(bytes, fileName)
@@ -59,8 +66,8 @@ object Universal3DEngine {
             FileFormatId.BLEND -> UsdAndCadInspector.inspectBlend(bytes, fileName)
             else -> throw IllegalArgumentException("Format '${format.label}' is not a 3D model format.")
         }.also { scene ->
-            if (scene.meshes.isEmpty()) {
-                throw IllegalArgumentException("No valid 3D mesh geometry was found in '$fileName'.")
+            if (scene.meshes.isEmpty() && scene.skins.isEmpty() && scene.animations.isEmpty()) {
+                throw IllegalArgumentException("No valid 3D mesh, skeleton, or animation data was found in '$fileName'.")
             }
         }
     }
@@ -78,6 +85,7 @@ object Universal3DEngine {
             FileFormatId.GLB -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.GLB, options)
             FileFormatId.GLTF -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.GLTF, options)
             FileFormatId.VRM -> GltfGlbCodec.exportGltfOrGlb(scene, baseName, FileFormatId.VRM, options)
+            FileFormatId.BVH -> BvhCodec.exportBvh(scene, baseName, options)
             FileFormatId.OBJ -> ObjMtlCodec.exportObj(scene, baseName, options)
             FileFormatId.STL -> StlPlyCodec.exportStl(scene, baseName, options)
             FileFormatId.PLY -> StlPlyCodec.exportPly(scene, baseName, options)
@@ -97,16 +105,123 @@ object Universal3DEngine {
         val hasAnyUv = scene.meshes.any { it.uvs != null || it.extraUvChannels.isNotEmpty() }
         val uvCompat = UVImportExportAdapter.inspectUvExportCompatibility(format, scene)
         val matCompat = inspectMaterialExportCompatibility(format, scene)
+        val animCompat = inspectAnimationExportCompatibility(format, scene)
         return rawOut.copy(
             warnings = (rawOut.warnings +
                 (if (hasRig) compat.warnings else emptyList()) +
                 (if (hasAnyUv && (!uvCompat.supportsUvs || uvCompat.warnings.isNotEmpty())) uvCompat.warnings else emptyList()) +
-                matCompat.warnings
+                matCompat.warnings +
+                animCompat.warnings
                 ).distinct(),
             rigCompatibilityReport = compat,
             uvCompatibilityReport = uvCompat,
-            materialCompatibilityReport = matCompat
+            materialCompatibilityReport = matCompat,
+            animationCompatibilityReport = animCompat
         )
+    }
+
+    fun inspectAnimationExportCompatibility(
+        format: FileFormatId,
+        scene: Workspace3DDocument
+    ): AnimationExportCompatibilityReport {
+        val clipCount = scene.animationClips.size.coerceAtLeast(if (scene.keyframes.isNotEmpty()) 1 else 0)
+        val trackCount = scene.animationClips.sumOf { it.tracks.size } + (if (scene.keyframes.isNotEmpty()) 1 else 0)
+        val hasMorphs = scene.objects.any { it.shapeKeys.isNotEmpty() }
+        val hasSkelAnim = scene.animationClips.any { c -> c.tracks.any { it.targetKind == AnimationTargetKind.BONE } } ||
+            scene.objects.any { it.kind == ObjectKind3D.ARMATURE }
+        return buildAnimCompatReport(format, clipCount, trackCount, hasSkelAnim, hasMorphs)
+    }
+
+    fun inspectAnimationExportCompatibility(
+        format: FileFormatId,
+        scene: UniversalScene3D
+    ): AnimationExportCompatibilityReport {
+        val clipCount = scene.animations.size
+        val trackCount = scene.animations.sumOf { it.tracks.size }
+        val hasMorphs = scene.meshes.any { it.morphTargets.isNotEmpty() } ||
+            scene.animations.any { a -> a.tracks.any { it.property == "weights" } }
+        val hasSkelAnim = scene.skins.isNotEmpty() && scene.animations.isNotEmpty()
+        return buildAnimCompatReport(format, clipCount, trackCount, hasSkelAnim, hasMorphs)
+    }
+
+    private fun buildAnimCompatReport(
+        format: FileFormatId,
+        clipCount: Int,
+        trackCount: Int,
+        hasSkelAnim: Boolean,
+        hasMorphs: Boolean
+    ): AnimationExportCompatibilityReport {
+        val hasAnim = clipCount > 0 || trackCount > 0
+        return when (format) {
+            FileFormatId.HSTUDIO -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = true,
+                supportsSkeletonAnimation = true,
+                supportsMorphTargetAnimation = true,
+                supportsCustomInterpolation = true,
+                clipCountExported = clipCount,
+                trackCountExported = trackCount,
+                preservedFeatures = listOf("All clips, stacked layers, bone masks, Bezier handles, IK/FK blend, shape key weights, drivers, visemes & state machine"),
+                lostOrSampledFeatures = emptyList(),
+                warnings = emptyList()
+            )
+            FileFormatId.GLB, FileFormatId.GLTF, FileFormatId.VRM -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = true,
+                supportsSkeletonAnimation = true,
+                supportsMorphTargetAnimation = true,
+                supportsCustomInterpolation = true,
+                clipCountExported = clipCount,
+                trackCountExported = trackCount,
+                preservedFeatures = listOf("Multi-clip samplers, object & skeleton TRS quaternions, morph targets + weights, STEP/LINEAR/CUBICSPLINE interpolation"),
+                lostOrSampledFeatures = if (hasAnim) listOf("Animation layers/IK constraints/mechanical drivers should be baked before export if runtime evaluation is required") else emptyList(),
+                warnings = emptyList()
+            )
+            FileFormatId.FBX -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = true,
+                supportsSkeletonAnimation = true,
+                supportsMorphTargetAnimation = false,
+                supportsCustomInterpolation = false,
+                clipCountExported = clipCount,
+                trackCountExported = trackCount,
+                preservedFeatures = listOf("ASCII FBX AnimationStack, AnimationLayer & per-axis AnimationCurve keyframes for objects and LimbNode bones"),
+                lostOrSampledFeatures = buildList {
+                    if (hasMorphs) add("Morph target shapes/weights are omitted in ASCII FBX 7.4 (use GLB/GLTF/VRM)")
+                    add("Custom Bezier handles convert to sampled linear keys")
+                },
+                warnings = if (hasMorphs) listOf("ASCII FBX does not export morph target curves; use GLB/GLTF to keep facial blendshapes.") else emptyList()
+            )
+            FileFormatId.BVH -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = false,
+                supportsSkeletonAnimation = true,
+                supportsMorphTargetAnimation = false,
+                supportsCustomInterpolation = false,
+                clipCountExported = clipCount.coerceAtMost(1),
+                trackCountExported = trackCount,
+                preservedFeatures = listOf("BVH HIERARCHY joint offsets + per-frame MOTION Euler rotation/root translation channels"),
+                lostOrSampledFeatures = listOf("Static meshes, materials, morph targets, and multi-clip stacks (exports active clip only)"),
+                warnings = if (!hasSkelAnim && hasAnim) listOf("BVH exports skeleton motion only; non-rigged mesh transforms require GLB/FBX.") else emptyList()
+            )
+            else -> AnimationExportCompatibilityReport(
+                formatId = format.id,
+                formatLabel = format.label,
+                supportsClips = false,
+                supportsSkeletonAnimation = false,
+                supportsMorphTargetAnimation = false,
+                supportsCustomInterpolation = false,
+                clipCountExported = 0,
+                trackCountExported = 0,
+                preservedFeatures = listOf("Static evaluated frame pose mesh geometry"),
+                lostOrSampledFeatures = if (hasAnim) listOf("Animation clips, skeleton curves, and morph keyframes are NOT supported by ${format.label}") else emptyList(),
+                warnings = if (hasAnim) listOf("${format.label} is a static format and does not store animation timelines. Export GLB, GLTF, VRM, FBX, or BVH to preserve animation.") else emptyList()
+            )
+        }
     }
 
     fun inspectMaterialExportCompatibility(
@@ -440,6 +555,7 @@ object Universal3DEngine {
                         val importedUv = if (um.uvs != null || um.extraUvChannels.isNotEmpty()) {
                             UVImportExportAdapter.reconstructMeshUvDataFromImport(um, EditableMesh.fromCustomMeshData(custom))
                         } else null
+                        val importedShapes = reconstructShapeKeys(um, custom, normScale)
                         val obj = SceneObject3D(
                             id = objId,
                             name = if (node.meshIndices.size > 1) um.name else node.name,
@@ -455,7 +571,8 @@ object Universal3DEngine {
                             ),
                             customMesh = custom,
                             rigBinding = binding,
-                            uvData = importedUv
+                            uvData = importedUv,
+                            shapeKeys = importedShapes
                         )
                         objects += obj
                         meshIndexToObject[meshIdx] = obj
@@ -470,15 +587,19 @@ object Universal3DEngine {
                 val importedUv = if (um.uvs != null || um.extraUvChannels.isNotEmpty()) {
                     UVImportExportAdapter.reconstructMeshUvDataFromImport(um, EditableMesh.fromCustomMeshData(custom))
                 } else null
-                objects += SceneObject3D(
+                val importedShapes = reconstructShapeKeys(um, custom, normScale)
+                val obj = SceneObject3D(
                     id = "obj_imp_$idx",
                     name = um.name.ifBlank { "Mesh_${idx + 1}" },
                     kind = ObjectKind3D.MESH,
                     materialId = matId,
                     customMesh = custom,
                     rigBinding = binding,
-                    uvData = importedUv
+                    uvData = importedUv,
+                    shapeKeys = importedShapes
                 )
+                objects += obj
+                meshIndexToObject[idx] = obj
             }
         }
         armatureObjects.forEach { arm ->
@@ -486,31 +607,199 @@ object Universal3DEngine {
             objects += arm.copy(armatureData = arm.armatureData?.copy(targetMeshIds = targetIds))
         }
 
-        // Keyframes from imported animation tracks
+        // Map imported node IDs to either bone targets (armatureId, boneId) or scene object IDs
+        val jointNodeToArmBone = HashMap<String, Pair<String, String>>()
+        scene.skins.forEachIndexed { sIdx, sk ->
+            val armId = armatureIdBySkinIdx[sIdx] ?: return@forEachIndexed
+            sk.jointNodeIds.forEachIndexed { ji, jNodeId ->
+                jointNodeToArmBone[jNodeId] = armId to "imp_bone_$ji"
+            }
+        }
+        val meshNodeToObjId = HashMap<String, String>()
+        scene.nodes.forEach { n ->
+            n.meshIndices.firstOrNull()?.let { mIdx ->
+                meshIndexToObject[mIdx]?.id?.let { meshNodeToObjId[n.id] = it }
+            }
+        }
+        val objById = objects.associateBy { it.id }
+        val boneNameByPair = armatureObjects.associate { arm ->
+            arm.id to arm.armatureData!!.bones.associate { it.id to it.name }
+        }
+
+        // Reconstruct BOTH legacy keyframes AND rich Phase 6 AnimationClipData objects
         val keyframes = ArrayList<Keyframe3D>()
+        val richClips = ArrayList<AnimationClipData>()
         val clips = if (scene.animations.isNotEmpty()) {
-            scene.animations.mapIndexed { idx, clip ->
-                val endF = (clip.durationSec * 24f).roundToInt().coerceAtLeast(24)
-                clip.tracks.take(16).forEach { track ->
-                    if (track.property == "translation" && track.componentsPerSample >= 3) {
-                        for (k in track.timesSec.indices) {
-                            val f = (track.timesSec[k] * 24f).roundToInt().coerceAtLeast(1)
-                            keyframes += Keyframe3D(
-                                id = "kf_${idx}_${keyframes.size}",
-                                objectId = track.targetNodeId,
-                                frame = f,
-                                locX = track.values[k * 3].toDouble() * normScale,
-                                locY = track.values[k * 3 + 1].toDouble() * normScale,
-                                locZ = track.values[k * 3 + 2].toDouble() * normScale,
-                                rotX = 0f, rotY = 0f, rotZ = 0f,
-                                scaleX = 1.0, scaleY = 1.0, scaleZ = 1.0
-                            )
+            scene.animations.mapIndexed { clipIdx, clip ->
+                val importFps = 24
+                val fpsF = importFps.toFloat()
+                val endF = (clip.durationSec * fpsF).roundToInt().coerceAtLeast(24)
+                val animTracks = ArrayList<AnimationTrack>()
+
+                // Group imported tracks by target node
+                val byNode = clip.tracks.groupBy { it.targetNodeId }
+                byNode.forEach { (nodeId, rawTracks) ->
+                    val boneMapping = jointNodeToArmBone[nodeId]
+                    val targetObjId = boneMapping?.first ?: (meshNodeToObjId[nodeId] ?: nodeId)
+                    val targetBoneId = boneMapping?.second
+                    val isBone = boneMapping != null
+                    val targetKind = when {
+                        isBone -> AnimationTargetKind.BONE
+                        rawTracks.all { it.property == "weights" } -> AnimationTargetKind.SHAPE_KEY
+                        else -> AnimationTargetKind.OBJECT
+                    }
+
+                    val channels = ArrayList<AnimationChannel>()
+                    val quatKeys = ArrayList<QuaternionKeyframe>()
+                    var usesQuat = false
+
+                    rawTracks.forEach { rt ->
+                        val interp = when (rt.interpolation.uppercase()) {
+                            "STEP", "STEPPED" -> KeyframeInterpolationType.STEPPED
+                            "CUBICSPLINE" -> KeyframeInterpolationType.BEZIER
+                            else -> KeyframeInterpolationType.LINEAR
+                        }
+                        when (rt.property.lowercase()) {
+                            "translation" -> if (rt.componentsPerSample >= 3) {
+                                val lx = ArrayList<AnimationKeyframe>()
+                                val ly = ArrayList<AnimationKeyframe>()
+                                val lz = ArrayList<AnimationKeyframe>()
+                                for (k in rt.timesSec.indices) {
+                                    val f = 1f + rt.timesSec[k] * fpsF
+                                    val vx = rt.values.getOrElse(k * 3) { 0f } * normScale
+                                    val vy = rt.values.getOrElse(k * 3 + 1) { 0f } * normScale
+                                    val vz = rt.values.getOrElse(k * 3 + 2) { 0f } * normScale
+                                    lx += AnimationKeyframe("k_${clipIdx}_${channels.size}_$k", f, vx, interp)
+                                    ly += AnimationKeyframe("k_${clipIdx}_${channels.size + 1}_$k", f, vy, interp)
+                                    lz += AnimationKeyframe("k_${clipIdx}_${channels.size + 2}_$k", f, vz, interp)
+                                    if (!isBone) {
+                                        keyframes += Keyframe3D(
+                                            id = "kf_${clipIdx}_${keyframes.size}",
+                                            objectId = targetObjId,
+                                            frame = f.roundToInt().coerceAtLeast(1),
+                                            locX = vx.toDouble(), locY = vy.toDouble(), locZ = vz.toDouble(),
+                                            rotX = 0f, rotY = 0f, rotZ = 0f,
+                                            scaleX = 1.0, scaleY = 1.0, scaleZ = 1.0
+                                        )
+                                    }
+                                }
+                                channels += AnimationChannel("ch_${clipIdx}_lx_$nodeId", AnimationProperty.LOC_X, keyframes = InterpolationEngine.recomputeAutoHandles(lx))
+                                channels += AnimationChannel("ch_${clipIdx}_ly_$nodeId", AnimationProperty.LOC_Y, keyframes = InterpolationEngine.recomputeAutoHandles(ly))
+                                channels += AnimationChannel("ch_${clipIdx}_lz_$nodeId", AnimationProperty.LOC_Z, keyframes = InterpolationEngine.recomputeAutoHandles(lz))
+                            }
+                            "rotation" -> if (rt.componentsPerSample >= 4) {
+                                usesQuat = true
+                                val rx = ArrayList<AnimationKeyframe>()
+                                val ry = ArrayList<AnimationKeyframe>()
+                                val rz = ArrayList<AnimationKeyframe>()
+                                for (k in rt.timesSec.indices) {
+                                    val f = 1f + rt.timesSec[k] * fpsF
+                                    val qx = rt.values.getOrElse(k * 4) { 0f }
+                                    val qy = rt.values.getOrElse(k * 4 + 1) { 0f }
+                                    val qz = rt.values.getOrElse(k * 4 + 2) { 0f }
+                                    val qw = rt.values.getOrElse(k * 4 + 3) { 1f }
+                                    quatKeys += QuaternionKeyframe("qk_${clipIdx}_${nodeId}_$k", f, qx, qy, qz, qw, interp)
+                                    val (ex, ey, ez) = InterpolationEngine.quatToEulerDeg(Quat4(qx, qy, qz, qw))
+                                    rx += AnimationKeyframe("krx_${clipIdx}_${nodeId}_$k", f, ex, interp)
+                                    ry += AnimationKeyframe("kry_${clipIdx}_${nodeId}_$k", f, ey, interp)
+                                    rz += AnimationKeyframe("krz_${clipIdx}_${nodeId}_$k", f, ez, interp)
+                                }
+                                channels += AnimationChannel("ch_${clipIdx}_rx_$nodeId", AnimationProperty.ROT_X, keyframes = InterpolationEngine.recomputeAutoHandles(rx))
+                                channels += AnimationChannel("ch_${clipIdx}_ry_$nodeId", AnimationProperty.ROT_Y, keyframes = InterpolationEngine.recomputeAutoHandles(ry))
+                                channels += AnimationChannel("ch_${clipIdx}_rz_$nodeId", AnimationProperty.ROT_Z, keyframes = InterpolationEngine.recomputeAutoHandles(rz))
+                            }
+                            "rotation_euler" -> if (rt.componentsPerSample >= 3) {
+                                val rx = ArrayList<AnimationKeyframe>()
+                                val ry = ArrayList<AnimationKeyframe>()
+                                val rz = ArrayList<AnimationKeyframe>()
+                                for (k in rt.timesSec.indices) {
+                                    val f = 1f + rt.timesSec[k] * fpsF
+                                    rx += AnimationKeyframe("erx_${clipIdx}_${nodeId}_$k", f, rt.values.getOrElse(k * 3) { 0f }, interp)
+                                    ry += AnimationKeyframe("ery_${clipIdx}_${nodeId}_$k", f, rt.values.getOrElse(k * 3 + 1) { 0f }, interp)
+                                    rz += AnimationKeyframe("erz_${clipIdx}_${nodeId}_$k", f, rt.values.getOrElse(k * 3 + 2) { 0f }, interp)
+                                }
+                                channels += AnimationChannel("ch_${clipIdx}_erx_$nodeId", AnimationProperty.ROT_X, keyframes = rx)
+                                channels += AnimationChannel("ch_${clipIdx}_ery_$nodeId", AnimationProperty.ROT_Y, keyframes = ry)
+                                channels += AnimationChannel("ch_${clipIdx}_erz_$nodeId", AnimationProperty.ROT_Z, keyframes = rz)
+                            }
+                            "scale" -> if (rt.componentsPerSample >= 3) {
+                                val sx = ArrayList<AnimationKeyframe>()
+                                val sy = ArrayList<AnimationKeyframe>()
+                                val sz = ArrayList<AnimationKeyframe>()
+                                for (k in rt.timesSec.indices) {
+                                    val f = 1f + rt.timesSec[k] * fpsF
+                                    sx += AnimationKeyframe("sx_${clipIdx}_${nodeId}_$k", f, rt.values.getOrElse(k * 3) { 1f }, interp)
+                                    sy += AnimationKeyframe("sy_${clipIdx}_${nodeId}_$k", f, rt.values.getOrElse(k * 3 + 1) { 1f }, interp)
+                                    sz += AnimationKeyframe("sz_${clipIdx}_${nodeId}_$k", f, rt.values.getOrElse(k * 3 + 2) { 1f }, interp)
+                                }
+                                channels += AnimationChannel("ch_${clipIdx}_sx_$nodeId", AnimationProperty.SCALE_X, keyframes = sx)
+                                channels += AnimationChannel("ch_${clipIdx}_sy_$nodeId", AnimationProperty.SCALE_Y, keyframes = sy)
+                                channels += AnimationChannel("ch_${clipIdx}_sz_$nodeId", AnimationProperty.SCALE_Z, keyframes = sz)
+                            }
+                            "weights" -> {
+                                val targetShapeKeys = objById[targetObjId]?.shapeKeys.orEmpty()
+                                val mCount = rt.componentsPerSample.coerceAtLeast(1)
+                                for (mi in 0 until mCount) {
+                                    val skId = targetShapeKeys.getOrNull(mi)?.id ?: "sk_imp_$mi"
+                                    val wKeys = rt.timesSec.indices.map { k ->
+                                        AnimationKeyframe(
+                                            id = "mw_${clipIdx}_${nodeId}_${mi}_$k",
+                                            frame = 1f + rt.timesSec[k] * fpsF,
+                                            value = rt.values.getOrElse(k * mCount + mi) { 0f },
+                                            interpolation = interp
+                                        )
+                                    }
+                                    val skChannel = AnimationChannel(
+                                        id = "ch_${clipIdx}_w_${nodeId}_$mi",
+                                        property = AnimationProperty.SHAPE_KEY_WEIGHT,
+                                        subTargetId = skId,
+                                        keyframes = wKeys
+                                    )
+                                    animTracks += AnimationTrack(
+                                        id = "trk_${clipIdx}_morph_${nodeId}_$mi",
+                                        name = targetShapeKeys.getOrNull(mi)?.name ?: "Shape_$mi",
+                                        targetKind = AnimationTargetKind.SHAPE_KEY,
+                                        targetObjectId = targetObjId,
+                                        channels = listOf(skChannel)
+                                    )
+                                }
+                            }
                         }
                     }
+
+                    if (channels.isNotEmpty() || quatKeys.isNotEmpty()) {
+                        val trkName = if (isBone) {
+                            boneNameByPair[targetObjId]?.get(targetBoneId) ?: targetBoneId ?: "Bone"
+                        } else {
+                            objById[targetObjId]?.name ?: targetObjId
+                        }
+                        animTracks += AnimationTrack(
+                            id = "trk_${clipIdx}_$nodeId",
+                            name = trkName,
+                            targetKind = if (targetKind == AnimationTargetKind.SHAPE_KEY) AnimationTargetKind.OBJECT else targetKind,
+                            targetObjectId = targetObjId,
+                            targetBoneId = targetBoneId,
+                            channels = channels,
+                            quatRotationKeys = quatKeys,
+                            useQuaternionRotation = usesQuat
+                        )
+                    }
                 }
+
+                richClips += AnimationClipData(
+                    id = clip.id,
+                    name = clip.name,
+                    startFrame = 1,
+                    endFrame = endF,
+                    fps = importFps,
+                    loopEnabled = true,
+                    tracks = animTracks,
+                    layers = listOf(AnimationLayer("layer_base", "Base Layer"))
+                )
                 AnimationClip3D(clip.id, clip.name, 1, endF)
             }
         } else {
+            richClips += AnimationClipData("clip_1", "Action_01", 1, 120)
             listOf(AnimationClip3D("clip_1", "Action_01", 1, 120))
         }
 
@@ -538,9 +827,47 @@ object Universal3DEngine {
                 activeClipId = clips.first().id,
                 endFrame = clips.first().endFrame,
                 camera = Camera3DState(yawDeg = 38f, pitchDeg = 24f, distance = fitDist),
-                textures = importedTextures
+                textures = importedTextures,
+                animationClips = richClips
             )
         )
+    }
+
+    private fun reconstructShapeKeys(
+        um: UniversalMesh,
+        custom: CustomMeshData,
+        normScale: Float
+    ): List<ShapeKeySpec> {
+        if (um.morphTargets.isEmpty()) return emptyList()
+        val maxVerts = custom.vertices.size / 3
+        return um.morphTargets.mapIndexed { idx, mt ->
+            val vIndices = ArrayList<Int>()
+            val posDeltas = ArrayList<Float>()
+            val normDeltas = ArrayList<Float>()
+            val nArr = mt.normalDeltas
+            val targetVertCount = minOf(maxVerts, mt.positionDeltas.size / 3)
+            for (v in 0 until targetVertCount) {
+                val dx = mt.positionDeltas[v * 3] * normScale
+                val dy = mt.positionDeltas[v * 3 + 1] * normScale
+                val dz = mt.positionDeltas[v * 3 + 2] * normScale
+                if (abs(dx) > 1e-6f || abs(dy) > 1e-6f || abs(dz) > 1e-6f) {
+                    vIndices += v
+                    posDeltas += dx; posDeltas += dy; posDeltas += dz
+                    if (nArr != null && v * 3 + 2 < nArr.size) {
+                        normDeltas += nArr[v * 3]; normDeltas += nArr[v * 3 + 1]; normDeltas += nArr[v * 3 + 2]
+                    }
+                }
+            }
+            ShapeKeySpec(
+                id = "sk_imp_${idx}_${java.util.UUID.randomUUID().toString().take(5)}",
+                name = mt.name.ifBlank { "Key_${idx + 1}" },
+                weight = um.morphWeights?.getOrElse(idx) { 0f } ?: 0f,
+                vertexIndices = vIndices.toIntArray(),
+                positionDeltas = posDeltas.toFloatArray(),
+                normalDeltas = normDeltas.toFloatArray(),
+                category = "Imported"
+            )
+        }
     }
 
     private fun decodeUniversalTextureBytes(ut: UniversalTexture, raw: ByteArray): Triple<Int, Int, IntArray>? {
@@ -764,29 +1091,127 @@ object Universal3DEngine {
             nodes += UniversalNode3D("fallback", "DefaultCube", meshIndices = listOf(0))
         }
 
-        val animations = if (options.includeAnimation && state.keyframes.isNotEmpty()) {
-            val fps = state.fps.coerceAtLeast(1).toFloat()
-            val byObj = state.keyframes.groupBy { it.objectId }
-            val tracks = ArrayList<UniversalKeyframeTrack>()
-            byObj.forEach { (objId, kfs) ->
-                val sorted = kfs.sortedBy { it.frame }
-                val times = FloatArray(sorted.size) { ((sorted[it].frame - state.startFrame).coerceAtLeast(0)) / fps }
-                val locs = FloatArray(sorted.size * 3)
-                val scales = FloatArray(sorted.size * 3)
-                sorted.forEachIndexed { idx, kf ->
-                    locs[idx * 3] = kf.locX.toFloat()
-                    locs[idx * 3 + 1] = kf.locY.toFloat()
-                    locs[idx * 3 + 2] = kf.locZ.toFloat()
-                    scales[idx * 3] = kf.scaleX.toFloat()
-                    scales[idx * 3 + 1] = kf.scaleY.toFloat()
-                    scales[idx * 3 + 2] = kf.scaleZ.toFloat()
-                }
-                tracks += UniversalKeyframeTrack(objId, "translation", times, locs, 3)
-                tracks += UniversalKeyframeTrack(objId, "scale", times, scales, 3)
+        val jointNodeMap = HashMap<Pair<String, String>, String>()
+        armObjects.forEachIndexed { armIdx, armObj ->
+            armObj.armatureData?.bones?.forEachIndexed { bi, b ->
+                jointNodeMap[armObj.id to b.id] = "joint_${armIdx}_$bi"
             }
-            val clipName = state.clips.firstOrNull { it.id == state.activeClipId }?.name ?: "Action_01"
-            val dur = ((state.endFrame - state.startFrame).coerceAtLeast(1)) / fps
-            listOf(UniversalAnimationClip("clip_export", clipName, dur, tracks))
+        }
+
+        val animations = if (options.includeAnimation) {
+            val outClips = ArrayList<UniversalAnimationClip>()
+            val richClips = state.animationClips
+            val exportedAnyFromRich = richClips.any { it.tracks.isNotEmpty() || it.layers.any { l -> l.tracks.isNotEmpty() } }
+
+            if (exportedAnyFromRich) {
+                richClips.forEach { clip ->
+                    val clipFps = clip.fps.coerceAtLeast(1).toFloat()
+                    val allClipTracks = clip.tracks + clip.layers.filter { !it.muted }.flatMap { it.tracks }
+                    val univTracks = ArrayList<UniversalKeyframeTrack>()
+
+                    // Group Object and Bone tracks cleanly
+                    allClipTracks.filter { !it.muted }.forEach { trk ->
+                        val targetNodeId = when (trk.targetKind) {
+                            AnimationTargetKind.BONE -> trk.targetBoneId?.let { jointNodeMap[trk.targetObjectId to it] } ?: return@forEach
+                            AnimationTargetKind.OBJECT, AnimationTargetKind.SHAPE_KEY -> trk.targetObjectId
+                            else -> return@forEach
+                        }
+
+                        if (trk.targetKind == AnimationTargetKind.SHAPE_KEY) {
+                            val shapeKeys = state.objects.firstOrNull { it.id == trk.targetObjectId }?.shapeKeys.orEmpty()
+                            if (shapeKeys.isNotEmpty()) {
+                                val allFrames = trk.channels.flatMap { ch -> ch.keyframes.map { it.frame } }.distinct().sorted()
+                                if (allFrames.isNotEmpty()) {
+                                    val times = FloatArray(allFrames.size) { i -> ((allFrames[i] - clip.startFrame).coerceAtLeast(0f)) / clipFps }
+                                    val wVals = FloatArray(allFrames.size * shapeKeys.size)
+                                    allFrames.forEachIndexed { fi, f ->
+                                        shapeKeys.forEachIndexed { si, sk ->
+                                            val ch = trk.channels.firstOrNull { it.property == AnimationProperty.SHAPE_KEY_WEIGHT && (it.subTargetId == sk.id || it.subTargetId == sk.name) }
+                                            wVals[fi * shapeKeys.size + si] = if (ch != null) InterpolationEngine.evaluateChannel(ch, f, sk.weight) else sk.weight
+                                        }
+                                    }
+                                    univTracks += UniversalKeyframeTrack(targetNodeId, "weights", times, wVals, shapeKeys.size, "LINEAR")
+                                }
+                            }
+                            return@forEach
+                        }
+
+                        // Helper to collect unified times across a vector triplet of channels
+                        fun collectTripletTrack(px: AnimationProperty, py: AnimationProperty, pz: AnimationProperty, propName: String, def: Float) {
+                            val cx = trk.channels.firstOrNull { it.property == px }
+                            val cy = trk.channels.firstOrNull { it.property == py }
+                            val cz = trk.channels.firstOrNull { it.property == pz }
+                            if (cx == null && cy == null && cz == null) return
+                            val frames = ((cx?.keyframes.orEmpty() + cy?.keyframes.orEmpty() + cz?.keyframes.orEmpty()).map { it.frame }).distinct().sorted()
+                            if (frames.isEmpty()) return
+                            val times = FloatArray(frames.size) { i -> ((frames[i] - clip.startFrame).coerceAtLeast(0f)) / clipFps }
+                            val vals = FloatArray(frames.size * 3)
+                            frames.forEachIndexed { fi, f ->
+                                vals[fi * 3] = cx?.let { InterpolationEngine.evaluateChannel(it, f, def) } ?: def
+                                vals[fi * 3 + 1] = cy?.let { InterpolationEngine.evaluateChannel(it, f, def) } ?: def
+                                vals[fi * 3 + 2] = cz?.let { InterpolationEngine.evaluateChannel(it, f, def) } ?: def
+                            }
+                            val firstInterp = (cx?.keyframes?.firstOrNull() ?: cy?.keyframes?.firstOrNull() ?: cz?.keyframes?.firstOrNull())?.interpolation
+                            val gltfInterp = when (firstInterp) {
+                                KeyframeInterpolationType.STEPPED -> "STEP"
+                                KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.EASE_IN_OUT, KeyframeInterpolationType.SMOOTH -> "CUBICSPLINE"
+                                else -> "LINEAR"
+                            }
+                            univTracks += UniversalKeyframeTrack(targetNodeId, propName, times, vals, 3, gltfInterp)
+                        }
+
+                        collectTripletTrack(AnimationProperty.LOC_X, AnimationProperty.LOC_Y, AnimationProperty.LOC_Z, "translation", 0f)
+                        collectTripletTrack(AnimationProperty.SCALE_X, AnimationProperty.SCALE_Y, AnimationProperty.SCALE_Z, "scale", 1f)
+
+                        if (trk.useQuaternionRotation && trk.quatRotationKeys.isNotEmpty()) {
+                            val sortedQ = trk.quatRotationKeys.sortedBy { it.frame }
+                            val times = FloatArray(sortedQ.size) { i -> ((sortedQ[i].frame - clip.startFrame).coerceAtLeast(0f)) / clipFps }
+                            val vals = FloatArray(sortedQ.size * 4)
+                            sortedQ.forEachIndexed { qi, q ->
+                                vals[qi * 4] = q.qx; vals[qi * 4 + 1] = q.qy; vals[qi * 4 + 2] = q.qz; vals[qi * 4 + 3] = q.qw
+                            }
+                            univTracks += UniversalKeyframeTrack(targetNodeId, "rotation", times, vals, 4, "LINEAR")
+                        } else {
+                            val crx = trk.channels.firstOrNull { it.property == AnimationProperty.ROT_X }
+                            val cry = trk.channels.firstOrNull { it.property == AnimationProperty.ROT_Y }
+                            val crz = trk.channels.firstOrNull { it.property == AnimationProperty.ROT_Z }
+                            if (crx != null || cry != null || crz != null) {
+                                val frames = ((crx?.keyframes.orEmpty() + cry?.keyframes.orEmpty() + crz?.keyframes.orEmpty()).map { it.frame }).distinct().sorted()
+                                if (frames.isNotEmpty()) {
+                                    val times = FloatArray(frames.size) { i -> ((frames[i] - clip.startFrame).coerceAtLeast(0f)) / clipFps }
+                                    val qVals = FloatArray(frames.size * 4)
+                                    frames.forEachIndexed { fi, f ->
+                                        val rx = crx?.let { InterpolationEngine.evaluateChannel(it, f, 0f) } ?: 0f
+                                        val ry = cry?.let { InterpolationEngine.evaluateChannel(it, f, 0f) } ?: 0f
+                                        val rz = crz?.let { InterpolationEngine.evaluateChannel(it, f, 0f) } ?: 0f
+                                        val q = InterpolationEngine.eulerDegToQuat(rx, ry, rz)
+                                        qVals[fi * 4] = q.x; qVals[fi * 4 + 1] = q.y; qVals[fi * 4 + 2] = q.z; qVals[fi * 4 + 3] = q.w
+                                    }
+                                    val firstInterp = (crx?.keyframes?.firstOrNull() ?: cry?.keyframes?.firstOrNull() ?: crz?.keyframes?.firstOrNull())?.interpolation
+                                    val gltfInterp = if (firstInterp == KeyframeInterpolationType.STEPPED) "STEP" else "LINEAR"
+                                    univTracks += UniversalKeyframeTrack(targetNodeId, "rotation", times, qVals, 4, gltfInterp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Include legacy keyframes if clip had no object tracks yet
+                    if (state.keyframes.isNotEmpty() && univTracks.none { it.targetNodeId !in jointNodeMap.values }) {
+                        univTracks += exportLegacyKeyframeTracks(state, clipFps)
+                    }
+
+                    val dur = ((clip.endFrame - clip.startFrame).coerceAtLeast(1)) / clipFps
+                    if (univTracks.isNotEmpty()) {
+                        outClips += UniversalAnimationClip(clip.id, clip.name, dur, univTracks)
+                    }
+                }
+            } else if (state.keyframes.isNotEmpty()) {
+                val fps = state.fps.coerceAtLeast(1).toFloat()
+                val clipName = state.clips.firstOrNull { it.id == state.activeClipId }?.name ?: "Action_01"
+                val dur = ((state.endFrame - state.startFrame).coerceAtLeast(1)) / fps
+                outClips += UniversalAnimationClip("clip_export", clipName, dur, exportLegacyKeyframeTracks(state, fps))
+            }
+            outClips
         } else emptyList()
 
         return UniversalScene3D(
@@ -799,6 +1224,32 @@ object Universal3DEngine {
             skins = skins,
             animations = animations
         )
+    }
+
+    private fun exportLegacyKeyframeTracks(state: Workspace3DDocument, fps: Float): List<UniversalKeyframeTrack> {
+        val byObj = state.keyframes.groupBy { it.objectId }
+        val tracks = ArrayList<UniversalKeyframeTrack>()
+        byObj.forEach { (objId, kfs) ->
+            val sorted = kfs.sortedBy { it.frame }
+            val times = FloatArray(sorted.size) { ((sorted[it].frame - state.startFrame).coerceAtLeast(0)) / fps }
+            val locs = FloatArray(sorted.size * 3)
+            val rots = FloatArray(sorted.size * 4)
+            val scales = FloatArray(sorted.size * 3)
+            sorted.forEachIndexed { idx, kf ->
+                locs[idx * 3] = kf.locX.toFloat()
+                locs[idx * 3 + 1] = kf.locY.toFloat()
+                locs[idx * 3 + 2] = kf.locZ.toFloat()
+                val q = InterpolationEngine.eulerDegToQuat(kf.rotX, kf.rotY, kf.rotZ)
+                rots[idx * 4] = q.x; rots[idx * 4 + 1] = q.y; rots[idx * 4 + 2] = q.z; rots[idx * 4 + 3] = q.w
+                scales[idx * 3] = kf.scaleX.toFloat()
+                scales[idx * 3 + 1] = kf.scaleY.toFloat()
+                scales[idx * 3 + 2] = kf.scaleZ.toFloat()
+            }
+            tracks += UniversalKeyframeTrack(objId, "translation", times, locs, 3, "LINEAR")
+            tracks += UniversalKeyframeTrack(objId, "rotation", times, rots, 4, "LINEAR")
+            tracks += UniversalKeyframeTrack(objId, "scale", times, scales, 3, "LINEAR")
+        }
+        return tracks
     }
 
     private fun splitMeshByAssignedMaterialsIfNeeded(
@@ -992,6 +1443,29 @@ object Universal3DEngine {
             } else null
         } else null
 
+        val exportedMorphTargets = if (obj.shapeKeys.isNotEmpty() && vCount > 0) {
+            obj.shapeKeys.map { sk ->
+                val densePos = FloatArray(vCount * 3)
+                val denseNorm = if (sk.normalDeltas.size >= sk.vertexIndices.size * 3) FloatArray(vCount * 3) else null
+                sk.vertexIndices.forEachIndexed { k, vi ->
+                    if (vi in 0 until vCount && k * 3 + 2 < sk.positionDeltas.size) {
+                        densePos[vi * 3] = sk.positionDeltas[k * 3]
+                        densePos[vi * 3 + 1] = sk.positionDeltas[k * 3 + 1]
+                        densePos[vi * 3 + 2] = sk.positionDeltas[k * 3 + 2]
+                        if (denseNorm != null && k * 3 + 2 < sk.normalDeltas.size) {
+                            denseNorm[vi * 3] = sk.normalDeltas[k * 3]
+                            denseNorm[vi * 3 + 1] = sk.normalDeltas[k * 3 + 1]
+                            denseNorm[vi * 3 + 2] = sk.normalDeltas[k * 3 + 2]
+                        }
+                    }
+                }
+                UniversalMorphTarget(sk.name, densePos, denseNorm)
+            }
+        } else emptyList()
+        val exportedMorphWeights = if (exportedMorphTargets.isNotEmpty()) {
+            obj.shapeKeys.map { it.weight }.toFloatArray()
+        } else null
+
         if (expanded != null) {
             return UniversalMesh(
                 id = obj.id,
@@ -1022,7 +1496,9 @@ object Universal3DEngine {
             materialIndex = matIndex,
             doubleSided = custom?.doubleSided ?: false,
             jointIndices = jointIndices,
-            jointWeights = jointWeights
+            jointWeights = jointWeights,
+            morphTargets = exportedMorphTargets,
+            morphWeights = exportedMorphWeights
         )
     }
 
@@ -1139,6 +1615,7 @@ object Universal3DEngine {
     private data class NormInfo(val cx: Float, val cy: Float, val cz: Float, val scale: Float, val radius: Float)
 
     private fun computeSceneNormalization(meshes: List<UniversalMesh>, autoNormalize: Boolean): NormInfo {
+        if (meshes.isEmpty()) return NormInfo(0f, 0f, 0f, 1f, 1.5f)
         var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY; var minZ = Float.POSITIVE_INFINITY
         var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY; var maxZ = Float.NEGATIVE_INFINITY
         for (m in meshes) {
