@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
 import com.heaven.studio.android.ui.components.StudioPrimaryButton
@@ -138,17 +137,17 @@ internal fun ShaderNodeEditorOverlay(
                             filteredNodeTypes.forEach { nType ->
                                 Surface(
                                     color = sc.cardBg,
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = CircleShape,
                                     border = BorderStroke(1.dp, sc.hairlineBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
+                                        .clip(CircleShape)
                                         .clickable {
                                             viewModel.addShaderNode(nType, x = (240f - panOffset.x) / zoomScale, y = (160f - panOffset.y) / zoomScale)
                                         }
                                         .testTag("add_node_${nType.name.lowercase()}")
                                 ) {
-                                    Row(modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(nType.label, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         Text(nType.category.take(3), style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                     }
@@ -175,6 +174,9 @@ internal fun ShaderNodeEditorOverlay(
                         .testTag("shader_node_canvas")
                 ) {
                     // Grid & Bezier Links Layer
+                    val nodeMap = remember(graph.nodes) { graph.nodes.associateBy { it.id } }
+                    val linkPath = remember { Path() }
+                    val linkStroke = remember { Stroke(width = 3f) }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val step = 40f * zoomScale
                         if (step >= 10f) {
@@ -190,7 +192,6 @@ internal fun ShaderNodeEditorOverlay(
                             }
                         }
 
-                        val nodeMap = graph.nodes.associateBy { it.id }
                         graph.links.forEach { link ->
                             val fromN = nodeMap[link.fromNodeId] ?: return@forEach
                             val toN = nodeMap[link.toNodeId] ?: return@forEach
@@ -209,11 +210,10 @@ internal fun ShaderNodeEditorOverlay(
                                 (toN.y + 38f + sigTo.outputs.size * 22f + inIdx * 22f) * zoomScale + panOffset.y
                             )
                             val dx = ((p1.x - p0.x).let { if (it < 40f) 60f else it * 0.45f })
-                            val path = Path().apply {
-                                moveTo(p0.x, p0.y)
-                                cubicTo(p0.x + dx, p0.y, p1.x - dx, p1.y, p1.x, p1.y)
-                            }
-                            drawPath(path, color = socketColor(sockType), style = Stroke(width = 3f))
+                            linkPath.rewind()
+                            linkPath.moveTo(p0.x, p0.y)
+                            linkPath.cubicTo(p0.x + dx, p0.y, p1.x - dx, p1.y, p1.x, p1.y)
+                            drawPath(linkPath, color = socketColor(sockType), style = linkStroke)
                         }
                     }
 
@@ -252,7 +252,7 @@ internal fun ShaderNodeEditorOverlay(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                                     Text(node.title, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                     if (node.groupId != null) {
-                                        Text("GRP", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp), color = sc.info)
+                                        Text("GRP", style = MaterialTheme.typography.labelSmall, color = sc.info)
                                     }
                                 }
                                 // Output Sockets
@@ -261,16 +261,16 @@ internal fun ShaderNodeEditorOverlay(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .clip(CircleShape)
                                             .background(if (isPending) sc.activeFill.copy(alpha = 0.2f) else Color.Transparent)
                                             .clickable {
                                                 pendingOutput = if (isPending) null else (node.id to outSpec.name)
                                             }
-                                            .padding(vertical = 2.dp),
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.End,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(outSpec.name, style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp), color = sc.textSecondary)
+                                        Text(outSpec.name, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                         Spacer(Modifier.width(5.dp))
                                         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(socketColor(outSpec.dataType)))
                                     }
@@ -281,7 +281,7 @@ internal fun ShaderNodeEditorOverlay(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(4.dp))
+                                            .clip(CircleShape)
                                             .clickable {
                                                 val p = pendingOutput
                                                 if (p != null && p.first != node.id) {
@@ -291,7 +291,7 @@ internal fun ShaderNodeEditorOverlay(
                                                     viewModel.disconnectShaderInput(node.id, inSpec.name)
                                                 }
                                             }
-                                            .padding(vertical = 2.dp),
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
                                         horizontalArrangement = Arrangement.Start,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -305,7 +305,7 @@ internal fun ShaderNodeEditorOverlay(
                                         Spacer(Modifier.width(5.dp))
                                         Text(
                                             if (linked != null) "${inSpec.name} (✕)" else inSpec.name,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = if (linked != null) sc.textPrimary else sc.textSecondary
                                         )
                                     }
@@ -317,14 +317,14 @@ internal fun ShaderNodeEditorOverlay(
                     if (pendingOutput != null) {
                         Surface(
                             color = sc.activeFill,
-                            shape = RoundedCornerShape(6.dp),
+                            shape = CircleShape,
                             modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp)
                         ) {
                             Text(
                                 "Connecting ${pendingOutput!!.second} — tap any input socket or tap output again to cancel",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = sc.onActiveFill,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
                     }

@@ -10,10 +10,11 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,16 +32,15 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.uv.UVDistortionAnalyzer
 import com.heaven.studio.android.engine3d.uv.UVSelectionSystem
 import com.heaven.studio.android.ui.theme.*
+import java.util.Locale
 import kotlin.math.*
 
 /**
@@ -182,8 +182,7 @@ fun UvEditorPane(
             Text(
                 text = displayMap?.name ?: "UV Editor",
                 color = sc.textPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 modifier = Modifier.padding(end = 4.dp)
             )
             // Layout switcher
@@ -257,10 +256,9 @@ fun UvEditorPane(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Preview: ${previewSnapshot.label} · ${previewSnapshot.islandCount} isl · ${"%.1f".format(previewSnapshot.coveragePercent)}% cov",
+                    text = "Preview: ${previewSnapshot.label} · ${previewSnapshot.islandCount} isl · ${String.format(Locale.US, "%.1f", previewSnapshot.coveragePercent)}% cov",
                     color = sc.textPrimary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium)
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     UvMiniChip("Discard", active = false, tag = "uv_preview_discard_btn") { onDiscardPreview() }
@@ -374,6 +372,40 @@ fun UvEditorPane(
             val dangerCol = sc.danger
             val udimPrimaryCol = sc.textSecondary
             val udimSecondaryCol = sc.hairlineBorder
+            val rulerPaint = remember(sc.isDark) {
+                android.graphics.Paint().apply {
+                    color = if (sc.isDark) android.graphics.Color.argb(145, 190, 196, 208) else android.graphics.Color.argb(175, 55, 65, 81)
+                    textSize = 20f
+                    isAntiAlias = true
+                }
+            }
+            val tickPaint = remember(sc.isDark) {
+                android.graphics.Paint().apply {
+                    color = if (sc.isDark) android.graphics.Color.argb(175, 180, 186, 198) else android.graphics.Color.argb(190, 55, 65, 81)
+                    textSize = 18f
+                    isAntiAlias = true
+                }
+            }
+            val checkerTextPaint = remember {
+                android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    textAlign = android.graphics.Paint.Align.CENTER
+                }
+            }
+            val facePathScratch = remember { Path() }
+            val lassoPathScratch = remember { Path() }
+            val selectionDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
+            val drawnEdgesScratch = remember { HashSet<Long>(256) }
+            val pinnedSet = remember(displayMap?.revision, displayMap?.pinnedUvVertices) {
+                displayMap?.pinnedUvVertices?.toHashSet() ?: emptySet()
+            }
+            val faceOffsetsCached = remember(displayMap?.id, displayMap?.revision, uvRevision) {
+                displayMap?.buildFaceOffsets()
+            }
+            val tilesToDraw = remember(displayMap?.id, displayMap?.revision, uvRevision) {
+                val usedTiles = displayMap?.islands?.map { it.udimTile }?.distinct().orEmpty().ifEmpty { listOf(1001) }
+                (usedTiles + 1001).distinct()
+            }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val px = min(size.width, size.height).coerceAtLeast(100f) * zoom
                 fun uvToX(u: Float) = size.width * 0.5f + (u - panU) * px
@@ -388,17 +420,10 @@ fun UvEditorPane(
                 drawRect(unitTileBg, topLeft = Offset(x0, y0), size = Size(x1 - x0, y1 - y0))
 
                 if (overlayMode == UvOverlayMode.CHECKER) {
-                    drawDiagnosticChecker(x0, y0, x1 - x0, y1 - y0, tiles = 8)
+                    drawDiagnosticChecker(x0, y0, x1 - x0, y1 - y0, tiles = 8, textPaint = checkerTextPaint)
                 }
 
                 // 3. Visible UDIM tile outlines (1001, 1002, ...)
-                val usedTiles = displayMap?.islands?.map { it.udimTile }?.distinct().orEmpty().ifEmpty { listOf(1001) }
-                val tilesToDraw = (usedTiles + 1001).distinct()
-                val rulerPaint = android.graphics.Paint().apply {
-                    color = if (sc.isDark) android.graphics.Color.argb(145, 190, 196, 208) else android.graphics.Color.argb(175, 55, 65, 81)
-                    textSize = 20f
-                    isAntiAlias = true
-                }
                 for (udim in tilesToDraw) {
                     val uOff = (udim - 1001) % 10
                     val vOff = (udim - 1001) / 10
@@ -430,34 +455,33 @@ fun UvEditorPane(
 
                 // 6. UV Faces (with diagnostic heatmap / selection tint)
                 val map = displayMap
-                if (map != null && map.isVisible && map.uvVertexCount > 0) {
-                    val offsets = map.buildFaceOffsets()
-                    val path = Path()
+                val offsets = faceOffsetsCached
+                if (map != null && offsets != null && map.isVisible && map.uvVertexCount > 0) {
                     val avgTd = metrics?.averageTexelDensity?.coerceAtLeast(1f) ?: 1f
 
                     for (fi in 0 until map.faceCount) {
                         val off = offsets[fi]; val cnt = map.faceUvCounts[fi]
                         if (cnt < 3) continue
                         var valid = true
-                        path.reset()
+                        facePathScratch.reset()
                         for (k in 0 until cnt) {
                             val ui = map.faceUvIndices[off + k]
                             if (ui !in 0 until map.uvVertexCount) { valid = false; break }
                             val u = map.uvCoords[ui * 2]; val v = map.uvCoords[ui * 2 + 1]
                             if (!u.isFinite() || !v.isFinite()) { valid = false; break }
                             val sx = uvToX(u); val sy = uvToY(v)
-                            if (k == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                            if (k == 0) facePathScratch.moveTo(sx, sy) else facePathScratch.lineTo(sx, sy)
                         }
                         if (!valid) continue
-                        path.close()
+                        facePathScratch.close()
 
                         val isSel = fi in selectedFaces
                         val fillColor = computeFaceFillColor(fi, isSel, selPrimary, overlayMode, metrics, avgTd)
-                        drawPath(path, color = fillColor)
+                        drawPath(facePathScratch, color = fillColor)
                     }
 
                     // 7. Wireframe edges + seam boundaries + selected UV edges
-                    val drawnEdges = HashSet<Long>(map.faceUvIndices.size)
+                    drawnEdgesScratch.clear()
                     for (fi in 0 until map.faceCount) {
                         val off = offsets[fi]; val cnt = map.faceUvCounts[fi]
                         if (cnt < 3) continue
@@ -466,7 +490,7 @@ fun UvEditorPane(
                             val b = map.faceUvIndices[off + (k + 1) % cnt]
                             if (a !in 0 until map.uvVertexCount || b !in 0 until map.uvVertexCount) continue
                             val ek = UvSelectionState.uvEdgeKey(a, b)
-                            if (!drawnEdges.add(ek)) continue
+                            if (!drawnEdgesScratch.add(ek)) continue
                             val p1 = Offset(uvToX(map.uvCoords[a * 2]), uvToY(map.uvCoords[a * 2 + 1]))
                             val p2 = Offset(uvToX(map.uvCoords[b * 2]), uvToY(map.uvCoords[b * 2 + 1]))
                             val isEdgeSel = ek in selection.selectedUvEdges || (a in selectedVerts && b in selectedVerts)
@@ -485,7 +509,6 @@ fun UvEditorPane(
                     }
 
                     // 8. Vertices & Pinned UV rings (drawn clearly when vertex count reasonable or in vertex mode)
-                    val pinnedSet = map.pinnedUvVertices.toHashSet()
                     val showAllVerts = selection.mode == UvSelectionMode.VERTEX || map.uvVertexCount <= 600
                     for (ui in 0 until map.uvVertexCount) {
                         val isPin = ui in pinnedSet
@@ -521,7 +544,7 @@ fun UvEditorPane(
                                 color = selPrimary.copy(alpha = 0.85f),
                                 topLeft = Offset(bx0 - 4f, by0 - 4f),
                                 size = Size((bx1 - bx0) + 8f, (by1 - by0) + 8f),
-                                style = Stroke(1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)))
+                                style = Stroke(1.5f, pathEffect = selectionDashEffect)
                             )
                             val cx = (bx0 + bx1) * 0.5f; val cy = (by0 + by1) * 0.5f
                             drawLine(AxisXColor, Offset(cx, cy), Offset(cx + 28f, cy), 2.5f)
@@ -540,25 +563,20 @@ fun UvEditorPane(
                     drawRect(selSecondary, topLeft = Offset(left, top), size = Size(w, h), style = Stroke(1.6f))
                 }
                 if (lassoPoints.size >= 2) {
-                    val lp = Path().apply {
-                        moveTo(lassoPoints.first().x, lassoPoints.first().y)
-                        for (i in 1 until lassoPoints.size) lineTo(lassoPoints[i].x, lassoPoints[i].y)
-                    }
-                    drawPath(lp, color = selSecondary, style = Stroke(1.8f))
+                    lassoPathScratch.reset()
+                    lassoPathScratch.moveTo(lassoPoints.first().x, lassoPoints.first().y)
+                    for (i in 1 until lassoPoints.size) lassoPathScratch.lineTo(lassoPoints[i].x, lassoPoints[i].y)
+                    drawPath(lassoPathScratch, color = selSecondary, style = Stroke(1.8f))
                 }
 
                 // 11. Subtle coordinate rulers (0.0, 0.5, 1.0 & pixel resolution)
                 val texW = displayMap?.textureWidth ?: 1024
-                val tickPaint = android.graphics.Paint().apply {
-                    color = if (sc.isDark) android.graphics.Color.argb(175, 180, 186, 198) else android.graphics.Color.argb(190, 55, 65, 81)
-                    textSize = 18f
-                    isAntiAlias = true
-                }
-                for (t in floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+                for (i in UV_RULER_TICKS.indices) {
+                    val t = UV_RULER_TICKS[i]
                     val sx = uvToX(t)
                     val sy = uvToY(t)
                     if (sx in 18f..(size.width - 24f)) {
-                        drawContext.canvas.nativeCanvas.drawText("%.2f".format(t), sx - 12f, size.height - 6f, tickPaint)
+                        drawContext.canvas.nativeCanvas.drawText(UV_RULER_LABELS[i], sx - 12f, size.height - 6f, tickPaint)
                     }
                     if (sy in 22f..(size.height - 18f)) {
                         drawContext.canvas.nativeCanvas.drawText("${(t * texW).toInt()}", 4f, sy + 5f, tickPaint)
@@ -572,7 +590,7 @@ fun UvEditorPane(
                 "Select a 3D mesh to edit UVs"
             } else {
                 val pinTxt = if (map.pinnedUvVertices.isNotEmpty()) " · ${map.pinnedUvVertices.size} pin" else ""
-                val covTxt = metrics?.let { " · ${"%.1f".format(it.uvCoveragePercent)}% cov" }.orEmpty()
+                val covTxt = metrics?.let { " · ${String.format(Locale.US, "%.1f", it.uvCoveragePercent)}% cov" }.orEmpty()
                 val missCount = metrics?.perFaceMissing?.count { it } ?: 0
                 val missTxt = if (missCount > 0) " · $missCount missing!" else ""
                 "${map.islands.size} isl · ${map.uvVertexCount} uvv · $seamCount seams · ${map.textureWidth}px$pinTxt$covTxt$missTxt"
@@ -581,36 +599,45 @@ fun UvEditorPane(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(CircleShape)
                     .background(sc.panelElevated.copy(alpha = 0.88f))
-                    .border(0.5.dp, sc.hairlineBorder, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .border(0.5.dp, sc.hairlineBorder, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = statsText,
                     color = sc.textSecondary,
-                    fontSize = 9.5.sp,
-                    fontFamily = FontFamily.Monospace
+                    style = StudioMonoTextStyle
                 )
             }
         }
     }
 }
 
-private fun DrawScope.drawDiagnosticChecker(x0: Float, y0: Float, w: Float, h: Float, tiles: Int) {
+private val UV_RULER_TICKS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+private val UV_RULER_LABELS = arrayOf("0.00", "0.25", "0.50", "0.75", "1.00")
+private val CHECKER_PALETTE_DARK = arrayOf(
+    Color(0x8C2B303A), Color(0x8C3A4454), Color(0x8C2F3E46), Color(0x8C3D344B)
+)
+private val CHECKER_PALETTE_LIGHT = arrayOf(
+    Color(0x3DDCE1E9), Color(0x3DC5D1E0), Color(0x3DCDE0DA), Color(0x3DDCD3E8)
+)
+
+private fun DrawScope.drawDiagnosticChecker(
+    x0: Float,
+    y0: Float,
+    w: Float,
+    h: Float,
+    tiles: Int,
+    textPaint: android.graphics.Paint
+) {
     val cw = w / tiles; val ch = h / tiles
-    val paletteA = listOf(Color(0xFF2B303A), Color(0xFF3A4454), Color(0xFF2F3E46), Color(0xFF3D344B))
-    val paletteB = listOf(Color(0xFFDCE1E9), Color(0xFFC5D1E0), Color(0xFFCDE0DA), Color(0xFFDCD3E8))
-    val textPaint = android.graphics.Paint().apply {
-        textSize = (min(cw, ch) * 0.34f).coerceIn(10f, 26f)
-        isAntiAlias = true
-        textAlign = android.graphics.Paint.Align.CENTER
-    }
+    textPaint.textSize = (min(cw, ch) * 0.34f).coerceIn(10f, 26f)
     for (r in 0 until tiles) {
         for (c in 0 until tiles) {
             val isLight = (r + c) % 2 == 0
             val pIdx = ((r / 2) + (c / 2)) % 4
-            val col = if (isLight) paletteB[pIdx].copy(alpha = 0.24f) else paletteA[pIdx].copy(alpha = 0.55f)
+            val col = if (isLight) CHECKER_PALETTE_LIGHT[pIdx] else CHECKER_PALETTE_DARK[pIdx]
             val tx = x0 + c * cw; val ty = y0 + r * ch
             drawRect(col, topLeft = Offset(tx, ty), size = Size(cw, ch))
             if (cw >= 24f && ch >= 24f) {
@@ -698,15 +725,20 @@ private fun UvMiniChip(
     val txt = if (active) sc.textPrimary else sc.textSecondary
     Box(
         modifier = Modifier
-            .height(24.dp)
-            .clip(RoundedCornerShape(5.dp))
+            .height(26.dp)
+            .clip(CircleShape)
             .background(bg)
-            .border(0.8.dp, stroke, RoundedCornerShape(5.dp))
+            .border(0.8.dp, stroke, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp)
+            .padding(horizontal = 9.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = txt, fontSize = 10.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+        Text(
+            text = label,
+            color = txt,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+            maxLines = 1
+        )
     }
 }

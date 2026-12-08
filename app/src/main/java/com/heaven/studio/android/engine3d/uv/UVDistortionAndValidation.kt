@@ -3,6 +3,7 @@ package com.heaven.studio.android.engine3d.uv
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.Vec3
+import java.util.Locale
 import kotlin.math.*
 
 /**
@@ -559,8 +560,8 @@ object UVValidationEngine {
                 id = "stretching",
                 category = UvIssueCategory.STRETCHING,
                 severity = if (metrics.maxStretch > 3.0f) UvValidationSeverity.WARNING else UvValidationSeverity.INFO,
-                title = "${stretchedFaces.size} stretched face(s) (avg ${"%.2f".format(metrics.averageStretch)}x)",
-                detail = "Max stretch ${"%.2f".format(metrics.maxStretch)}x. Try adding seams, running LSCM/ABF, or Relaxing UVs.",
+                title = "${stretchedFaces.size} stretched face(s) (avg ${String.format(Locale.US, "%.2f", metrics.averageStretch)}x)",
+                detail = "Max stretch ${String.format(Locale.US, "%.2f", metrics.maxStretch)}x. Try adding seams, running LSCM/ABF, or Relaxing UVs.",
                 affectedFaces = stretchedFaces,
                 canAutoFix = true
             )
@@ -612,7 +613,7 @@ object UVValidationEngine {
                 id = "texel_density",
                 category = UvIssueCategory.TEXEL_DENSITY,
                 severity = UvValidationSeverity.WARNING,
-                title = "Uneven texel density (${"%.1f".format(metrics.texelDensityVarianceRatio)}x ratio)",
+                title = "Uneven texel density (${String.format(Locale.US, "%.1f", metrics.texelDensityVarianceRatio)}x ratio)",
                 detail = "Min ${metrics.minTexelDensity.toInt()} vs max ${metrics.maxTexelDensity.toInt()} px/m. Match island density for uniform sharpness.",
                 canAutoFix = true
             )
@@ -643,9 +644,9 @@ object UVValidationEngine {
         val isBakeReady = !hasErrors && metrics.overlappingFaces.isEmpty() && missingFaces.isEmpty()
 
         val summary = when {
-            issues.isEmpty() -> "Clean UV layout (${uvMap.islands.size} islands, ${"%.1f".format(metrics.uvCoveragePercent)}% coverage)."
+            issues.isEmpty() -> "Clean UV layout (${uvMap.islands.size} islands, ${String.format(Locale.US, "%.1f", metrics.uvCoveragePercent)}% coverage)."
             hasErrors -> "${issues.count { it.severity == UvValidationSeverity.ERROR }} error(s), ${issues.count { it.severity == UvValidationSeverity.WARNING }} warning(s) • Score $score/100"
-            else -> "${issues.size} notice(s) • ${uvMap.islands.size} islands • ${"%.1f".format(metrics.uvCoveragePercent)}% coverage"
+            else -> "${issues.size} notice(s) • ${uvMap.islands.size} islands • ${String.format(Locale.US, "%.1f", metrics.uvCoveragePercent)}% coverage"
         }
 
         return UvValidationReport(

@@ -405,10 +405,13 @@ class ExampleRobolectricTest {
             composeTestRule.onAllNodesWithTag("viewport_3d_frame").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Default state -> BOTH Left and Right panels are CLOSED; viewport is visible
+        // Default state -> BOTH Left and Right panels are CLOSED; viewport is visible; Organize is in Header; Object Mode text is removed
         composeTestRule.onNodeWithTag("left_panel_container").assertDoesNotExist()
         composeTestRule.onNodeWithTag("right_panel_container").assertDoesNotExist()
         composeTestRule.onNodeWithTag("empty_3d_scene_hint").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("top_organize_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("workspace_mode_label").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Object Mode").assertDoesNotExist()
 
         // Verify strict 16:9 viewport bounds with both panels closed
         val closedBounds = composeTestRule.onNodeWithTag("viewport_3d_frame").fetchSemanticsNode().boundsInRoot
@@ -420,6 +423,7 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("left_panel_container").assertIsDisplayed()
         composeTestRule.onNodeWithTag("left_panel_edge_close").assertIsDisplayed()
         composeTestRule.onNodeWithTag("left_panel_toggle").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("left_cat_object_organization").assertDoesNotExist()
         composeTestRule.onNodeWithText("Tools & Scene").assertDoesNotExist()
         composeTestRule.onNodeWithTag("right_panel_container").assertDoesNotExist()
 
@@ -464,8 +468,10 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithText("Properties").assertDoesNotExist()
         composeTestRule.onNodeWithTag("workspace_mode_label").assertDoesNotExist()
         composeTestRule.onNodeWithTag("workspace_selection_label").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("right_group_object").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("right_group_mesh").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("right_group_object").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("right_group_mesh").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("right_cat_transform").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("right_cat_modifiers").assertIsDisplayed()
 
         val rightBounds = composeTestRule.onNodeWithTag("right_panel_container").fetchSemanticsNode().boundsInRoot
         val vpWithRight = composeTestRule.onNodeWithTag("viewport_3d_frame").fetchSemanticsNode().boundsInRoot

@@ -76,7 +76,9 @@ import com.heaven.studio.android.ui.theme.AxisYColor
 import com.heaven.studio.android.ui.theme.AxisZColor
 import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.LocalStudioMetrics
+import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import com.heaven.studio.android.ui.viewmodel.*
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -364,14 +366,14 @@ fun Workspace3DScreen(
                                                     Button(
                                                         onClick = { viewModel.addPrimitive3D(PrimitiveType.CUBE) },
                                                         colors = ButtonDefaults.buttonColors(containerColor = sc.activeFill, contentColor = sc.onActiveFill),
-                                                        shape = RoundedCornerShape(8.dp),
+                                                        shape = CircleShape,
                                                         modifier = Modifier.defaultMinSize(minHeight = 38.dp).testTag("empty_add_cube")
                                                     ) {
-                                                        Text("+ Cube")
+                                                        Text("+ Cube", style = MaterialTheme.typography.labelMedium)
                                                     }
                                                     OutlinedButton(
                                                         onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.PRIMITIVE_SHAPES) },
-                                                        shape = RoundedCornerShape(8.dp),
+                                                        shape = CircleShape,
                                                         colors = ButtonDefaults.outlinedButtonColors(
                                                             containerColor = sc.buttonIdleFill,
                                                             contentColor = sc.buttonIdleLabel
@@ -379,7 +381,7 @@ fun Workspace3DScreen(
                                                         border = BorderStroke(1.dp, sc.buttonIdleBorder),
                                                         modifier = Modifier.defaultMinSize(minHeight = 38.dp)
                                                     ) {
-                                                        Text("Primitives")
+                                                        Text("Primitives", style = MaterialTheme.typography.labelMedium)
                                                     }
                                                 }
                                             }
@@ -444,21 +446,20 @@ fun Workspace3DScreen(
                         if (inUvMode && !show2DUvEditor) {
                             Surface(
                                 color = sc.panelElevated.copy(alpha = 0.92f),
-                                shape = RoundedCornerShape(6.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(1.dp, sc.hairlineBorder),
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(8.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(CircleShape)
                                     .clickable { viewModel.setUvEditorLayoutMode(UvEditorLayoutMode.SPLIT) }
                                     .testTag("uv_reopen_split_button")
                             ) {
                                 Text(
                                     text = "Show UV Editor",
                                     color = sc.textPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -963,7 +964,7 @@ private fun ActiveOperationControlStrip3D(
     val sc = LocalStudioColors.current
     Surface(
         color = sc.panelElevated,
-        shape = RoundedCornerShape(10.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, sc.hairlineBorder),
         modifier = Modifier.widthIn(max = 560.dp).testTag("active_op_control_strip")
     ) {
@@ -997,7 +998,7 @@ private fun ActiveOperationControlStrip3D(
                     Spacer(Modifier.weight(1f))
                     Text(
                         "Step ${formatCompactMeters(step)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        style = StudioMonoTextStyle,
                         color = sc.textSecondary
                     )
                     OpStepButton("-${formatCompactMeters(step)}", "op_move_dec") {
@@ -1031,7 +1032,7 @@ private fun ActiveOperationControlStrip3D(
                         valueRange = -180f..180f,
                         modifier = Modifier.weight(1f).height(26.dp)
                     )
-                    Text("${curDeg.roundToInt()}°", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text("${curDeg.roundToInt()}°", style = StudioMonoTextStyle, color = sc.textPrimary)
                 }
                 BottomOp3D.SCALE -> {
                     val t = primarySelected!!.transform
@@ -1052,7 +1053,7 @@ private fun ActiveOperationControlStrip3D(
                         valueRange = 0.1f..5.0f,
                         modifier = Modifier.weight(1f).height(26.dp)
                     )
-                    Text(String.format("%.2fx", curScale), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text(String.format(Locale.US, "%.2fx", curScale), style = StudioMonoTextStyle, color = sc.textPrimary)
                 }
                 BottomOp3D.STRETCH -> {
                     val axis = if (ui3D.axisConstraint == AxisConstraint3D.ALL) AxisConstraint3D.Y else ui3D.axisConstraint
@@ -1071,8 +1072,8 @@ private fun ActiveOperationControlStrip3D(
                         modifier = Modifier.weight(1f).height(26.dp).testTag("op_stretch_slider")
                     )
                     Text(
-                        "${axis.label} ${String.format("%.2fx", curVal)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        "${axis.label} ${String.format(Locale.US, "%.2fx", curVal)}",
+                        style = StudioMonoTextStyle,
                         color = sc.textPrimary
                     )
                     OpStepButton("-0.25", "op_stretch_dec") { viewModel.stretchSelected3D(axis, curVal - 0.25) }
@@ -1097,7 +1098,7 @@ private fun ActiveOperationControlStrip3D(
                         valueRange = 0.1f..5.0f,
                         modifier = Modifier.weight(1f).height(26.dp).testTag("op_thickness_slider")
                     )
-                    Text(String.format("%.2fx", curThick), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text(String.format(Locale.US, "%.2fx", curThick), style = StudioMonoTextStyle, color = sc.textPrimary)
                     OpStepButton("-0.15", "op_thickness_dec") { viewModel.setUniformThickness3D(curThick - 0.15) }
                     OpStepButton("+0.15", "op_thickness_inc") { viewModel.setUniformThickness3D(curThick + 0.15) }
                 }
@@ -1110,7 +1111,7 @@ private fun ActiveOperationControlStrip3D(
                         valueRange = -0.85f..1.5f,
                         modifier = Modifier.weight(1f).height(26.dp).testTag("op_taper_slider")
                     )
-                    Text(String.format("%.2f", curTaper), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text(String.format(Locale.US, "%.2f", curTaper), style = StudioMonoTextStyle, color = sc.textPrimary)
                     OpStepButton("Reset", "op_taper_reset") { viewModel.setTaperSelected3D(0f) }
                 }
                 BottomOp3D.EXTRUDE -> {
@@ -1122,12 +1123,12 @@ private fun ActiveOperationControlStrip3D(
                         valueRange = -0.5f..1.25f,
                         modifier = Modifier.weight(1f).height(26.dp).testTag("op_extrude_slider")
                     )
-                    Text(String.format("%.2f", curExt), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text(String.format(Locale.US, "%.2f", curExt), style = StudioMonoTextStyle, color = sc.textPrimary)
                     OpStepButton("+0.12", "op_extrude_step") { viewModel.setExtrudeOffsetSelected3D(curExt + 0.12f) }
                     OpStepButton("Reset", "op_extrude_reset") { viewModel.setExtrudeOffsetSelected3D(0f) }
                 }
                 BottomOp3D.INSET -> {
-                    Text("Amount ${String.format("%.2f", ui3D.editAmount)}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text("Amount ${String.format(Locale.US, "%.2f", ui3D.editAmount)}", style = StudioMonoTextStyle, color = sc.textPrimary)
                     Slider(
                         value = ui3D.editAmount.coerceIn(0.05f, 0.85f),
                         onValueChange = { viewModel.updateEditToolParams(amount = it) },
@@ -1137,7 +1138,7 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("Apply", "op_inset_apply") { viewModel.triggerEditTool(EditTool3D.INSET) }
                 }
                 BottomOp3D.BEVEL -> {
-                    Text("Width ${String.format("%.2f", ui3D.editAmount)} · ${ui3D.editSegments}s", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text("Width ${String.format(Locale.US, "%.2f", ui3D.editAmount)} · ${ui3D.editSegments}s", style = StudioMonoTextStyle, color = sc.textPrimary)
                     Slider(
                         value = ui3D.editAmount.coerceIn(0.02f, 0.5f),
                         onValueChange = { viewModel.updateEditToolParams(amount = it) },
@@ -1147,7 +1148,7 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("Apply", "op_bevel_apply") { viewModel.triggerEditTool(EditTool3D.BEVEL) }
                 }
                 BottomOp3D.LOOP_CUT -> {
-                    Text("Cuts: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary)
+                    Text("Cuts: ${ui3D.editSegments}", style = StudioMonoTextStyle, color = sc.textPrimary)
                     Slider(
                         value = ui3D.editSegments.toFloat().coerceIn(1f, 6f),
                         onValueChange = { viewModel.updateEditToolParams(segments = it.toInt()) },
@@ -1162,7 +1163,7 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("Slice Mesh", "op_knife_apply") { viewModel.triggerEditTool(EditTool3D.KNIFE) }
                 }
                 BottomOp3D.PROPORTIONAL -> {
-                    Text("Radius ${String.format("%.1fm", ui3D.proportionalRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+                    Text("Radius ${String.format(Locale.US, "%.1fm", ui3D.proportionalRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     Slider(
                         value = ui3D.proportionalRadius.coerceIn(0.2f, 5.0f),
                         onValueChange = { r ->
@@ -1321,7 +1322,7 @@ private fun BottomContextualToolbar3D(
                             )
                             Text(
                                 text = op.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = btnContent,
                                 maxLines = 1
                             )
@@ -1498,7 +1499,7 @@ private fun ViewportCameraReadoutPill(
     ) {
         Surface(
             color = sc.panelElevated.copy(alpha = 0.84f),
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Row(
@@ -1507,7 +1508,8 @@ private fun ViewportCameraReadoutPill(
             ) {
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
                         .semantics {
                             contentDescription = if (expanded) "Hide viewport info" else "Show viewport info"
                         }
@@ -1530,10 +1532,7 @@ private fun ViewportCameraReadoutPill(
                     Spacer(Modifier.width(2.dp))
                     Text(
                         text = "Dist ${formatCompactMeters(cam.distance)} · Grid ${formatCompactMeters(gridStep)} · $objectCount obj",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        ),
+                        style = StudioMonoTextStyle,
                         color = sc.textSecondary,
                         maxLines = 1,
                         modifier = Modifier

@@ -4,7 +4,7 @@
     "type": "APK",
     "kind": "Directory"
   },
-  "applicationId": "com.heaven.design.studio.android",
+  "applicationId": "com.heaven.studio.android",
   "variantName": "debug",
   "elements": [
     {

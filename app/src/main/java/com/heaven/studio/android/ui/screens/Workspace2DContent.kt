@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -80,12 +81,14 @@ import com.heaven.studio.android.ui.components.AiCreatePanel
 import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.StudioColors
+import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import com.heaven.studio.android.ui.viewmodel.Workspace2DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceShellState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -123,20 +126,22 @@ fun Workspace2DScreen(
             // 2D Top Bar Canvas Zoom & Guides Controls
             Text(
                 text = "${(ui2D.zoom * 100).toInt()}%",
-                style = MaterialTheme.typography.labelSmall,
+                style = StudioMonoTextStyle,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
             OutlinedButton(
                 onClick = { viewModel.reset2DView(0.85f) },
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 36.dp).testTag("canvas_fit_button"),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Text("Fit", style = MaterialTheme.typography.labelSmall)
             }
             OutlinedButton(
                 onClick = { viewModel.reset2DView(1.0f) },
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 36.dp).testTag("canvas_100_button"),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
             ) {
                 Text("100%", style = MaterialTheme.typography.labelSmall)
             }
@@ -157,7 +162,6 @@ fun Workspace2DScreen(
         },
         leftPanelTitle = "2D Studio",
         leftPanelContent = {
-            // 4 Sub-tabs: Tools, Layers, Shapes, Swatches
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -166,6 +170,7 @@ fun Workspace2DScreen(
                     FilterChip(
                         selected = ui2D.activeLeftTab == idx,
                         onClick = { viewModel.set2DLeftTab(idx) },
+                        shape = CircleShape,
                         label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
                         modifier = Modifier.testTag("2d_left_tab_$idx")
                     )
@@ -175,60 +180,62 @@ fun Workspace2DScreen(
 
             when (ui2D.activeLeftTab) {
                 0 -> {
-                    // Categorized 2D Toolbox (9.2)
                     Column(
                         modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        ToolGroup2D.entries.forEach { group ->
-                            Text(group.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            val tools = Tool2D.entries.filter { it.group == group }
-                            tools.chunked(2).forEach { rowTools ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    rowTools.forEach { tool ->
-                                        val isSel = ui2D.activeTool == tool
-                                        Surface(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .defaultMinSize(minHeight = 44.dp)
-                                                .clickable {
-                                                    when (tool) {
-                                                        Tool2D.ROTATE_CANVAS -> {
-                                                            viewModel.select2DTool(tool)
-                                                            viewModel.rotate2DCanvas(clockwise = true)
-                                                        }
-                                                        else -> viewModel.select2DTool(tool)
-                                                    }
-                                                }
-                                                .testTag("tool2d_${tool.name.lowercase()}"),
-                                            color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                            shape = RoundedCornerShape(6.dp),
-                                            border = BorderStroke(1.dp, if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
-                                        ) {
-                                            Box(Modifier.padding(horizontal = 6.dp, vertical = 6.dp), contentAlignment = Alignment.CenterStart) {
-                                                Text(
-                                                    tool.label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                                )
+                        Tool2D.entries.forEach { tool ->
+                            val isSel = ui2D.activeTool == tool
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        when (tool) {
+                                            Tool2D.ROTATE_CANVAS -> {
+                                                viewModel.select2DTool(tool)
+                                                viewModel.rotate2DCanvas(clockwise = true)
                                             }
+                                            else -> viewModel.select2DTool(tool)
                                         }
                                     }
-                                    if (rowTools.size == 1) Spacer(Modifier.weight(1f))
+                                    .testTag("tool2d_${tool.name.lowercase()}"),
+                                color = if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = tool2DIcon(tool),
+                                        contentDescription = null,
+                                        tint = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        tool.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
                     }
                 }
                 1 -> {
-                    // Layers & Groups (9.3)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(
                             onClick = { viewModel.addLayer2D(isGroup = false) },
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("add_layer_button"),
-                            contentPadding = PaddingValues(horizontal = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -236,8 +243,9 @@ fun Workspace2DScreen(
                         }
                         OutlinedButton(
                             onClick = { viewModel.addLayer2D(isGroup = true) },
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp)
                         ) {
                             Icon(Icons.Outlined.CreateNewFolder, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -250,7 +258,7 @@ fun Workspace2DScreen(
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("No Layers", style = MaterialTheme.typography.titleSmall)
-                                Button(onClick = { viewModel.addLayer2D(false) }) { Text("Create Layer") }
+                                Button(onClick = { viewModel.addLayer2D(false) }, shape = CircleShape) { Text("Create Layer") }
                             }
                         }
                     } else {
@@ -261,18 +269,19 @@ fun Workspace2DScreen(
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(CircleShape)
                                         .clickable { viewModel.selectLayer2D(layer.id) }
                                         .testTag("layer_row_${layer.id}"),
                                     color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(6.dp),
+                                    shape = CircleShape,
                                     border = BorderStroke(1.dp, if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        IconButton(onClick = { viewModel.toggleLayerVisible2D(layer.id) }, modifier = Modifier.size(36.dp)) {
+                                        IconButton(onClick = { viewModel.toggleLayerVisible2D(layer.id) }, modifier = Modifier.size(34.dp).clip(CircleShape)) {
                                             Icon(
                                                 if (layer.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                                 contentDescription = "Toggle Visibility",
@@ -283,7 +292,7 @@ fun Workspace2DScreen(
                                             Text(layer.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text("${layer.blendMode.label} • ${(layer.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
-                                        IconButton(onClick = { viewModel.toggleLayerLock2D(layer.id) }, modifier = Modifier.size(32.dp)) {
+                                        IconButton(onClick = { viewModel.toggleLayerLock2D(layer.id) }, modifier = Modifier.size(32.dp).clip(CircleShape)) {
                                             Icon(
                                                 if (layer.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                                                 contentDescription = "Lock Layer",
@@ -291,7 +300,7 @@ fun Workspace2DScreen(
                                             )
                                         }
                                         Box {
-                                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp).clip(CircleShape)) {
                                                 Icon(Icons.Outlined.MoreVert, contentDescription = "Layer Menu", modifier = Modifier.size(16.dp))
                                             }
                                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -313,9 +322,6 @@ fun Workspace2DScreen(
                     }
                 }
                 2 -> {
-                    // Asset-Free Basic Shapes Quick Insert (16.1)
-                    Text("Basic Geometric Shapes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(6.dp))
                     Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ShapeKind2D.entries.forEach { kind ->
                             OutlinedButton(
@@ -324,18 +330,16 @@ fun Workspace2DScreen(
                                     val cy = doc.canvas2D.heightPx * 0.35f
                                     viewModel.add2DShape(kind, cx, cy, 240f, 180f)
                                 },
-                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).testTag("insert_shape_${kind.name.lowercase()}")
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp).testTag("insert_shape_${kind.name.lowercase()}")
                             ) {
-                                Text("Add ${kind.label}", modifier = Modifier.weight(1f))
+                                Text("Add ${kind.label}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                                 Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
                 else -> {
-                    // Procedural Color Swatches
-                    Text("Foreground / Background Swatches", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.height(6.dp))
                     val palette = listOf(
                         0xFF38BDF8L, 0xFF818CF8L, 0xFFF472B6L, 0xFF10B981L,
                         0xFFF59E0BL, 0xFFEF4444L, 0xFFE6EDF3L, 0xFF94A3B8L,
@@ -349,9 +353,9 @@ fun Workspace2DScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(38.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(CircleShape)
                                             .background(Color(argb))
-                                            .border(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                            .border(if (sel) 2.dp else 1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape)
                                             .clickable { viewModel.update2DToolSettings { it.copy(foregroundArgb = argb) } }
                                     )
                                 }
@@ -363,6 +367,7 @@ fun Workspace2DScreen(
                                     it.copy(foregroundArgb = it.backgroundArgb, backgroundArgb = it.foregroundArgb)
                                 }
                             },
+                            shape = CircleShape,
                             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)
                         ) {
                             Icon(Icons.Outlined.SwapHoriz, null)
@@ -384,7 +389,8 @@ fun Workspace2DScreen(
                 ) {
                     OutlinedButton(
                         onClick = { viewModel.closeAiCreate2D() },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 32.dp).testTag("ai_create_2d_back")
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, modifier = Modifier.size(14.dp))
@@ -411,12 +417,12 @@ fun Workspace2DScreen(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-                // Contextual 2D Tool Settings (9.4)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("Tool", "Layer", "Canvas").forEachIndexed { idx, lbl ->
                         FilterChip(
                             selected = ui2D.activeRightTab == idx,
                             onClick = { viewModel.set2DRightTab(idx) },
+                            shape = CircleShape,
                             label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
@@ -430,7 +436,6 @@ fun Workspace2DScreen(
                 when (ui2D.activeRightTab) {
                     0 -> {
                         val s = ui2D.toolSettings
-                        Text("Active: ${ui2D.activeTool.label}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                         when (ui2D.activeTool) {
                             Tool2D.BRUSH, Tool2D.PENCIL, Tool2D.FREEHAND_PATH, Tool2D.LINE_DRAW -> {
                                 SliderRow("Size", s.brushSize, 2f..64f, "${s.brushSize.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(brushSize = v) } }
@@ -447,9 +452,9 @@ fun Workspace2DScreen(
                             }
                             Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_STAR, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(selected = s.useFill, onClick = { viewModel.update2DToolSettings { it.copy(useFill = !it.useFill) } }, label = { Text("Fill") })
-                                    FilterChip(selected = s.useStroke, onClick = { viewModel.update2DToolSettings { it.copy(useStroke = !it.useStroke) } }, label = { Text("Stroke") })
-                                    FilterChip(selected = s.aspectLock, onClick = { viewModel.update2DToolSettings { it.copy(aspectLock = !it.aspectLock) } }, label = { Text("1:1") })
+                                    FilterChip(selected = s.useFill, onClick = { viewModel.update2DToolSettings { it.copy(useFill = !it.useFill) } }, shape = CircleShape, label = { Text("Fill") })
+                                    FilterChip(selected = s.useStroke, onClick = { viewModel.update2DToolSettings { it.copy(useStroke = !it.useStroke) } }, shape = CircleShape, label = { Text("Stroke") })
+                                    FilterChip(selected = s.aspectLock, onClick = { viewModel.update2DToolSettings { it.copy(aspectLock = !it.aspectLock) } }, shape = CircleShape, label = { Text("1:1") })
                                 }
                                 SliderRow("Stroke Width", s.strokeWidth, 0f..24f, "${s.strokeWidth.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } }
                                 SliderRow("Corner Radius", s.shapeCornerRadius, 0f..48f, "${s.shapeCornerRadius.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(shapeCornerRadius = v) } }
@@ -466,24 +471,24 @@ fun Workspace2DScreen(
                             }
                             Tool2D.TEXT_TOOL -> {
                                 SliderRow("Font Size", s.textSize, 12f..96f, "${s.textSize.toInt()} sp") { v -> viewModel.update2DToolSettings { it.copy(textSize = v) } }
-                                SliderRow("Line Spacing", s.textLineSpacing, 0.8f..2.2f, String.format("%.1fx", s.textLineSpacing)) { v -> viewModel.update2DToolSettings { it.copy(textLineSpacing = v) } }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(selected = s.textBold, onClick = { viewModel.update2DToolSettings { it.copy(textBold = !it.textBold) } }, label = { Text("Bold") })
+                                SliderRow("Line Spacing", s.textLineSpacing, 0.8f..2.2f, String.format(Locale.US, "%.1fx", s.textLineSpacing)) { v -> viewModel.update2DToolSettings { it.copy(textLineSpacing = v) } }
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FilterChip(selected = s.textBold, onClick = { viewModel.update2DToolSettings { it.copy(textBold = !it.textBold) } }, shape = CircleShape, label = { Text("Bold") })
                                     TextAlign2D.entries.forEach { al ->
-                                        FilterChip(selected = s.textAlign == al, onClick = { viewModel.update2DToolSettings { it.copy(textAlign = al) } }, label = { Text(al.label) })
+                                        FilterChip(selected = s.textAlign == al, onClick = { viewModel.update2DToolSettings { it.copy(textAlign = al) } }, shape = CircleShape, label = { Text(al.label) })
                                     }
                                 }
                             }
                             Tool2D.PEN_BEZIER, Tool2D.NODE_SELECT, Tool2D.PATH_EDIT -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     BezierNodeType.entries.forEach { nt ->
-                                        FilterChip(selected = s.bezierNodeType == nt, onClick = { viewModel.update2DToolSettings { it.copy(bezierNodeType = nt) } }, label = { Text(nt.label) })
+                                        FilterChip(selected = s.bezierNodeType == nt, onClick = { viewModel.update2DToolSettings { it.copy(bezierNodeType = nt) } }, shape = CircleShape, label = { Text(nt.label) })
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(selected = s.closeBezierPath, onClick = { viewModel.update2DToolSettings { it.copy(closeBezierPath = !it.closeBezierPath) } }, label = { Text("Close Path") })
+                                    FilterChip(selected = s.closeBezierPath, onClick = { viewModel.update2DToolSettings { it.copy(closeBezierPath = !it.closeBezierPath) } }, shape = CircleShape, label = { Text("Close Path") })
                                     if (ui2D.selectedElementId != null) {
-                                        OutlinedButton(onClick = { viewModel.toggleSelectedBezierClosed2D() }, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
+                                        OutlinedButton(onClick = { viewModel.toggleSelectedBezierClosed2D() }, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
                                             Text("Toggle Selected", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
@@ -497,33 +502,33 @@ fun Workspace2DScreen(
                             }
                             Tool2D.EYEDROPPER -> {
                                 val swatchArgb = ui2D.eyedropperSampledArgb ?: s.foregroundArgb
-                                val hexLabel = String.format("#%06X", (swatchArgb.toInt() and 0x00FFFFFF))
+                                val hexLabel = String.format(Locale.US, "#%06X", (swatchArgb.toInt() and 0x00FFFFFF))
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(CircleShape)
                                             .background(Color(swatchArgb))
-                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                     )
                                     Column {
                                         Text("Sampled Color", style = MaterialTheme.typography.labelSmall)
-                                        Text(hexLabel, style = MaterialTheme.typography.titleSmall, fontFamily = FontFamily.Monospace)
+                                        Text(hexLabel, style = StudioMonoTextStyle)
                                     }
                                 }
                                 Text("Tap or drag anywhere on the artboard to pick composite pixel color.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Tool2D.SOLID_FILL -> {
-                                val hexLabel = String.format("#%06X", (s.foregroundArgb.toInt() and 0x00FFFFFF))
+                                val hexLabel = String.format(Locale.US, "#%06X", (s.foregroundArgb.toInt() and 0x00FFFFFF))
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Box(
                                         modifier = Modifier
                                             .size(32.dp)
-                                            .clip(RoundedCornerShape(6.dp))
+                                            .clip(CircleShape)
                                             .background(Color(s.foregroundArgb))
-                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                     )
-                                    Text("Fill: $hexLabel", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+                                    Text("Fill: $hexLabel", style = StudioMonoTextStyle)
                                 }
                                 SliderRow("Fill Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
                                 Text("Tap any shape/path or empty region to apply solid fill.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -531,7 +536,7 @@ fun Workspace2DScreen(
                             Tool2D.GRADIENT_FILL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     GradientType2D.entries.forEach { gt ->
-                                        FilterChip(selected = s.gradientType == gt, onClick = { viewModel.syncGradientSettingsToSelected2D { it.copy(gradientType = gt) } }, label = { Text(gt.label) })
+                                        FilterChip(selected = s.gradientType == gt, onClick = { viewModel.syncGradientSettingsToSelected2D { it.copy(gradientType = gt) } }, shape = CircleShape, label = { Text(gt.label) })
                                     }
                                 }
                                 SliderRow("Angle", s.gradientAngleDeg, 0f..360f, "${s.gradientAngleDeg.toInt()}°") { v -> viewModel.syncGradientSettingsToSelected2D { it.copy(gradientAngleDeg = v) } }
@@ -546,9 +551,9 @@ fun Workspace2DScreen(
                                         Box(
                                             modifier = Modifier
                                                 .size(28.dp)
-                                                .clip(RoundedCornerShape(6.dp))
+                                                .clip(CircleShape)
                                                 .background(Color(col))
-                                                .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
+                                                .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                                 .clickable {
                                                     val updated = s.gradientStopsArgb.toMutableList()
                                                     updated[idx] = s.foregroundArgb
@@ -564,7 +569,8 @@ fun Workspace2DScreen(
                                                 }
                                             }
                                         },
-                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        shape = CircleShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
                                         modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                                     ) { Text("+ Stop", style = MaterialTheme.typography.labelSmall) }
                                     if (s.gradientStopsArgb.size > 2) {
@@ -574,7 +580,8 @@ fun Workspace2DScreen(
                                                     it.copy(gradientStopsArgb = it.gradientStopsArgb.dropLast(1))
                                                 }
                                             },
-                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            shape = CircleShape,
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
                                             modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                                         ) { Text("- Stop", style = MaterialTheme.typography.labelSmall) }
                                     }
@@ -603,10 +610,12 @@ fun Workspace2DScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = { viewModel.apply2DCrop(crop) },
+                                        shape = CircleShape,
                                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("apply_crop_button")
                                     ) { Text("Apply Crop") }
                                     OutlinedButton(
                                         onClick = { viewModel.cancel2DCrop() },
+                                        shape = CircleShape,
                                         modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("cancel_crop_button")
                                     ) { Text("Cancel") }
                                 }
@@ -631,13 +640,14 @@ fun Workspace2DScreen(
                                         modifier = Modifier.weight(1f).testTag("resize_height_input")
                                     )
                                 }
-                                FilterChip(selected = scaleContents, onClick = { scaleContents = !scaleContents }, label = { Text("Scale Elements") })
+                                FilterChip(selected = scaleContents, onClick = { scaleContents = !scaleContents }, shape = CircleShape, label = { Text("Scale Elements") })
                                 Button(
                                     onClick = {
                                         val nw = wText.toIntOrNull() ?: doc.canvas2D.widthPx
                                         val nh = hText.toIntOrNull() ?: doc.canvas2D.heightPx
                                         viewModel.resize2DCanvas(nw, nh, scaleContents)
                                     },
+                                    shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).testTag("apply_resize_button")
                                 ) { Text("Apply Resize") }
                             }
@@ -646,10 +656,12 @@ fun Workspace2DScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = { viewModel.rotate2DCanvas(clockwise = true) },
+                                        shape = CircleShape,
                                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("rotate_cw_button")
                                     ) { Text("90° CW") }
                                     OutlinedButton(
                                         onClick = { viewModel.rotate2DCanvas(clockwise = false) },
+                                        shape = CircleShape,
                                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("rotate_ccw_button")
                                     ) { Text("90° CCW") }
                                 }
@@ -659,10 +671,12 @@ fun Workspace2DScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = { viewModel.flip2DCanvas(horizontal = true) },
+                                        shape = CircleShape,
                                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("flip_h_button")
                                     ) { Text("Flip H") }
                                     OutlinedButton(
                                         onClick = { viewModel.flip2DCanvas(horizontal = false) },
+                                        shape = CircleShape,
                                         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("flip_v_button")
                                     ) { Text("Flip V") }
                                 }
@@ -670,25 +684,53 @@ fun Workspace2DScreen(
                             Tool2D.SELECT_MOVE, Tool2D.TRANSFORM -> {
                                 val selCount = ui2D.selectedElementIds.size.coerceAtLeast(if (ui2D.selectedElementId != null) 1 else 0)
                                 Text("Selected: $selCount item(s)", style = MaterialTheme.typography.labelSmall)
-                                val selShape = currentFrame?.layers?.asSequence()?.flatMap { it.shapes.asSequence() }?.firstOrNull { it.id == ui2D.selectedElementId }
-                                if (selShape != null) {
-                                    SliderRow("Rotation", selShape.rotationDeg, 0f..360f, "${selShape.rotationDeg.toInt()}°") { deg ->
+                                val selId = ui2D.selectedElementId
+                                val selShape = selId?.let { id -> currentFrame?.layers?.asSequence()?.flatMap { it.shapes.asSequence() }?.firstOrNull { it.id == id } }
+                                val selText = selId?.let { id -> currentFrame?.layers?.asSequence()?.flatMap { it.texts.asSequence() }?.firstOrNull { it.id == id } }
+                                val selImage = selId?.let { id -> currentFrame?.layers?.asSequence()?.flatMap { it.images.asSequence() }?.firstOrNull { it.id == id } }
+                                val selPath = selId?.let { id -> currentFrame?.layers?.asSequence()?.flatMap { it.paths.asSequence() }?.firstOrNull { it.id == id } }
+                                val curRotDeg = selShape?.rotationDeg ?: selText?.rotationDeg ?: selImage?.rotationDeg
+                                if (curRotDeg != null) {
+                                    SliderRow("Rotation", curRotDeg, 0f..360f, "${curRotDeg.toInt()}°") { deg ->
                                         viewModel.setSelected2DRotation(deg)
                                     }
+                                }
+                                if (selShape != null || selText != null || selImage != null || selPath != null) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        OutlinedButton(onClick = { viewModel.resizeSelected2DElement(-20f, -20f, isContinuous = false) }, modifier = Modifier.weight(1f)) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.resizeSelected2DElement(-20f, -20f, isContinuous = false) },
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f).testTag("sel2d_size_dec")
+                                        ) {
                                             Text("- Size", style = MaterialTheme.typography.labelSmall)
                                         }
-                                        OutlinedButton(onClick = { viewModel.resizeSelected2DElement(20f, 20f, isContinuous = false) }, modifier = Modifier.weight(1f)) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.resizeSelected2DElement(20f, 20f, isContinuous = false) },
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f).testTag("sel2d_size_inc")
+                                        ) {
                                             Text("+ Size", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
                                 if (selCount > 0) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        OutlinedButton(onClick = { viewModel.duplicateSelected2DElement() }, modifier = Modifier.weight(1f)) { Text("Duplicate", style = MaterialTheme.typography.labelSmall) }
-                                        OutlinedButton(onClick = { viewModel.clear2DSelection() }, modifier = Modifier.weight(1f)) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
+                                        OutlinedButton(
+                                            onClick = { viewModel.duplicateSelected2DElement() },
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f).testTag("sel2d_duplicate")
+                                        ) { Text("Duplicate", style = MaterialTheme.typography.labelSmall) }
+                                        OutlinedButton(
+                                            onClick = { viewModel.deleteSelected2DElement() },
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f).testTag("sel2d_delete")
+                                        ) { Text("Delete", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
                                     }
+                                    OutlinedButton(
+                                        onClick = { viewModel.clear2DSelection() },
+                                        shape = CircleShape,
+                                        modifier = Modifier.fillMaxWidth().testTag("sel2d_clear")
+                                    ) { Text("Clear Selection", style = MaterialTheme.typography.labelSmall) }
                                 }
                                 Text("Use Transform to drag corner scale or top rotation handles.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -707,8 +749,8 @@ fun Workspace2DScreen(
                                         OutlinedButton(onClick = {
                                             val r = ui2D.selectionRect
                                             if (r != null) viewModel.solidFill2DAt(r.x + r.width * 0.5f, r.y + r.height * 0.5f)
-                                        }, modifier = Modifier.weight(1f)) { Text("Fill", style = MaterialTheme.typography.labelSmall) }
-                                        OutlinedButton(onClick = { viewModel.clear2DSelection() }, modifier = Modifier.weight(1f)) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
+                                        }, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Fill", style = MaterialTheme.typography.labelSmall) }
+                                        OutlinedButton(onClick = { viewModel.clear2DSelection() }, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Clear", style = MaterialTheme.typography.labelSmall) }
                                     }
                                 }
                             }
@@ -716,13 +758,13 @@ fun Workspace2DScreen(
                     }
                     1 -> {
                         if (activeLayer != null) {
-                            Text("Layer: ${activeLayer.name}", style = MaterialTheme.typography.titleSmall)
                             SliderRow("Layer Opacity", activeLayer.opacity, 0f..1f, "${(activeLayer.opacity * 100).toInt()}%") { v ->
                                 viewModel.updateLayerProps2D(activeLayer.id) { it.copy(opacity = v) }
                             }
                             FilterChip(
                                 selected = activeLayer.isClippingMask,
                                 onClick = { viewModel.updateLayerProps2D(activeLayer.id) { it.copy(isClippingMask = !it.isClippingMask) } },
+                                shape = CircleShape,
                                 label = { Text("Clipping Mask to Base Layer") }
                             )
                             Text("Blend Mode", style = MaterialTheme.typography.labelMedium)
@@ -731,6 +773,7 @@ fun Workspace2DScreen(
                                     FilterChip(
                                         selected = activeLayer.blendMode == bm,
                                         onClick = { viewModel.updateLayerProps2D(activeLayer.id) { it.copy(blendMode = bm) } },
+                                        shape = CircleShape,
                                         label = { Text(bm.label) }
                                     )
                                 }
@@ -738,10 +781,9 @@ fun Workspace2DScreen(
                         }
                     }
                     else -> {
-                        Text("Canvas: ${doc.canvas2D.widthPx}×${doc.canvas2D.heightPx}px", style = MaterialTheme.typography.titleSmall)
-                        FilterChip(selected = state2D.showRulers, onClick = { viewModel.update2DState("Toggled Rulers") { it.copy(showRulers = !it.showRulers) } }, label = { Text("Show Rulers") })
-                        FilterChip(selected = state2D.showGuides, onClick = { viewModel.update2DState("Toggled Guides") { it.copy(showGuides = !it.showGuides) } }, label = { Text("Show Guides") })
-                        FilterChip(selected = state2D.snapToGrid, onClick = { viewModel.update2DState("Toggled Grid Snap") { it.copy(snapToGrid = !it.snapToGrid) } }, label = { Text("Snap to Grid") })
+                        FilterChip(selected = state2D.showRulers, onClick = { viewModel.update2DState("Toggled Rulers") { it.copy(showRulers = !it.showRulers) } }, shape = CircleShape, label = { Text("Show Rulers") })
+                        FilterChip(selected = state2D.showGuides, onClick = { viewModel.update2DState("Toggled Guides") { it.copy(showGuides = !it.showGuides) } }, shape = CircleShape, label = { Text("Show Guides") })
+                        FilterChip(selected = state2D.snapToGrid, onClick = { viewModel.update2DState("Toggled Grid Snap") { it.copy(snapToGrid = !it.snapToGrid) } }, shape = CircleShape, label = { Text("Snap to Grid") })
                     }
                 }
             }
@@ -749,7 +791,6 @@ fun Workspace2DScreen(
         },
         bottomPanelTitle = "2D Animation Timeline",
         bottomPanelContent = {
-            // 9.6 & 13.3: 2D Frame Strip, Playback, Onion Skin
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -766,27 +807,30 @@ fun Workspace2DScreen(
                     FilterChip(
                         selected = state2D.loopPlayback,
                         onClick = { viewModel.update2DState { it.copy(loopPlayback = !it.loopPlayback) } },
+                        shape = CircleShape,
                         label = { Text("Loop", style = MaterialTheme.typography.labelSmall) }
                     )
                     FilterChip(
                         selected = state2D.onionSkinPrev,
                         onClick = { viewModel.update2DState { it.copy(onionSkinPrev = !it.onionSkinPrev) } },
+                        shape = CircleShape,
                         label = { Text("Onion Prev", style = MaterialTheme.typography.labelSmall) }
                     )
                     FilterChip(
                         selected = state2D.onionSkinNext,
                         onClick = { viewModel.update2DState { it.copy(onionSkinNext = !it.onionSkinNext) } },
+                        shape = CircleShape,
                         label = { Text("Onion Next", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { viewModel.addFrame2D(false) }, modifier = Modifier.defaultMinSize(minHeight = 36.dp).testTag("timeline2d_add_frame")) {
+                    OutlinedButton(onClick = { viewModel.addFrame2D(false) }, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 36.dp).testTag("timeline2d_add_frame")) {
                         Text("+ Frame", style = MaterialTheme.typography.labelSmall)
                     }
-                    OutlinedButton(onClick = { viewModel.addFrame2D(true) }, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
+                    OutlinedButton(onClick = { viewModel.addFrame2D(true) }, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
                         Text("Duplicate", style = MaterialTheme.typography.labelSmall)
                     }
-                    OutlinedButton(onClick = onOpenExport, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
+                    OutlinedButton(onClick = onOpenExport, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 36.dp)) {
                         Text("Export Preview", style = MaterialTheme.typography.labelSmall)
                     }
                 }
@@ -812,10 +856,10 @@ fun Workspace2DScreen(
                         ) {
                             Column {
                                 Text(frame.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                                Text("${frame.durationMs}ms", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${frame.durationMs}ms", style = StudioMonoTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (state2D.frames.size > 1) {
-                                IconButton(onClick = { viewModel.deleteFrame2D(idx) }, modifier = Modifier.size(24.dp)) {
+                                IconButton(onClick = { viewModel.deleteFrame2D(idx) }, modifier = Modifier.size(24.dp).clip(CircleShape)) {
                                     Icon(Icons.Outlined.Close, contentDescription = "Delete Frame", modifier = Modifier.size(14.dp))
                                 }
                             }
@@ -873,13 +917,44 @@ fun Workspace2DScreen(
                 Button(onClick = {
                     viewModel.add2DText(textInsertContent, pos.x, pos.y)
                     showTextInsertDialog = null
-                }) { Text("Add Text") }
+                }, shape = CircleShape) { Text("Add Text") }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showTextInsertDialog = null }) { Text("Cancel") }
+                OutlinedButton(onClick = { showTextInsertDialog = null }, shape = CircleShape) { Text("Cancel") }
             }
         )
     }
+}
+
+private fun tool2DIcon(tool: Tool2D): androidx.compose.ui.graphics.vector.ImageVector = when (tool) {
+    Tool2D.SELECT_MOVE -> Icons.Outlined.OpenWith
+    Tool2D.TRANSFORM -> Icons.Outlined.Transform
+    Tool2D.RECT_SELECT -> Icons.Outlined.SelectAll
+    Tool2D.LASSO_SELECT -> Icons.Outlined.Gesture
+    Tool2D.MAGIC_WAND -> Icons.Outlined.AutoFixHigh
+    Tool2D.PENCIL -> Icons.Outlined.Edit
+    Tool2D.BRUSH -> Icons.Outlined.Brush
+    Tool2D.ERASER -> Icons.Outlined.AutoFixNormal
+    Tool2D.LINE_DRAW -> Icons.Outlined.HorizontalRule
+    Tool2D.FREEHAND_PATH -> Icons.Outlined.Draw
+    Tool2D.SHAPE_CIRCLE -> Icons.Outlined.Circle
+    Tool2D.SHAPE_RECT -> Icons.Outlined.CropSquare
+    Tool2D.SHAPE_TRIANGLE -> Icons.Outlined.ChangeHistory
+    Tool2D.SHAPE_POLYGON -> Icons.Outlined.Hexagon
+    Tool2D.SHAPE_STAR -> Icons.Outlined.StarOutline
+    Tool2D.SHAPE_LINE -> Icons.Outlined.Remove
+    Tool2D.SHAPE_ARROW -> Icons.Outlined.ArrowForward
+    Tool2D.PEN_BEZIER -> Icons.Outlined.Timeline
+    Tool2D.NODE_SELECT -> Icons.Outlined.ControlCamera
+    Tool2D.PATH_EDIT -> Icons.Outlined.Polyline
+    Tool2D.EYEDROPPER -> Icons.Outlined.Colorize
+    Tool2D.SOLID_FILL -> Icons.Outlined.FormatColorFill
+    Tool2D.GRADIENT_FILL -> Icons.Outlined.Gradient
+    Tool2D.TEXT_TOOL -> Icons.Outlined.Title
+    Tool2D.CROP -> Icons.Outlined.Crop
+    Tool2D.RESIZE_CANVAS -> Icons.Outlined.AspectRatio
+    Tool2D.ROTATE_CANVAS -> Icons.Outlined.RotateRight
+    Tool2D.FLIP_CANVAS -> Icons.Outlined.Flip
 }
 
 @Composable
@@ -1069,9 +1144,17 @@ private fun Canvas2DViewport(
                                 if (selId != null && curFrame != null) {
                                     val sh = curFrame.layers.asSequence().flatMap { it.shapes.asSequence() }.firstOrNull { it.id == selId }
                                     val im = curFrame.layers.asSequence().flatMap { it.images.asSequence() }.firstOrNull { it.id == selId }
+                                    val tx = curFrame.layers.asSequence().flatMap { it.texts.asSequence() }.firstOrNull { it.id == selId }
+                                    val bp = curFrame.layers.asSequence().flatMap { it.paths.asSequence() }.firstOrNull { it.id == selId }
                                     val box = when {
                                         sh != null -> Rect2D(sh.x, sh.y, sh.width, sh.height)
                                         im != null -> Rect2D(im.x, im.y, im.width, im.height)
+                                        tx != null -> Rect2D(tx.x, tx.y, (tx.text.length * tx.fontSizeSp * 0.6f).coerceAtLeast(48f), (tx.fontSizeSp * 1.4f).coerceAtLeast(32f))
+                                        bp != null && bp.nodes.isNotEmpty() -> {
+                                            val minX = bp.nodes.minOf { it.x }; val maxX = bp.nodes.maxOf { it.x }
+                                            val minY = bp.nodes.minOf { it.y }; val maxY = bp.nodes.maxOf { it.y }
+                                            Rect2D(minX, minY, (maxX - minX).coerceAtLeast(24f), (maxY - minY).coerceAtLeast(24f))
+                                        }
                                         else -> null
                                     }
                                     if (box != null) {
@@ -1080,7 +1163,7 @@ private fun Canvas2DViewport(
                                         val dRot = kotlin.math.hypot((cp.x - rotKnobX).toDouble(), (cp.y - rotKnobY).toDouble()).toFloat()
                                         val dBr = kotlin.math.hypot((cp.x - box.right).toDouble(), (cp.y - box.bottom).toDouble()).toFloat()
                                         transformDragMode = when {
-                                            dRot <= hitThreshold -> 2
+                                            (sh != null || im != null || tx != null) && dRot <= hitThreshold -> 2
                                             dBr <= hitThreshold -> 1
                                             else -> 0
                                         }
@@ -1145,14 +1228,17 @@ private fun Canvas2DViewport(
                                         val curFrame = latestDoc.state2D.frames.getOrNull(latestDoc.state2D.currentFrameIndex)
                                         val sh = curFrame?.layers?.asSequence()?.flatMap { it.shapes.asSequence() }?.firstOrNull { it.id == selId }
                                         val im = curFrame?.layers?.asSequence()?.flatMap { it.images.asSequence() }?.firstOrNull { it.id == selId }
+                                        val tx = curFrame?.layers?.asSequence()?.flatMap { it.texts.asSequence() }?.firstOrNull { it.id == selId }
                                         val cx = when {
                                             sh != null -> sh.x + sh.width * 0.5f
                                             im != null -> im.x + im.width * 0.5f
+                                            tx != null -> tx.x
                                             else -> cp.x
                                         }
                                         val cy = when {
                                             sh != null -> sh.y + sh.height * 0.5f
                                             im != null -> im.y + im.height * 0.5f
+                                            tx != null -> tx.y
                                             else -> cp.y
                                         }
                                         val ang = Math.toDegrees(kotlin.math.atan2((cp.y - cy).toDouble(), (cp.x - cx).toDouble())).toFloat() + 90f
@@ -1402,7 +1488,7 @@ private fun Canvas2DViewport(
             }
 
             ui2D.selectionRect?.let { sel ->
-                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                val dash = pathCache.marqueeDashEffect
                 val topLeft = Offset(left + sel.x * baseScale, top + sel.y * baseScale)
                 val rectSize = Size(sel.width * baseScale, sel.height * baseScale)
                 drawRect(
@@ -1434,7 +1520,7 @@ private fun Canvas2DViewport(
                     }
                     if (activeLassoPoints.isEmpty() && lassoToDraw.size >= 3) close()
                 }
-                val lassoDash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                val lassoDash = pathCache.lassoDashEffect
                 drawPath(
                     path = lassoPath,
                     color = sc.selectionContrast.copy(alpha = 0.65f),
@@ -1523,54 +1609,62 @@ private fun Canvas2DViewport(
                 .align(Alignment.BottomEnd)
                 .padding(10.dp),
             color = sc.panelElevated.copy(alpha = 0.88f),
-            shape = RoundedCornerShape(8.dp),
+            shape = CircleShape,
             border = BorderStroke(1.dp, sc.hairlineBorder)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = "${doc.canvas2D.widthPx}×${doc.canvas2D.heightPx}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
+                    style = StudioMonoTextStyle,
                     color = sc.textSecondary
                 )
                 lastTouchCanvas?.let { pt ->
                     Text(
                         text = "${pt.x.roundToInt()},${pt.y.roundToInt()}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
+                        style = StudioMonoTextStyle,
                         color = sc.textSecondary
                     )
                 }
                 Box(Modifier.width(1.dp).height(12.dp).background(sc.hairlineBorder))
-                Text(
-                    text = "−",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = sc.textPrimary,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { viewModel.set2DZoom((ui2D.zoom * 0.8f).coerceAtLeast(0.2f)) }
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                )
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { viewModel.set2DZoom((ui2D.zoom * 0.8f).coerceAtLeast(0.2f)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "−",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = sc.textPrimary
+                    )
+                }
                 Text(
                     text = "${(ui2D.zoom * 100).roundToInt()}%",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
+                    style = StudioMonoTextStyle,
                     color = sc.textPrimary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(CircleShape)
                         .clickable { viewModel.reset2DView(1.0f) }
-                        .padding(horizontal = 3.dp, vertical = 2.dp)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
-                Text(
-                    text = "+",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = sc.textPrimary,
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable { viewModel.set2DZoom((ui2D.zoom * 1.25f).coerceAtMost(8f)) }
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                )
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { viewModel.set2DZoom((ui2D.zoom * 1.25f).coerceAtMost(8f)) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "+",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = sc.textPrimary
+                    )
+                }
             }
         }
     }
@@ -1881,6 +1975,10 @@ private class Cached2DPathPool {
     private val elementTextLayouts = LinkedHashMap<TextCacheKey, TextLayoutResult>(64, 0.75f, true)
     val layerPaint = Paint()
     val scratchPath = Path()
+    val marqueeDashEffect: PathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+    val lassoDashEffect: PathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+    val clippedLayersScratch = ArrayList<Layer2D>(8)
+    val scratchGradientColors = ArrayList<Color>(8)
 
     private val checkerTilePx = 32
     private val checkerMatrix = Matrix()
@@ -1918,11 +2016,7 @@ private class Cached2DPathPool {
         return rulerLabels.getOrPut(value) {
             textMeasurer.measure(
                 value.toString(),
-                TextStyle(
-                    color = labelColor,
-                    fontSize = 8.5.sp,
-                    fontFamily = FontFamily.Monospace
-                )
+                StudioMonoTextStyle.copy(color = labelColor, fontSize = 9.sp)
             )
         }
     }
@@ -2036,7 +2130,8 @@ private fun DrawScope.draw2DFrame(
             i++
             continue
         }
-        val clipped = ArrayList<Layer2D>()
+        val clipped = pathCache.clippedLayersScratch
+        clipped.clear()
         var j = i + 1
         while (j < layers.size && layers[j].isClippingMask) {
             if (layers[j].isVisible) clipped += layers[j]
@@ -2132,8 +2227,12 @@ private fun DrawScope.draw2DSingleLayer(
         val fillCol = Color(sh.fillArgb).copy(alpha = (Color(sh.fillArgb).alpha * effAlpha).coerceIn(0f, 1f))
         val strokeCol = Color(sh.strokeArgb).copy(alpha = (Color(sh.strokeArgb).alpha * effAlpha).coerceIn(0f, 1f))
         val brush = if (sh.useGradient) {
-            val stopColors = sh.effectiveGradientStops().map { col ->
-                Color(col).copy(alpha = (Color(col).alpha * effAlpha).coerceIn(0f, 1f))
+            val rawStops = sh.effectiveGradientStops()
+            val stopColors = pathCache.scratchGradientColors
+            stopColors.clear()
+            for (stopIdx in rawStops.indices) {
+                val baseC = Color(rawStops[stopIdx])
+                stopColors.add(baseC.copy(alpha = (baseC.alpha * effAlpha).coerceIn(0f, 1f)))
             }
             if (sh.gradientType == GradientType2D.RADIAL) {
                 Brush.radialGradient(stopColors, center = Offset(cx, cy), radius = (maxOf(sw, shPx) * 0.5f).coerceAtLeast(1f))

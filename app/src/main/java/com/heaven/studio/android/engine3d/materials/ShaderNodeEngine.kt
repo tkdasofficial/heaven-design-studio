@@ -386,129 +386,434 @@ object ShaderNodeEngine {
 
     private data class Vec4Val(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: Float = 1f)
 
-    fun evaluatePixel(
-        graph: ShaderNodeGraph,
-        texturesById: Map<String, TextureAsset>,
-        u: Float,
-        v: Float
-    ): EvaluatedShaderSample {
-        val nodesById = graph.nodes.associateBy { it.id }
-        val linksByTarget = graph.links.associateBy { it.toNodeId to it.toSocket }
-        val rootNode = graph.outputNodeId?.let { nodesById[it] }
-            ?: graph.nodes.firstOrNull {
-                it.isOutputRoot ||
-                    it.type == ShaderNodeType.PRINCIPLED_PBR ||
-                    it.type == ShaderNodeType.MIX_SHADER ||
-                    it.type == ShaderNodeType.ADD_SHADER ||
-                    it.type == ShaderNodeType.DIFFUSE_BSDF ||
-                    it.type == ShaderNodeType.GLOSSY_BSDF ||
-                    it.type == ShaderNodeType.EMISSION_SHADER
-            } ?: return EvaluatedShaderSample()
+    private const val MAX_INPUT_SOCKETS = 6
+    private const val MAX_OUTPUT_SOCKETS = 3
+    private const val MAX_PREVIEW_CACHE = 32
 
-        val vecCache = HashMap<Pair<String, String>, Vec4Val>(16)
-        val shaderCache = HashMap<String, EvaluatedShaderSample>(8)
+    private data class PreviewCacheKey(
+        val mat: MaterialSlot3D,
+        val textureRevisions: List<Pair<String, Long>>,
+        val size: Int
+    )
 
-        fun evalValue(nodeId: String, socket: String, depth: Int): Vec4Val {
-            if (depth > 24) return Vec4Val()
-            vecCache[nodeId to socket]?.let { return it }
-            val node = nodesById[nodeId] ?: return Vec4Val()
+    private val previewCacheLock = Any()
+    private val previewCache = object : LinkedHashMap<PreviewCacheKey, IntArray>(MAX_PREVIEW_CACHE + 4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PreviewCacheKey, IntArray>?): Boolean {
+            return size > MAX_PREVIEW_CACHE
+        }
+    }
 
-            fun inVal(sockName: String, fallback: Vec4Val): Vec4Val {
-                val link = linksByTarget[nodeId to sockName]
-                return if (link != null) evalValue(link.fromNodeId, link.fromSocket, depth + 1) else fallback
+    fun clearPreviewCache() {
+        synchronized(previewCacheLock) {
+            previewCache.clear()
+        }
+    }
+
+    fun previewCacheSize(): Int {
+        synchronized(previewCacheLock) {
+            return previewCache.size
+        }
+    }
+
+    internal class PreparedNode(
+        val type: ShaderNodeType,
+        val scaleX: Float,
+        val scaleY: Float,
+        val offsetX: Float,
+        val offsetY: Float,
+        val cosR: Float,
+        val sinR: Float,
+        val paramScale: Float,
+        val paramIor: Float,
+        val paramMetallic: Float,
+        val paramRoughness: Float,
+        val paramAlpha: Float,
+        val paramStrength: Float,
+        val paramFactor: Float,
+        val paramValue: Float,
+        val paramA: Float,
+        val paramB: Float,
+        val vecScale: Float,
+        val mathOp: ShaderMathOp,
+        val vecOp: ShaderVectorOp,
+        val gradIsRadial: Boolean,
+        val resolvedTex: TextureAsset?,
+        val colR: Float, val colG: Float, val colB: Float, val colA: Float,
+        val baseColR: Float, val baseColG: Float, val baseColB: Float, val baseColA: Float,
+        val emR: Float, val emG: Float, val emB: Float, val emA: Float,
+        val c1R: Float, val c1G: Float, val c1B: Float, val c1A: Float,
+        val c2R: Float, val c2G: Float, val c2B: Float, val c2A: Float,
+        val rampPos: FloatArray,
+        val rampR: FloatArray,
+        val rampG: FloatArray,
+        val rampB: FloatArray,
+        val rampA: FloatArray
+    )
+
+    class EvalContext(nodeCount: Int) {
+        private val cap = nodeCount.coerceAtLeast(1)
+        internal var stamp: Int = 1
+        internal val vecStamp = IntArray(cap * MAX_OUTPUT_SOCKETS)
+        internal val vecX = FloatArray(cap * MAX_OUTPUT_SOCKETS)
+        internal val vecY = FloatArray(cap * MAX_OUTPUT_SOCKETS)
+        internal val vecZ = FloatArray(cap * MAX_OUTPUT_SOCKETS)
+        internal val vecW = FloatArray(cap * MAX_OUTPUT_SOCKETS)
+
+        internal val shaderStamp = IntArray(cap)
+        internal val sBaseR = FloatArray(cap)
+        internal val sBaseG = FloatArray(cap)
+        internal val sBaseB = FloatArray(cap)
+        internal val sMetallic = FloatArray(cap)
+        internal val sRoughness = FloatArray(cap)
+        internal val sEmR = FloatArray(cap)
+        internal val sEmG = FloatArray(cap)
+        internal val sEmB = FloatArray(cap)
+        internal val sNormX = FloatArray(cap)
+        internal val sNormY = FloatArray(cap)
+        internal val sNormZ = FloatArray(cap)
+        internal val sAlpha = FloatArray(cap)
+        internal val sSpecular = FloatArray(cap)
+
+        internal var outX: Float = 0f
+        internal var outY: Float = 0f
+        internal var outZ: Float = 0f
+        internal var outW: Float = 1f
+
+        internal var resBaseR: Float = 0.72f
+        internal var resBaseG: Float = 0.72f
+        internal var resBaseB: Float = 0.72f
+        internal var resMetallic: Float = 0f
+        internal var resRoughness: Float = 0.5f
+        internal var resEmR: Float = 0f
+        internal var resEmG: Float = 0f
+        internal var resEmB: Float = 0f
+        internal var resNormX: Float = 0f
+        internal var resNormY: Float = 0f
+        internal var resNormZ: Float = 1f
+        internal var resAlpha: Float = 1f
+        internal var resSpecular: Float = 0.5f
+
+        internal fun nextPixel(): Int {
+            if (stamp >= Int.MAX_VALUE - 2) {
+                vecStamp.fill(0)
+                shaderStamp.fill(0)
+                stamp = 1
+            } else {
+                stamp++
+            }
+            return stamp
+        }
+    }
+
+    class PreparedShaderGraph internal constructor(
+        private val nodes: Array<PreparedNode>,
+        private val inFromNode: IntArray,
+        private val inFromOutSlot: IntArray,
+        private val rootNodeIndex: Int
+    ) {
+        fun createContext(): EvalContext = EvalContext(nodes.size)
+
+        fun evaluatePixel(u: Float, v: Float, ctx: EvalContext = createContext()): EvaluatedShaderSample {
+            evaluateInto(u, v, ctx)
+            return EvaluatedShaderSample(
+                baseR = ctx.resBaseR,
+                baseG = ctx.resBaseG,
+                baseB = ctx.resBaseB,
+                metallic = ctx.resMetallic,
+                roughness = ctx.resRoughness,
+                emissionR = ctx.resEmR,
+                emissionG = ctx.resEmG,
+                emissionB = ctx.resEmB,
+                normalX = ctx.resNormX,
+                normalY = ctx.resNormY,
+                normalZ = ctx.resNormZ,
+                alpha = ctx.resAlpha,
+                specular = ctx.resSpecular
+            )
+        }
+
+        internal fun evaluateInto(u: Float, v: Float, ctx: EvalContext) {
+            if (rootNodeIndex < 0 || rootNodeIndex >= nodes.size) {
+                ctx.resBaseR = 0.72f; ctx.resBaseG = 0.72f; ctx.resBaseB = 0.72f
+                ctx.resMetallic = 0f; ctx.resRoughness = 0.5f
+                ctx.resEmR = 0f; ctx.resEmG = 0f; ctx.resEmB = 0f
+                ctx.resNormX = 0f; ctx.resNormY = 0f; ctx.resNormZ = 1f
+                ctx.resAlpha = 1f; ctx.resSpecular = 0.5f
+                return
+            }
+            val pxStamp = ctx.nextPixel()
+            evalShader(rootNodeIndex, 0, u, v, pxStamp, ctx)
+            ctx.resBaseR = ctx.sBaseR[rootNodeIndex]
+            ctx.resBaseG = ctx.sBaseG[rootNodeIndex]
+            ctx.resBaseB = ctx.sBaseB[rootNodeIndex]
+            ctx.resMetallic = ctx.sMetallic[rootNodeIndex]
+            ctx.resRoughness = ctx.sRoughness[rootNodeIndex]
+            ctx.resEmR = ctx.sEmR[rootNodeIndex]
+            ctx.resEmG = ctx.sEmG[rootNodeIndex]
+            ctx.resEmB = ctx.sEmB[rootNodeIndex]
+            ctx.resNormX = ctx.sNormX[rootNodeIndex]
+            ctx.resNormY = ctx.sNormY[rootNodeIndex]
+            ctx.resNormZ = ctx.sNormZ[rootNodeIndex]
+            ctx.resAlpha = ctx.sAlpha[rootNodeIndex]
+            ctx.resSpecular = ctx.sSpecular[rootNodeIndex]
+        }
+
+        private fun evalValue(nodeIdx: Int, outSlot: Int, depth: Int, u: Float, v: Float, pxStamp: Int, ctx: EvalContext) {
+            if (depth > 24 || nodeIdx < 0 || nodeIdx >= nodes.size) {
+                ctx.outX = 0f; ctx.outY = 0f; ctx.outZ = 0f; ctx.outW = 1f
+                return
+            }
+            val safeSlot = outSlot.coerceIn(0, MAX_OUTPUT_SOCKETS - 1)
+            val cacheIdx = nodeIdx * MAX_OUTPUT_SOCKETS + safeSlot
+            if (ctx.vecStamp[cacheIdx] == pxStamp) {
+                ctx.outX = ctx.vecX[cacheIdx]
+                ctx.outY = ctx.vecY[cacheIdx]
+                ctx.outZ = ctx.vecZ[cacheIdx]
+                ctx.outW = ctx.vecW[cacheIdx]
+                return
             }
 
-            fun vecCoords(): Vec4Val {
-                val linked = linksByTarget[nodeId to "Vector"]
-                return if (linked != null) evalValue(linked.fromNodeId, linked.fromSocket, depth + 1)
-                else Vec4Val(u, v, 0f, 1f)
-            }
+            val node = nodes[nodeIdx]
+            val inBase = nodeIdx * MAX_INPUT_SOCKETS
+            var rx = 0f; var ry = 0f; var rz = 0f; var rw = 1f
 
-            val res: Vec4Val = when (node.type) {
-                ShaderNodeType.UV_COORDS -> Vec4Val(u, v, 0f, 1f)
-                ShaderNodeType.GENERATED_COORDS -> Vec4Val(u * 2f - 1f, v * 2f - 1f, sin((u + v) * 3.14159f) * 0.5f, 1f)
-                ShaderNodeType.MAPPING -> {
-                    val vec = vecCoords()
-                    val sx = node.floatParams["ScaleX"] ?: 1f
-                    val sy = node.floatParams["ScaleY"] ?: 1f
-                    val ox = node.floatParams["OffsetX"] ?: 0f
-                    val oy = node.floatParams["OffsetY"] ?: 0f
-                    val rad = Math.toRadians((node.floatParams["RotDeg"] ?: 0f).toDouble())
-                    val cosR = cos(rad).toFloat(); val sinR = sin(rad).toFloat()
-                    val rx = vec.x * cosR - vec.y * sinR
-                    val ry = vec.x * sinR + vec.y * cosR
-                    Vec4Val(rx * sx + ox, ry * sy + oy, vec.z, 1f)
+            when (node.type) {
+                ShaderNodeType.UV_COORDS -> {
+                    rx = u; ry = v; rz = 0f; rw = 1f
                 }
-                ShaderNodeType.RGB_COLOR -> colorArgbToVec4(node.colorParams["Color"] ?: 0xFF38BDF8)
+                ShaderNodeType.GENERATED_COORDS -> {
+                    rx = u * 2f - 1f
+                    ry = v * 2f - 1f
+                    rz = sin((u + v) * 3.14159f) * 0.5f
+                    rw = 1f
+                }
+                ShaderNodeType.MAPPING -> {
+                    val fn = inFromNode[inBase + 0]
+                    if (fn >= 0) {
+                        evalValue(fn, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                    } else {
+                        ctx.outX = u; ctx.outY = v; ctx.outZ = 0f
+                    }
+                    val vx = ctx.outX; val vy = ctx.outY; val vz = ctx.outZ
+                    val crx = vx * node.cosR - vy * node.sinR
+                    val cry = vx * node.sinR + vy * node.cosR
+                    rx = crx * node.scaleX + node.offsetX
+                    ry = cry * node.scaleY + node.offsetY
+                    rz = vz
+                    rw = 1f
+                }
+                ShaderNodeType.RGB_COLOR -> {
+                    rx = node.colR; ry = node.colG; rz = node.colB; rw = node.colA
+                }
                 ShaderNodeType.VALUE_SCALAR -> {
-                    val f = node.floatParams["Value"] ?: 0.5f
-                    Vec4Val(f, f, f, 1f)
+                    val f = node.paramValue
+                    rx = f; ry = f; rz = f; rw = 1f
                 }
                 ShaderNodeType.FRESNEL -> {
-                    val ior = inVal("IOR", Vec4Val(node.floatParams["IOR"] ?: 1.45f)).x.coerceAtLeast(1.0f)
+                    val fn = inFromNode[inBase + 0]
+                    val ior = if (fn >= 0) {
+                        evalValue(fn, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX
+                    } else node.paramIor
+                    val clampedIor = ior.coerceAtLeast(1.0f)
                     val dx = (u - 0.5f) * 2f; val dy = (v - 0.5f) * 2f
                     val ndotv = sqrt((1f - (dx * dx + dy * dy).coerceIn(0f, 0.99f)))
-                    val f0 = ((1f - ior) / (1f + ior)).let { it * it }
-                    val f = (f0 + (1f - f0) * (1f - ndotv).pow(5)).coerceIn(0f, 1f)
-                    Vec4Val(f, f, f, 1f)
+                    val f0 = ((1f - clampedIor) / (1f + clampedIor)).let { it * it }
+                    val omt = 1f - ndotv
+                    val f = (f0 + (1f - f0) * omt * omt * omt * omt * omt).coerceIn(0f, 1f)
+                    rx = f; ry = f; rz = f; rw = 1f
                 }
                 ShaderNodeType.NOISE_TEXTURE -> {
-                    val vec = vecCoords()
-                    val scale = inVal("Scale", Vec4Val(node.floatParams["Scale"] ?: 6f)).x.coerceIn(0.2f, 64f)
-                    val n = (MaterialPresetsAndWorkflows.valueNoise2D(vec.x * scale, vec.y * scale, 17) * 0.6f +
-                        MaterialPresetsAndWorkflows.valueNoise2D(vec.x * scale * 2.1f, vec.y * scale * 2.1f, 53) * 0.4f).coerceIn(0f, 1f)
-                    if (socket == "Color") Vec4Val(n, n * 0.92f, 1f - n * 0.25f, 1f) else Vec4Val(n, n, n, 1f)
+                    val fnVec = inFromNode[inBase + 0]
+                    val vx: Float; val vy: Float
+                    if (fnVec >= 0) {
+                        evalValue(fnVec, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        vx = ctx.outX; vy = ctx.outY
+                    } else {
+                        vx = u; vy = v
+                    }
+                    val fnScale = inFromNode[inBase + 1]
+                    val scaleRaw = if (fnScale >= 0) {
+                        evalValue(fnScale, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX
+                    } else node.paramScale
+                    val scale = scaleRaw.coerceIn(0.2f, 64f)
+                    val n = (MaterialPresetsAndWorkflows.valueNoise2D(vx * scale, vy * scale, 17) * 0.6f +
+                        MaterialPresetsAndWorkflows.valueNoise2D(vx * scale * 2.1f, vy * scale * 2.1f, 53) * 0.4f).coerceIn(0f, 1f)
+                    if (safeSlot == 1) {
+                        rx = n; ry = n * 0.92f; rz = 1f - n * 0.25f; rw = 1f
+                    } else {
+                        rx = n; ry = n; rz = n; rw = 1f
+                    }
                 }
                 ShaderNodeType.VORONOI_TEXTURE -> {
-                    val vec = vecCoords()
-                    val scale = inVal("Scale", Vec4Val(node.floatParams["Scale"] ?: 6f)).x.coerceIn(0.5f, 64f)
-                    val (dist, cellCol) = evalVoronoi2D(vec.x * scale, vec.y * scale)
-                    if (socket == "Color") cellCol else Vec4Val(dist, dist, dist, 1f)
+                    val fnVec = inFromNode[inBase + 0]
+                    val vx: Float; val vy: Float
+                    if (fnVec >= 0) {
+                        evalValue(fnVec, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        vx = ctx.outX; vy = ctx.outY
+                    } else {
+                        vx = u; vy = v
+                    }
+                    val fnScale = inFromNode[inBase + 1]
+                    val scaleRaw = if (fnScale >= 0) {
+                        evalValue(fnScale, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX
+                    } else node.paramScale
+                    val scale = scaleRaw.coerceIn(0.5f, 64f)
+                    val sx = vx * scale; val sy = vy * scale
+                    val ix = floor(sx).toInt(); val iy = floor(sy).toInt()
+                    var minD = 9f; var bestR = 0.5f; var bestG = 0.5f; var bestB = 0.5f
+                    for (dy in -1..1) {
+                        for (dx in -1..1) {
+                            val cx = ix + dx; val cy = iy + dy
+                            val px = cx + hash2(cx, cy, 1)
+                            val py = cy + hash2(cx, cy, 2)
+                            val d = hypot(px - sx, py - sy)
+                            if (d < minD) {
+                                minD = d
+                                if (safeSlot == 1) {
+                                    bestR = hash2(cx, cy, 3)
+                                    bestG = hash2(cx, cy, 4)
+                                    bestB = hash2(cx, cy, 5)
+                                }
+                            }
+                        }
+                    }
+                    if (safeSlot == 1) {
+                        rx = bestR; ry = bestG; rz = bestB; rw = 1f
+                    } else {
+                        val d = minD.coerceIn(0f, 1f)
+                        rx = d; ry = d; rz = d; rw = 1f
+                    }
                 }
                 ShaderNodeType.CHECKER_TEXTURE -> {
-                    val vec = vecCoords()
-                    val scale = inVal("Scale", Vec4Val(node.floatParams["Scale"] ?: 8f)).x.coerceIn(1f, 64f)
-                    val cx = floor(vec.x * scale).toInt()
-                    val cy = floor(vec.y * scale).toInt()
+                    val fnVec = inFromNode[inBase + 0]
+                    val vx: Float; val vy: Float
+                    if (fnVec >= 0) {
+                        evalValue(fnVec, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        vx = ctx.outX; vy = ctx.outY
+                    } else {
+                        vx = u; vy = v
+                    }
+                    val fnScale = inFromNode[inBase + 1]
+                    val scaleRaw = if (fnScale >= 0) {
+                        evalValue(fnScale, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX
+                    } else node.paramScale
+                    val scale = scaleRaw.coerceIn(1f, 64f)
+                    val cx = floor(vx * scale).toInt()
+                    val cy = floor(vy * scale).toInt()
                     val even = ((cx + cy) and 1) == 0
-                    val c1 = inVal("Color1", colorArgbToVec4(node.colorParams["Color1"] ?: 0xFF1E293B))
-                    val c2 = inVal("Color2", colorArgbToVec4(node.colorParams["Color2"] ?: 0xFFE2E8F0))
-                    if (socket == "Fac") {
+                    if (safeSlot == 1) {
                         val f = if (even) 0f else 1f
-                        Vec4Val(f, f, f, 1f)
-                    } else if (even) c1 else c2
+                        rx = f; ry = f; rz = f; rw = 1f
+                    } else if (even) {
+                        val fnC1 = inFromNode[inBase + 2]
+                        if (fnC1 >= 0) {
+                            evalValue(fnC1, inFromOutSlot[inBase + 2], depth + 1, u, v, pxStamp, ctx)
+                            rx = ctx.outX; ry = ctx.outY; rz = ctx.outZ; rw = ctx.outW
+                        } else {
+                            rx = node.c1R; ry = node.c1G; rz = node.c1B; rw = node.c1A
+                        }
+                    } else {
+                        val fnC2 = inFromNode[inBase + 3]
+                        if (fnC2 >= 0) {
+                            evalValue(fnC2, inFromOutSlot[inBase + 3], depth + 1, u, v, pxStamp, ctx)
+                            rx = ctx.outX; ry = ctx.outY; rz = ctx.outZ; rw = ctx.outW
+                        } else {
+                            rx = node.c2R; ry = node.c2G; rz = node.c2B; rw = node.c2A
+                        }
+                    }
                 }
                 ShaderNodeType.GRADIENT_TEXTURE -> {
-                    val vec = vecCoords()
-                    val mode = node.stringParams["mode"] ?: "LINEAR"
-                    val f = when (mode) {
-                        "RADIAL" -> (1f - hypot(vec.x - 0.5f, vec.y - 0.5f) * 2f).coerceIn(0f, 1f)
-                        else -> vec.x.coerceIn(0f, 1f)
+                    val fnVec = inFromNode[inBase + 0]
+                    val vx: Float; val vy: Float
+                    if (fnVec >= 0) {
+                        evalValue(fnVec, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        vx = ctx.outX; vy = ctx.outY
+                    } else {
+                        vx = u; vy = v
                     }
-                    Vec4Val(f, f, f, 1f)
+                    val f = if (node.gradIsRadial) {
+                        (1f - hypot(vx - 0.5f, vy - 0.5f) * 2f).coerceIn(0f, 1f)
+                    } else {
+                        vx.coerceIn(0f, 1f)
+                    }
+                    rx = f; ry = f; rz = f; rw = 1f
                 }
                 ShaderNodeType.IMAGE_TEXTURE -> {
-                    val vec = vecCoords()
-                    val texId = node.stringParams["textureId"]
-                    val tex = texId?.let { texturesById[it] }
+                    val tex = node.resolvedTex
                     if (tex != null) {
-                        val c = MaterialPresetsAndWorkflows.sampleBilinear(tex, vec.x, vec.y)
-                        val r = ((c ushr 16) and 0xFF) / 255f
-                        val g = ((c ushr 8) and 0xFF) / 255f
-                        val b = (c and 0xFF) / 255f
+                        val fnVec = inFromNode[inBase + 0]
+                        val vx: Float; val vy: Float
+                        if (fnVec >= 0) {
+                            evalValue(fnVec, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                            vx = ctx.outX; vy = ctx.outY
+                        } else {
+                            vx = u; vy = v
+                        }
+                        val c = MaterialPresetsAndWorkflows.sampleBilinear(tex, vx, vy)
                         val a = ((c ushr 24) and 0xFF) / 255f
-                        if (socket == "Alpha") Vec4Val(a, a, a, 1f) else Vec4Val(r, g, b, a)
-                    } else Vec4Val(0.8f, 0.8f, 0.8f, 1f)
+                        if (safeSlot == 1) {
+                            rx = a; ry = a; rz = a; rw = 1f
+                        } else {
+                            rx = ((c ushr 16) and 0xFF) / 255f
+                            ry = ((c ushr 8) and 0xFF) / 255f
+                            rz = (c and 0xFF) / 255f
+                            rw = a
+                        }
+                    } else {
+                        rx = 0.8f; ry = 0.8f; rz = 0.8f; rw = 1f
+                    }
                 }
                 ShaderNodeType.COLOR_RAMP -> {
-                    val fac = inVal("Fac", Vec4Val(0.5f)).x.coerceIn(0f, 1f)
-                    sampleColorRamp(node.rampStops, fac)
+                    val fnFac = inFromNode[inBase + 0]
+                    val fac = if (fnFac >= 0) {
+                        evalValue(fnFac, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX.coerceIn(0f, 1f)
+                    } else 0.5f
+                    val pos = node.rampPos
+                    val count = pos.size
+                    if (count == 0) {
+                        rx = fac; ry = fac; rz = fac; rw = 1f
+                    } else if (fac <= pos[0]) {
+                        rx = node.rampR[0]; ry = node.rampG[0]; rz = node.rampB[0]; rw = node.rampA[0]
+                    } else if (fac >= pos[count - 1]) {
+                        val last = count - 1
+                        rx = node.rampR[last]; ry = node.rampG[last]; rz = node.rampB[last]; rw = node.rampA[last]
+                    } else {
+                        var found = false
+                        for (si in 0 until count - 1) {
+                            val p0 = pos[si]; val p1 = pos[si + 1]
+                            if (fac in p0..p1) {
+                                val local = ((fac - p0) / (p1 - p0).coerceAtLeast(1e-5f)).coerceIn(0f, 1f)
+                                rx = node.rampR[si] + (node.rampR[si + 1] - node.rampR[si]) * local
+                                ry = node.rampG[si] + (node.rampG[si + 1] - node.rampG[si]) * local
+                                rz = node.rampB[si] + (node.rampB[si + 1] - node.rampB[si]) * local
+                                rw = node.rampA[si] + (node.rampA[si + 1] - node.rampA[si]) * local
+                                found = true
+                                break
+                            }
+                        }
+                        if (!found) {
+                            val last = count - 1
+                            rx = node.rampR[last]; ry = node.rampG[last]; rz = node.rampB[last]; rw = node.rampA[last]
+                        }
+                    }
                 }
                 ShaderNodeType.MATH -> {
-                    val a = inVal("A", Vec4Val(node.floatParams["A"] ?: 0.5f)).x
-                    val b = inVal("B", Vec4Val(node.floatParams["B"] ?: 0.5f)).x
-                    val op = runCatching { ShaderMathOp.valueOf(node.stringParams["op"] ?: "MULTIPLY") }.getOrDefault(ShaderMathOp.MULTIPLY)
-                    val vOut = when (op) {
+                    val fnA = inFromNode[inBase + 0]
+                    val a = if (fnA >= 0) {
+                        evalValue(fnA, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX
+                    } else node.paramA
+                    val fnB = inFromNode[inBase + 1]
+                    val b = if (fnB >= 0) {
+                        evalValue(fnB, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx)
+                        ctx.outX
+                    } else node.paramB
+                    val vOut = when (node.mathOp) {
                         ShaderMathOp.ADD -> a + b
                         ShaderMathOp.SUBTRACT -> a - b
                         ShaderMathOp.MULTIPLY -> a * b
@@ -518,173 +823,472 @@ object ShaderNodeEngine {
                         ShaderMathOp.MAX -> maxOf(a, b)
                         ShaderMathOp.CLAMP -> a.coerceIn(0f, 1f)
                         ShaderMathOp.SMOOTHSTEP -> {
-                            val t = ((a - 0f) / 1f).coerceIn(0f, 1f)
+                            val t = a.coerceIn(0f, 1f)
                             t * t * (3f - 2f * t)
                         }
                         ShaderMathOp.INVERT -> 1f - a
                     }
-                    Vec4Val(vOut, vOut, vOut, 1f)
+                    rx = vOut; ry = vOut; rz = vOut; rw = 1f
                 }
                 ShaderNodeType.VECTOR_MATH -> {
-                    val a = inVal("A", Vec4Val(0f, 0f, 1f, 0f))
-                    val b = inVal("B", Vec4Val(0f, 0f, 0f, 0f))
-                    val op = runCatching { ShaderVectorOp.valueOf(node.stringParams["op"] ?: "ADD") }.getOrDefault(ShaderVectorOp.ADD)
-                    when (op) {
-                        ShaderVectorOp.ADD -> Vec4Val(a.x + b.x, a.y + b.y, a.z + b.z, 1f)
-                        ShaderVectorOp.SUBTRACT -> Vec4Val(a.x - b.x, a.y - b.y, a.z - b.z, 1f)
-                        ShaderVectorOp.SCALE -> {
-                            val s = node.floatParams["Scale"] ?: 1f
-                            Vec4Val(a.x * s, a.y * s, a.z * s, 1f)
-                        }
+                    val fnA = inFromNode[inBase + 0]
+                    val ax: Float; val ay: Float; val az: Float
+                    if (fnA >= 0) {
+                        evalValue(fnA, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        ax = ctx.outX; ay = ctx.outY; az = ctx.outZ
+                    } else {
+                        ax = 0f; ay = 0f; az = 1f
+                    }
+                    val fnB = inFromNode[inBase + 1]
+                    val bx: Float; val by: Float; val bz: Float
+                    if (fnB >= 0) {
+                        evalValue(fnB, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx)
+                        bx = ctx.outX; by = ctx.outY; bz = ctx.outZ
+                    } else {
+                        bx = 0f; by = 0f; bz = 0f
+                    }
+                    when (node.vecOp) {
+                        ShaderVectorOp.ADD -> { rx = ax + bx; ry = ay + by; rz = az + bz; rw = 1f }
+                        ShaderVectorOp.SUBTRACT -> { rx = ax - bx; ry = ay - by; rz = az - bz; rw = 1f }
+                        ShaderVectorOp.SCALE -> { val s = node.vecScale; rx = ax * s; ry = ay * s; rz = az * s; rw = 1f }
                         ShaderVectorOp.NORMALIZE -> {
-                            val len = sqrt(a.x * a.x + a.y * a.y + a.z * a.z).coerceAtLeast(1e-5f)
-                            Vec4Val(a.x / len, a.y / len, a.z / len, 1f)
+                            val len = sqrt(ax * ax + ay * ay + az * az).coerceAtLeast(1e-5f)
+                            rx = ax / len; ry = ay / len; rz = az / len; rw = 1f
                         }
                         ShaderVectorOp.DOT -> {
-                            val d = a.x * b.x + a.y * b.y + a.z * b.z
-                            Vec4Val(d, d, d, 1f)
+                            val d = ax * bx + ay * by + az * bz
+                            rx = d; ry = d; rz = d; rw = 1f
                         }
-                        ShaderVectorOp.CROSS -> Vec4Val(
-                            a.y * b.z - a.z * b.y,
-                            a.z * b.x - a.x * b.z,
-                            a.x * b.y - a.y * b.x,
-                            1f
-                        )
+                        ShaderVectorOp.CROSS -> {
+                            rx = ay * bz - az * by
+                            ry = az * bx - ax * bz
+                            rz = ax * by - ay * bx
+                            rw = 1f
+                        }
                     }
                 }
                 ShaderNodeType.SEPARATE_COLOR -> {
-                    val col = inVal("Color", Vec4Val(1f, 1f, 1f, 1f))
-                    when (socket) {
-                        "Red" -> Vec4Val(col.x, col.x, col.x, 1f)
-                        "Green" -> Vec4Val(col.y, col.y, col.y, 1f)
-                        else -> Vec4Val(col.z, col.z, col.z, 1f)
+                    val fn = inFromNode[inBase + 0]
+                    if (fn >= 0) {
+                        evalValue(fn, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        val comp = when (safeSlot) {
+                            0 -> ctx.outX
+                            1 -> ctx.outY
+                            else -> ctx.outZ
+                        }
+                        rx = comp; ry = comp; rz = comp; rw = 1f
+                    } else {
+                        rx = 1f; ry = 1f; rz = 1f; rw = 1f
                     }
                 }
                 ShaderNodeType.COMBINE_COLOR -> {
-                    val r = inVal("Red", Vec4Val(0f)).x
-                    val g = inVal("Green", Vec4Val(0f)).x
-                    val b = inVal("Blue", Vec4Val(0f)).x
-                    Vec4Val(r, g, b, 1f)
+                    val fnR = inFromNode[inBase + 0]
+                    val r = if (fnR >= 0) { evalValue(fnR, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); ctx.outX } else 0f
+                    val fnG = inFromNode[inBase + 1]
+                    val g = if (fnG >= 0) { evalValue(fnG, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else 0f
+                    val fnB = inFromNode[inBase + 2]
+                    val b = if (fnB >= 0) { evalValue(fnB, inFromOutSlot[inBase + 2], depth + 1, u, v, pxStamp, ctx); ctx.outX } else 0f
+                    rx = r; ry = g; rz = b; rw = 1f
                 }
                 ShaderNodeType.NORMAL_MAP -> {
-                    val strength = inVal("Strength", Vec4Val(node.floatParams["Strength"] ?: 1f)).x
-                    val c = inVal("Color", Vec4Val(0.5f, 0.5f, 1f, 1f))
-                    val nx = (c.x * 2f - 1f) * strength
-                    val ny = (c.y * 2f - 1f) * strength
-                    val nz = (c.z * 2f - 1f).coerceAtLeast(0.05f)
+                    val fnStr = inFromNode[inBase + 0]
+                    val str = if (fnStr >= 0) { evalValue(fnStr, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramStrength
+                    val fnCol = inFromNode[inBase + 1]
+                    val cx: Float; val cy: Float; val cz: Float
+                    if (fnCol >= 0) {
+                        evalValue(fnCol, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx)
+                        cx = ctx.outX; cy = ctx.outY; cz = ctx.outZ
+                    } else {
+                        cx = 0.5f; cy = 0.5f; cz = 1f
+                    }
+                    val nx = (cx * 2f - 1f) * str
+                    val ny = (cy * 2f - 1f) * str
+                    val nz = (cz * 2f - 1f).coerceAtLeast(0.05f)
                     val len = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-5f)
-                    Vec4Val(nx / len, ny / len, nz / len, 1f)
+                    rx = nx / len; ry = ny / len; rz = nz / len; rw = 1f
                 }
                 ShaderNodeType.BUMP -> {
-                    val strength = inVal("Strength", Vec4Val(node.floatParams["Strength"] ?: 0.5f)).x
-                    val h0 = inVal("Height", Vec4Val(0.5f)).x
-                    val nx = ((h0 - 0.5f) * 2f * strength).coerceIn(-0.8f, 0.8f)
-                    val ny = ((0.5f - h0) * 1.5f * strength).coerceIn(-0.8f, 0.8f)
+                    val fnStr = inFromNode[inBase + 0]
+                    val str = if (fnStr >= 0) { evalValue(fnStr, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramStrength
+                    val fnH = inFromNode[inBase + 1]
+                    val h0 = if (fnH >= 0) { evalValue(fnH, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else 0.5f
+                    val nx = ((h0 - 0.5f) * 2f * str).coerceIn(-0.8f, 0.8f)
+                    val ny = ((0.5f - h0) * 1.5f * str).coerceIn(-0.8f, 0.8f)
                     val nz = sqrt((1f - nx * nx - ny * ny).coerceAtLeast(0.1f))
-                    Vec4Val(nx, ny, nz, 1f)
+                    rx = nx; ry = ny; rz = nz; rw = 1f
                 }
-                else -> Vec4Val(0.75f, 0.75f, 0.75f, 1f)
+                else -> {
+                    rx = 0.75f; ry = 0.75f; rz = 0.75f; rw = 1f
+                }
             }
-            vecCache[nodeId to socket] = res
-            return res
+
+            ctx.vecStamp[cacheIdx] = pxStamp
+            ctx.vecX[cacheIdx] = rx
+            ctx.vecY[cacheIdx] = ry
+            ctx.vecZ[cacheIdx] = rz
+            ctx.vecW[cacheIdx] = rw
+            ctx.outX = rx; ctx.outY = ry; ctx.outZ = rz; ctx.outW = rw
         }
 
-        fun evalShader(nodeId: String, depth: Int): EvaluatedShaderSample {
-            if (depth > 20) return EvaluatedShaderSample()
-            shaderCache[nodeId]?.let { return it }
-            val node = nodesById[nodeId] ?: return EvaluatedShaderSample()
-            fun inVal(sock: String, fallback: Vec4Val): Vec4Val {
-                val l = linksByTarget[nodeId to sock]
-                return if (l != null) evalValue(l.fromNodeId, l.fromSocket, depth + 1) else fallback
-            }
-            fun inShader(sock: String): EvaluatedShaderSample? {
-                val l = linksByTarget[nodeId to sock] ?: return null
-                return evalShader(l.fromNodeId, depth + 1)
-            }
+        private fun writeDefaultShader(nodeIdx: Int, ctx: EvalContext) {
+            ctx.sBaseR[nodeIdx] = 0.72f; ctx.sBaseG[nodeIdx] = 0.72f; ctx.sBaseB[nodeIdx] = 0.72f
+            ctx.sMetallic[nodeIdx] = 0f; ctx.sRoughness[nodeIdx] = 0.5f
+            ctx.sEmR[nodeIdx] = 0f; ctx.sEmG[nodeIdx] = 0f; ctx.sEmB[nodeIdx] = 0f
+            ctx.sNormX[nodeIdx] = 0f; ctx.sNormY[nodeIdx] = 0f; ctx.sNormZ[nodeIdx] = 1f
+            ctx.sAlpha[nodeIdx] = 1f; ctx.sSpecular[nodeIdx] = 0.5f
+        }
 
-            val s = when (node.type) {
+        private fun evalShader(nodeIdx: Int, depth: Int, u: Float, v: Float, pxStamp: Int, ctx: EvalContext) {
+            if (nodeIdx < 0 || nodeIdx >= nodes.size) return
+            if (depth > 20) {
+                writeDefaultShader(nodeIdx, ctx)
+                return
+            }
+            if (ctx.shaderStamp[nodeIdx] == pxStamp) return
+
+            val node = nodes[nodeIdx]
+            val inBase = nodeIdx * MAX_INPUT_SOCKETS
+
+            when (node.type) {
                 ShaderNodeType.PRINCIPLED_PBR -> {
-                    val col = inVal("Base Color", colorArgbToVec4(node.colorParams["Base Color"] ?: 0xFFB8B8B8))
-                    val met = inVal("Metallic", Vec4Val(node.floatParams["Metallic"] ?: 0.1f)).x.coerceIn(0f, 1f)
-                    val rgh = inVal("Roughness", Vec4Val(node.floatParams["Roughness"] ?: 0.5f)).x.coerceIn(0.02f, 1f)
-                    val emi = inVal("Emission", colorArgbToVec4(node.colorParams["Emission"] ?: 0xFF000000))
-                    val alp = inVal("Alpha", Vec4Val(node.floatParams["Alpha"] ?: 1f)).x.coerceIn(0f, 1f)
-                    val norm = inVal("Normal", Vec4Val(0f, 0f, 1f, 0f))
-                    EvaluatedShaderSample(
-                        baseR = col.x, baseG = col.y, baseB = col.z,
-                        metallic = met, roughness = rgh,
-                        emissionR = emi.x, emissionG = emi.y, emissionB = emi.z,
-                        normalX = norm.x, normalY = norm.y, normalZ = norm.z,
-                        alpha = alp
-                    )
+                    val fnCol = inFromNode[inBase + 0]
+                    val colR: Float; val colG: Float; val colB: Float
+                    if (fnCol >= 0) {
+                        evalValue(fnCol, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx)
+                        colR = ctx.outX; colG = ctx.outY; colB = ctx.outZ
+                    } else {
+                        colR = node.baseColR; colG = node.baseColG; colB = node.baseColB
+                    }
+                    val fnMet = inFromNode[inBase + 1]
+                    val met = if (fnMet >= 0) { evalValue(fnMet, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramMetallic
+                    val fnRgh = inFromNode[inBase + 2]
+                    val rgh = if (fnRgh >= 0) { evalValue(fnRgh, inFromOutSlot[inBase + 2], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramRoughness
+                    val fnEm = inFromNode[inBase + 3]
+                    val emR: Float; val emG: Float; val emB: Float
+                    if (fnEm >= 0) {
+                        evalValue(fnEm, inFromOutSlot[inBase + 3], depth + 1, u, v, pxStamp, ctx)
+                        emR = ctx.outX; emG = ctx.outY; emB = ctx.outZ
+                    } else {
+                        emR = node.emR; emG = node.emG; emB = node.emB
+                    }
+                    val fnAlp = inFromNode[inBase + 4]
+                    val alp = if (fnAlp >= 0) { evalValue(fnAlp, inFromOutSlot[inBase + 4], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramAlpha
+                    val fnNorm = inFromNode[inBase + 5]
+                    val nx: Float; val ny: Float; val nz: Float
+                    if (fnNorm >= 0) {
+                        evalValue(fnNorm, inFromOutSlot[inBase + 5], depth + 1, u, v, pxStamp, ctx)
+                        nx = ctx.outX; ny = ctx.outY; nz = ctx.outZ
+                    } else {
+                        nx = 0f; ny = 0f; nz = 1f
+                    }
+                    ctx.sBaseR[nodeIdx] = colR; ctx.sBaseG[nodeIdx] = colG; ctx.sBaseB[nodeIdx] = colB
+                    ctx.sMetallic[nodeIdx] = met.coerceIn(0f, 1f)
+                    ctx.sRoughness[nodeIdx] = rgh.coerceIn(0.02f, 1f)
+                    ctx.sEmR[nodeIdx] = emR; ctx.sEmG[nodeIdx] = emG; ctx.sEmB[nodeIdx] = emB
+                    ctx.sNormX[nodeIdx] = nx; ctx.sNormY[nodeIdx] = ny; ctx.sNormZ[nodeIdx] = nz
+                    ctx.sAlpha[nodeIdx] = alp.coerceIn(0f, 1f)
+                    ctx.sSpecular[nodeIdx] = 0.5f
                 }
                 ShaderNodeType.DIFFUSE_BSDF -> {
-                    val col = inVal("Color", colorArgbToVec4(node.colorParams["Color"] ?: 0xFFB8B8B8))
-                    val rgh = inVal("Roughness", Vec4Val(node.floatParams["Roughness"] ?: 0.85f)).x.coerceIn(0.1f, 1f)
-                    val norm = inVal("Normal", Vec4Val(0f, 0f, 1f, 0f))
-                    EvaluatedShaderSample(col.x, col.y, col.z, 0f, rgh, 0f, 0f, 0f, norm.x, norm.y, norm.z, 1f, 0.25f)
+                    val fnCol = inFromNode[inBase + 0]
+                    val colR: Float; val colG: Float; val colB: Float
+                    if (fnCol >= 0) { evalValue(fnCol, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); colR = ctx.outX; colG = ctx.outY; colB = ctx.outZ }
+                    else { colR = node.colR; colG = node.colG; colB = node.colB }
+                    val fnRgh = inFromNode[inBase + 1]
+                    val rgh = if (fnRgh >= 0) { evalValue(fnRgh, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramRoughness
+                    val fnNorm = inFromNode[inBase + 2]
+                    val nx: Float; val ny: Float; val nz: Float
+                    if (fnNorm >= 0) { evalValue(fnNorm, inFromOutSlot[inBase + 2], depth + 1, u, v, pxStamp, ctx); nx = ctx.outX; ny = ctx.outY; nz = ctx.outZ }
+                    else { nx = 0f; ny = 0f; nz = 1f }
+                    ctx.sBaseR[nodeIdx] = colR; ctx.sBaseG[nodeIdx] = colG; ctx.sBaseB[nodeIdx] = colB
+                    ctx.sMetallic[nodeIdx] = 0f; ctx.sRoughness[nodeIdx] = rgh.coerceIn(0.1f, 1f)
+                    ctx.sEmR[nodeIdx] = 0f; ctx.sEmG[nodeIdx] = 0f; ctx.sEmB[nodeIdx] = 0f
+                    ctx.sNormX[nodeIdx] = nx; ctx.sNormY[nodeIdx] = ny; ctx.sNormZ[nodeIdx] = nz
+                    ctx.sAlpha[nodeIdx] = 1f; ctx.sSpecular[nodeIdx] = 0.25f
                 }
                 ShaderNodeType.GLOSSY_BSDF -> {
-                    val col = inVal("Color", colorArgbToVec4(node.colorParams["Color"] ?: 0xFFE5E7EB))
-                    val rgh = inVal("Roughness", Vec4Val(node.floatParams["Roughness"] ?: 0.1f)).x.coerceIn(0.02f, 1f)
-                    val norm = inVal("Normal", Vec4Val(0f, 0f, 1f, 0f))
-                    EvaluatedShaderSample(col.x, col.y, col.z, 0.95f, rgh, 0f, 0f, 0f, norm.x, norm.y, norm.z, 1f, 1.0f)
+                    val fnCol = inFromNode[inBase + 0]
+                    val colR: Float; val colG: Float; val colB: Float
+                    if (fnCol >= 0) { evalValue(fnCol, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); colR = ctx.outX; colG = ctx.outY; colB = ctx.outZ }
+                    else { colR = node.colR; colG = node.colG; colB = node.colB }
+                    val fnRgh = inFromNode[inBase + 1]
+                    val rgh = if (fnRgh >= 0) { evalValue(fnRgh, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramRoughness
+                    val fnNorm = inFromNode[inBase + 2]
+                    val nx: Float; val ny: Float; val nz: Float
+                    if (fnNorm >= 0) { evalValue(fnNorm, inFromOutSlot[inBase + 2], depth + 1, u, v, pxStamp, ctx); nx = ctx.outX; ny = ctx.outY; nz = ctx.outZ }
+                    else { nx = 0f; ny = 0f; nz = 1f }
+                    ctx.sBaseR[nodeIdx] = colR; ctx.sBaseG[nodeIdx] = colG; ctx.sBaseB[nodeIdx] = colB
+                    ctx.sMetallic[nodeIdx] = 0.95f; ctx.sRoughness[nodeIdx] = rgh.coerceIn(0.02f, 1f)
+                    ctx.sEmR[nodeIdx] = 0f; ctx.sEmG[nodeIdx] = 0f; ctx.sEmB[nodeIdx] = 0f
+                    ctx.sNormX[nodeIdx] = nx; ctx.sNormY[nodeIdx] = ny; ctx.sNormZ[nodeIdx] = nz
+                    ctx.sAlpha[nodeIdx] = 1f; ctx.sSpecular[nodeIdx] = 1.0f
                 }
                 ShaderNodeType.EMISSION_SHADER -> {
-                    val col = inVal("Color", colorArgbToVec4(node.colorParams["Color"] ?: 0xFF38BDF8))
-                    val str = inVal("Strength", Vec4Val(node.floatParams["Strength"] ?: 2f)).x.coerceIn(0f, 10f)
-                    EvaluatedShaderSample(col.x, col.y, col.z, 0f, 0.4f, col.x * str, col.y * str, col.z * str, 0f, 0f, 1f, 1f, 0.2f)
+                    val fnCol = inFromNode[inBase + 0]
+                    val colR: Float; val colG: Float; val colB: Float
+                    if (fnCol >= 0) { evalValue(fnCol, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); colR = ctx.outX; colG = ctx.outY; colB = ctx.outZ }
+                    else { colR = node.colR; colG = node.colG; colB = node.colB }
+                    val fnStr = inFromNode[inBase + 1]
+                    val str = (if (fnStr >= 0) { evalValue(fnStr, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramStrength).coerceIn(0f, 10f)
+                    ctx.sBaseR[nodeIdx] = colR; ctx.sBaseG[nodeIdx] = colG; ctx.sBaseB[nodeIdx] = colB
+                    ctx.sMetallic[nodeIdx] = 0f; ctx.sRoughness[nodeIdx] = 0.4f
+                    ctx.sEmR[nodeIdx] = colR * str; ctx.sEmG[nodeIdx] = colG * str; ctx.sEmB[nodeIdx] = colB * str
+                    ctx.sNormX[nodeIdx] = 0f; ctx.sNormY[nodeIdx] = 0f; ctx.sNormZ[nodeIdx] = 1f
+                    ctx.sAlpha[nodeIdx] = 1f; ctx.sSpecular[nodeIdx] = 0.2f
                 }
                 ShaderNodeType.TRANSPARENT_BSDF -> {
-                    val col = inVal("Color", colorArgbToVec4(node.colorParams["Color"] ?: 0xFFFFFFFF))
-                    val alp = inVal("Alpha", Vec4Val(node.floatParams["Alpha"] ?: 0.25f)).x.coerceIn(0f, 1f)
-                    EvaluatedShaderSample(col.x, col.y, col.z, 0f, 0.05f, 0f, 0f, 0f, 0f, 0f, 1f, alp, 0.8f)
+                    val fnCol = inFromNode[inBase + 0]
+                    val colR: Float; val colG: Float; val colB: Float
+                    if (fnCol >= 0) { evalValue(fnCol, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); colR = ctx.outX; colG = ctx.outY; colB = ctx.outZ }
+                    else { colR = node.colR; colG = node.colG; colB = node.colB }
+                    val fnAlp = inFromNode[inBase + 1]
+                    val alp = (if (fnAlp >= 0) { evalValue(fnAlp, inFromOutSlot[inBase + 1], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramAlpha).coerceIn(0f, 1f)
+                    ctx.sBaseR[nodeIdx] = colR; ctx.sBaseG[nodeIdx] = colG; ctx.sBaseB[nodeIdx] = colB
+                    ctx.sMetallic[nodeIdx] = 0f; ctx.sRoughness[nodeIdx] = 0.05f
+                    ctx.sEmR[nodeIdx] = 0f; ctx.sEmG[nodeIdx] = 0f; ctx.sEmB[nodeIdx] = 0f
+                    ctx.sNormX[nodeIdx] = 0f; ctx.sNormY[nodeIdx] = 0f; ctx.sNormZ[nodeIdx] = 1f
+                    ctx.sAlpha[nodeIdx] = alp; ctx.sSpecular[nodeIdx] = 0.8f
                 }
                 ShaderNodeType.MIX_SHADER -> {
-                    val f = inVal("Factor", Vec4Val(node.floatParams["Factor"] ?: 0.5f)).x.coerceIn(0f, 1f)
-                    val a = inShader("Shader A") ?: EvaluatedShaderSample()
-                    val b = inShader("Shader B") ?: EvaluatedShaderSample()
-                    EvaluatedShaderSample(
-                        baseR = a.baseR + (b.baseR - a.baseR) * f,
-                        baseG = a.baseG + (b.baseG - a.baseG) * f,
-                        baseB = a.baseB + (b.baseB - a.baseB) * f,
-                        metallic = a.metallic + (b.metallic - a.metallic) * f,
-                        roughness = a.roughness + (b.roughness - a.roughness) * f,
-                        emissionR = a.emissionR + (b.emissionR - a.emissionR) * f,
-                        emissionG = a.emissionG + (b.emissionG - a.emissionG) * f,
-                        emissionB = a.emissionB + (b.emissionB - a.emissionB) * f,
-                        normalX = a.normalX + (b.normalX - a.normalX) * f,
-                        normalY = a.normalY + (b.normalY - a.normalY) * f,
-                        normalZ = a.normalZ + (b.normalZ - a.normalZ) * f,
-                        alpha = a.alpha + (b.alpha - a.alpha) * f,
-                        specular = a.specular + (b.specular - a.specular) * f
-                    )
+                    val fnFac = inFromNode[inBase + 0]
+                    val f = (if (fnFac >= 0) { evalValue(fnFac, inFromOutSlot[inBase + 0], depth + 1, u, v, pxStamp, ctx); ctx.outX } else node.paramFactor).coerceIn(0f, 1f)
+                    val fnA = inFromNode[inBase + 1]
+                    val aBr: Float; val aBg: Float; val aBb: Float; val aMet: Float; val aRgh: Float
+                    val aEr: Float; val aEg: Float; val aEb: Float; val aNx: Float; val aNy: Float; val aNz: Float
+                    val aAlp: Float; val aSpec: Float
+                    if (fnA >= 0) {
+                        evalShader(fnA, depth + 1, u, v, pxStamp, ctx)
+                        aBr = ctx.sBaseR[fnA]; aBg = ctx.sBaseG[fnA]; aBb = ctx.sBaseB[fnA]
+                        aMet = ctx.sMetallic[fnA]; aRgh = ctx.sRoughness[fnA]
+                        aEr = ctx.sEmR[fnA]; aEg = ctx.sEmG[fnA]; aEb = ctx.sEmB[fnA]
+                        aNx = ctx.sNormX[fnA]; aNy = ctx.sNormY[fnA]; aNz = ctx.sNormZ[fnA]
+                        aAlp = ctx.sAlpha[fnA]; aSpec = ctx.sSpecular[fnA]
+                    } else {
+                        aBr = 0.72f; aBg = 0.72f; aBb = 0.72f; aMet = 0f; aRgh = 0.5f
+                        aEr = 0f; aEg = 0f; aEb = 0f; aNx = 0f; aNy = 0f; aNz = 1f
+                        aAlp = 1f; aSpec = 0.5f
+                    }
+                    val fnB = inFromNode[inBase + 2]
+                    val bBr: Float; val bBg: Float; val bBb: Float; val bMet: Float; val bRgh: Float
+                    val bEr: Float; val bEg: Float; val bEb: Float; val bNx: Float; val bNy: Float; val bNz: Float
+                    val bAlp: Float; val bSpec: Float
+                    if (fnB >= 0) {
+                        evalShader(fnB, depth + 1, u, v, pxStamp, ctx)
+                        bBr = ctx.sBaseR[fnB]; bBg = ctx.sBaseG[fnB]; bBb = ctx.sBaseB[fnB]
+                        bMet = ctx.sMetallic[fnB]; bRgh = ctx.sRoughness[fnB]
+                        bEr = ctx.sEmR[fnB]; bEg = ctx.sEmG[fnB]; bEb = ctx.sEmB[fnB]
+                        bNx = ctx.sNormX[fnB]; bNy = ctx.sNormY[fnB]; bNz = ctx.sNormZ[fnB]
+                        bAlp = ctx.sAlpha[fnB]; bSpec = ctx.sSpecular[fnB]
+                    } else {
+                        bBr = 0.72f; bBg = 0.72f; bBb = 0.72f; bMet = 0f; bRgh = 0.5f
+                        bEr = 0f; bEg = 0f; bEb = 0f; bNx = 0f; bNy = 0f; bNz = 1f
+                        bAlp = 1f; bSpec = 0.5f
+                    }
+                    ctx.sBaseR[nodeIdx] = aBr + (bBr - aBr) * f
+                    ctx.sBaseG[nodeIdx] = aBg + (bBg - aBg) * f
+                    ctx.sBaseB[nodeIdx] = aBb + (bBb - aBb) * f
+                    ctx.sMetallic[nodeIdx] = aMet + (bMet - aMet) * f
+                    ctx.sRoughness[nodeIdx] = aRgh + (bRgh - aRgh) * f
+                    ctx.sEmR[nodeIdx] = aEr + (bEr - aEr) * f
+                    ctx.sEmG[nodeIdx] = aEg + (bEg - aEg) * f
+                    ctx.sEmB[nodeIdx] = aEb + (bEb - aEb) * f
+                    ctx.sNormX[nodeIdx] = aNx + (bNx - aNx) * f
+                    ctx.sNormY[nodeIdx] = aNy + (bNy - aNy) * f
+                    ctx.sNormZ[nodeIdx] = aNz + (bNz - aNz) * f
+                    ctx.sAlpha[nodeIdx] = aAlp + (bAlp - aAlp) * f
+                    ctx.sSpecular[nodeIdx] = aSpec + (bSpec - aSpec) * f
                 }
                 ShaderNodeType.ADD_SHADER -> {
-                    val a = inShader("Shader A") ?: EvaluatedShaderSample()
-                    val b = inShader("Shader B") ?: EvaluatedShaderSample()
-                    EvaluatedShaderSample(
-                        baseR = (a.baseR + b.baseR).coerceIn(0f, 1f),
-                        baseG = (a.baseG + b.baseG).coerceIn(0f, 1f),
-                        baseB = (a.baseB + b.baseB).coerceIn(0f, 1f),
-                        metallic = maxOf(a.metallic, b.metallic),
-                        roughness = (a.roughness + b.roughness) * 0.5f,
-                        emissionR = (a.emissionR + b.emissionR),
-                        emissionG = (a.emissionG + b.emissionG),
-                        emissionB = (a.emissionB + b.emissionB),
-                        normalX = a.normalX, normalY = a.normalY, normalZ = a.normalZ,
-                        alpha = maxOf(a.alpha, b.alpha),
-                        specular = (a.specular + b.specular).coerceIn(0f, 1f)
-                    )
+                    val fnA = inFromNode[inBase + 0]
+                    val aBr: Float; val aBg: Float; val aBb: Float; val aMet: Float; val aRgh: Float
+                    val aEr: Float; val aEg: Float; val aEb: Float; val aNx: Float; val aNy: Float; val aNz: Float
+                    val aAlp: Float; val aSpec: Float
+                    if (fnA >= 0) {
+                        evalShader(fnA, depth + 1, u, v, pxStamp, ctx)
+                        aBr = ctx.sBaseR[fnA]; aBg = ctx.sBaseG[fnA]; aBb = ctx.sBaseB[fnA]
+                        aMet = ctx.sMetallic[fnA]; aRgh = ctx.sRoughness[fnA]
+                        aEr = ctx.sEmR[fnA]; aEg = ctx.sEmG[fnA]; aEb = ctx.sEmB[fnA]
+                        aNx = ctx.sNormX[fnA]; aNy = ctx.sNormY[fnA]; aNz = ctx.sNormZ[fnA]
+                        aAlp = ctx.sAlpha[fnA]; aSpec = ctx.sSpecular[fnA]
+                    } else {
+                        aBr = 0.72f; aBg = 0.72f; aBb = 0.72f; aMet = 0f; aRgh = 0.5f
+                        aEr = 0f; aEg = 0f; aEb = 0f; aNx = 0f; aNy = 0f; aNz = 1f
+                        aAlp = 1f; aSpec = 0.5f
+                    }
+                    val fnB = inFromNode[inBase + 1]
+                    val bBr: Float; val bBg: Float; val bBb: Float; val bMet: Float; val bRgh: Float
+                    val bEr: Float; val bEg: Float; val bEb: Float
+                    val bAlp: Float; val bSpec: Float
+                    if (fnB >= 0) {
+                        evalShader(fnB, depth + 1, u, v, pxStamp, ctx)
+                        bBr = ctx.sBaseR[fnB]; bBg = ctx.sBaseG[fnB]; bBb = ctx.sBaseB[fnB]
+                        bMet = ctx.sMetallic[fnB]; bRgh = ctx.sRoughness[fnB]
+                        bEr = ctx.sEmR[fnB]; bEg = ctx.sEmG[fnB]; bEb = ctx.sEmB[fnB]
+                        bAlp = ctx.sAlpha[fnB]; bSpec = ctx.sSpecular[fnB]
+                    } else {
+                        bBr = 0.72f; bBg = 0.72f; bBb = 0.72f; bMet = 0f; bRgh = 0.5f
+                        bEr = 0f; bEg = 0f; bEb = 0f
+                        bAlp = 1f; bSpec = 0.5f
+                    }
+                    ctx.sBaseR[nodeIdx] = (aBr + bBr).coerceIn(0f, 1f)
+                    ctx.sBaseG[nodeIdx] = (aBg + bBg).coerceIn(0f, 1f)
+                    ctx.sBaseB[nodeIdx] = (aBb + bBb).coerceIn(0f, 1f)
+                    ctx.sMetallic[nodeIdx] = maxOf(aMet, bMet)
+                    ctx.sRoughness[nodeIdx] = (aRgh + bRgh) * 0.5f
+                    ctx.sEmR[nodeIdx] = aEr + bEr
+                    ctx.sEmG[nodeIdx] = aEg + bEg
+                    ctx.sEmB[nodeIdx] = aEb + bEb
+                    ctx.sNormX[nodeIdx] = aNx; ctx.sNormY[nodeIdx] = aNy; ctx.sNormZ[nodeIdx] = aNz
+                    ctx.sAlpha[nodeIdx] = maxOf(aAlp, bAlp)
+                    ctx.sSpecular[nodeIdx] = (aSpec + bSpec).coerceIn(0f, 1f)
                 }
-                else -> EvaluatedShaderSample()
+                else -> writeDefaultShader(nodeIdx, ctx)
             }
-            shaderCache[nodeId] = s
-            return s
+            ctx.shaderStamp[nodeIdx] = pxStamp
+        }
+    }
+
+    private fun inputSocketSlot(type: ShaderNodeType, socketName: String): Int = when (type) {
+        ShaderNodeType.PRINCIPLED_PBR -> when (socketName) {
+            "Base Color" -> 0; "Metallic" -> 1; "Roughness" -> 2; "Emission" -> 3; "Alpha" -> 4; "Normal" -> 5; else -> -1
+        }
+        ShaderNodeType.DIFFUSE_BSDF, ShaderNodeType.GLOSSY_BSDF -> when (socketName) {
+            "Color" -> 0; "Roughness" -> 1; "Normal" -> 2; else -> -1
+        }
+        ShaderNodeType.EMISSION_SHADER -> when (socketName) { "Color" -> 0; "Strength" -> 1; else -> -1 }
+        ShaderNodeType.TRANSPARENT_BSDF -> when (socketName) { "Color" -> 0; "Alpha" -> 1; else -> -1 }
+        ShaderNodeType.MIX_SHADER -> when (socketName) { "Factor" -> 0; "Shader A" -> 1; "Shader B" -> 2; else -> -1 }
+        ShaderNodeType.ADD_SHADER -> when (socketName) { "Shader A" -> 0; "Shader B" -> 1; else -> -1 }
+        ShaderNodeType.IMAGE_TEXTURE, ShaderNodeType.MAPPING, ShaderNodeType.GRADIENT_TEXTURE -> if (socketName == "Vector") 0 else -1
+        ShaderNodeType.NOISE_TEXTURE, ShaderNodeType.VORONOI_TEXTURE -> when (socketName) { "Vector" -> 0; "Scale" -> 1; else -> -1 }
+        ShaderNodeType.CHECKER_TEXTURE -> when (socketName) { "Vector" -> 0; "Scale" -> 1; "Color1" -> 2; "Color2" -> 3; else -> -1 }
+        ShaderNodeType.FRESNEL -> if (socketName == "IOR") 0 else -1
+        ShaderNodeType.COLOR_RAMP -> if (socketName == "Fac") 0 else -1
+        ShaderNodeType.MATH, ShaderNodeType.VECTOR_MATH -> when (socketName) { "A" -> 0; "B" -> 1; else -> -1 }
+        ShaderNodeType.SEPARATE_COLOR -> if (socketName == "Color") 0 else -1
+        ShaderNodeType.COMBINE_COLOR -> when (socketName) { "Red" -> 0; "Green" -> 1; "Blue" -> 2; else -> -1 }
+        ShaderNodeType.NORMAL_MAP -> when (socketName) { "Strength" -> 0; "Color" -> 1; else -> -1 }
+        ShaderNodeType.BUMP -> when (socketName) { "Strength" -> 0; "Height" -> 1; else -> -1 }
+        ShaderNodeType.UV_COORDS, ShaderNodeType.GENERATED_COORDS, ShaderNodeType.RGB_COLOR, ShaderNodeType.VALUE_SCALAR -> -1
+    }
+
+    private fun outputSocketSlot(type: ShaderNodeType, socketName: String): Int = when (type) {
+        ShaderNodeType.IMAGE_TEXTURE -> if (socketName == "Alpha") 1 else 0
+        ShaderNodeType.NOISE_TEXTURE, ShaderNodeType.VORONOI_TEXTURE -> if (socketName == "Color") 1 else 0
+        ShaderNodeType.CHECKER_TEXTURE -> if (socketName == "Fac") 1 else 0
+        ShaderNodeType.SEPARATE_COLOR -> when (socketName) { "Red" -> 0; "Green" -> 1; else -> 2 }
+        else -> 0
+    }
+
+    fun prepareGraph(
+        graph: ShaderNodeGraph,
+        texturesById: Map<String, TextureAsset>
+    ): PreparedShaderGraph {
+        val count = graph.nodes.size
+        val idToIndex = HashMap<String, Int>(count * 2)
+        val prepared = Array(count) { i ->
+            val n = graph.nodes[i]
+            idToIndex[n.id] = i
+            val colFallback = when (n.type) {
+                ShaderNodeType.EMISSION_SHADER -> 0xFF38BDF8L
+                ShaderNodeType.TRANSPARENT_BSDF -> 0xFFFFFFFFL
+                ShaderNodeType.GLOSSY_BSDF -> 0xFFE5E7EBL
+                ShaderNodeType.DIFFUSE_BSDF -> 0xFFB8B8B8L
+                else -> 0xFF38BDF8L
+            }
+            val colV = colorArgbToVec4(n.colorParams["Color"] ?: colFallback)
+            val baseColV = colorArgbToVec4(n.colorParams["Base Color"] ?: 0xFFB8B8B8L)
+            val emV = colorArgbToVec4(n.colorParams["Emission"] ?: 0xFF000000L)
+            val c1V = colorArgbToVec4(n.colorParams["Color1"] ?: 0xFF1E293BL)
+            val c2V = colorArgbToVec4(n.colorParams["Color2"] ?: 0xFFE2E8F0L)
+            val rad = Math.toRadians((n.floatParams["RotDeg"] ?: 0f).toDouble())
+            val sortedStops = if (n.type == ShaderNodeType.COLOR_RAMP && n.rampStops.isNotEmpty()) {
+                n.rampStops.sortedBy { it.position }
+            } else emptyList()
+            val stopCount = sortedStops.size
+            val rampPos = FloatArray(stopCount)
+            val rampR = FloatArray(stopCount)
+            val rampG = FloatArray(stopCount)
+            val rampB = FloatArray(stopCount)
+            val rampA = FloatArray(stopCount)
+            for (si in 0 until stopCount) {
+                val st = sortedStops[si]
+                val cv = colorArgbToVec4(st.colorArgb)
+                rampPos[si] = st.position
+                rampR[si] = cv.x; rampG[si] = cv.y; rampB[si] = cv.z; rampA[si] = cv.w
+            }
+            PreparedNode(
+                type = n.type,
+                scaleX = n.floatParams["ScaleX"] ?: 1f,
+                scaleY = n.floatParams["ScaleY"] ?: 1f,
+                offsetX = n.floatParams["OffsetX"] ?: 0f,
+                offsetY = n.floatParams["OffsetY"] ?: 0f,
+                cosR = cos(rad).toFloat(),
+                sinR = sin(rad).toFloat(),
+                paramScale = n.floatParams["Scale"] ?: if (n.type == ShaderNodeType.CHECKER_TEXTURE) 8f else 6f,
+                paramIor = n.floatParams["IOR"] ?: 1.45f,
+                paramMetallic = n.floatParams["Metallic"] ?: 0.1f,
+                paramRoughness = n.floatParams["Roughness"] ?: when (n.type) {
+                    ShaderNodeType.DIFFUSE_BSDF -> 0.85f
+                    ShaderNodeType.GLOSSY_BSDF -> 0.1f
+                    else -> 0.5f
+                },
+                paramAlpha = n.floatParams["Alpha"] ?: if (n.type == ShaderNodeType.TRANSPARENT_BSDF) 0.25f else 1f,
+                paramStrength = n.floatParams["Strength"] ?: when (n.type) {
+                    ShaderNodeType.EMISSION_SHADER -> 2f
+                    ShaderNodeType.NORMAL_MAP -> 1f
+                    else -> 0.5f
+                },
+                paramFactor = n.floatParams["Factor"] ?: 0.5f,
+                paramValue = n.floatParams["Value"] ?: 0.5f,
+                paramA = n.floatParams["A"] ?: 0.5f,
+                paramB = n.floatParams["B"] ?: 0.5f,
+                vecScale = n.floatParams["Scale"] ?: 1f,
+                mathOp = runCatching { ShaderMathOp.valueOf(n.stringParams["op"] ?: "MULTIPLY") }.getOrDefault(ShaderMathOp.MULTIPLY),
+                vecOp = runCatching { ShaderVectorOp.valueOf(n.stringParams["op"] ?: "ADD") }.getOrDefault(ShaderVectorOp.ADD),
+                gradIsRadial = (n.stringParams["mode"] ?: "LINEAR") == "RADIAL",
+                resolvedTex = if (n.type == ShaderNodeType.IMAGE_TEXTURE) n.stringParams["textureId"]?.let { texturesById[it] } else null,
+                colR = colV.x, colG = colV.y, colB = colV.z, colA = colV.w,
+                baseColR = baseColV.x, baseColG = baseColV.y, baseColB = baseColV.z, baseColA = baseColV.w,
+                emR = emV.x, emG = emV.y, emB = emV.z, emA = emV.w,
+                c1R = c1V.x, c1G = c1V.y, c1B = c1V.z, c1A = c1V.w,
+                c2R = c2V.x, c2G = c2V.y, c2B = c2V.z, c2A = c2V.w,
+                rampPos = rampPos, rampR = rampR, rampG = rampG, rampB = rampB, rampA = rampA
+            )
         }
 
-        return evalShader(rootNode.id, 0)
+        val inFromNode = IntArray(count * MAX_INPUT_SOCKETS) { -1 }
+        val inFromOutSlot = IntArray(count * MAX_INPUT_SOCKETS)
+        for (l in graph.links) {
+            val toIdx = idToIndex[l.toNodeId] ?: continue
+            val fromIdx = idToIndex[l.fromNodeId] ?: continue
+            val slot = inputSocketSlot(prepared[toIdx].type, l.toSocket)
+            if (slot in 0 until MAX_INPUT_SOCKETS) {
+                val flat = toIdx * MAX_INPUT_SOCKETS + slot
+                inFromNode[flat] = fromIdx
+                inFromOutSlot[flat] = outputSocketSlot(prepared[fromIdx].type, l.fromSocket)
+            }
+        }
+
+        val rootIdx = graph.outputNodeId?.let { idToIndex[it] }
+            ?: graph.nodes.indexOfFirst {
+                it.isOutputRoot ||
+                    it.type == ShaderNodeType.PRINCIPLED_PBR ||
+                    it.type == ShaderNodeType.MIX_SHADER ||
+                    it.type == ShaderNodeType.ADD_SHADER ||
+                    it.type == ShaderNodeType.DIFFUSE_BSDF ||
+                    it.type == ShaderNodeType.GLOSSY_BSDF ||
+                    it.type == ShaderNodeType.EMISSION_SHADER
+            }
+        return PreparedShaderGraph(prepared, inFromNode, inFromOutSlot, rootIdx)
     }
+
+    fun evaluatePixel(
+        graph: ShaderNodeGraph,
+        texturesById: Map<String, TextureAsset>,
+        u: Float,
+        v: Float
+    ): EvaluatedShaderSample = prepareGraph(graph, texturesById).evaluatePixel(u, v)
 
     /**
      * Compiles a ShaderNodeGraph into physical TextureAssets (BaseColor, Normal, Roughness, Metallic)
@@ -700,21 +1304,25 @@ object ShaderNodeEngine {
         val normPx = IntArray(n)
         val roughPx = IntArray(n)
         val metalPx = IntArray(n)
+        val prepared = prepareGraph(graph, texturesById)
+        val ctx = prepared.createContext()
+        val invRes = 1f / resolution
         for (y in 0 until resolution) {
-            val v = (y + 0.5f) / resolution
+            val v = (y + 0.5f) * invRes
+            val rowOff = y * resolution
             for (x in 0 until resolution) {
-                val u = (x + 0.5f) / resolution
-                val s = evaluatePixel(graph, texturesById, u, v)
-                val idx = y * resolution + x
-                basePx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(s.baseR, s.baseG, s.baseB, s.alpha)
+                val u = (x + 0.5f) * invRes
+                prepared.evaluateInto(u, v, ctx)
+                val idx = rowOff + x
+                basePx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(ctx.resBaseR, ctx.resBaseG, ctx.resBaseB, ctx.resAlpha)
                 normPx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(
-                    s.normalX * 0.5f + 0.5f,
-                    s.normalY * 0.5f + 0.5f,
-                    s.normalZ * 0.5f + 0.5f,
+                    ctx.resNormX * 0.5f + 0.5f,
+                    ctx.resNormY * 0.5f + 0.5f,
+                    ctx.resNormZ * 0.5f + 0.5f,
                     1f
                 )
-                roughPx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(s.roughness, s.roughness, s.roughness, 1f)
-                metalPx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(s.metallic, s.metallic, s.metallic, 1f)
+                roughPx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(ctx.resRoughness, ctx.resRoughness, ctx.resRoughness, 1f)
+                metalPx[idx] = MaterialPresetsAndWorkflows.argbFromFloats(ctx.resMetallic, ctx.resMetallic, ctx.resMetallic, 1f)
             }
         }
         fun wrap(ch: TextureMapChannel, px: IntArray) = TextureAsset(
@@ -738,78 +1346,126 @@ object ShaderNodeEngine {
 
     /**
      * Renders a compact live PBR Material Sphere swatch (ARGB IntArray) for UI preview cards.
+     * Uses a bounded LRU cache keyed on material properties + referenced texture revisions.
      */
     fun renderMaterialPreviewSphere(
         mat: MaterialSlot3D,
         texturesById: Map<String, TextureAsset>,
         size: Int = 80
     ): IntArray {
-        val out = IntArray(size * size)
+        val referencedIds = HashSet<String>(8)
+        mat.textureBindings.values.forEach { referencedIds += it.textureId }
         val useGraph = mat.useShaderGraph && mat.shaderGraph != null
+        if (useGraph) {
+            mat.shaderGraph!!.nodes.forEach { n ->
+                if (n.type == ShaderNodeType.IMAGE_TEXTURE) {
+                    n.stringParams["textureId"]?.let { referencedIds += it }
+                }
+            }
+        }
+        val revPairs = if (referencedIds.isEmpty()) {
+            emptyList()
+        } else {
+            referencedIds.sorted().map { id -> id to (texturesById[id]?.revision ?: -1L) }
+        }
+        val cacheKey = PreviewCacheKey(mat, revPairs, size)
+        synchronized(previewCacheLock) {
+            previewCache[cacheKey]?.let { return it.copyOf() }
+        }
+
+        val out = IntArray(size * size)
+        val preparedGraph = if (useGraph) prepareGraph(mat.shaderGraph!!, texturesById) else null
+        val graphCtx = preparedGraph?.createContext()
         val baseTex = mat.textureIdFor(TextureMapChannel.BASE_COLOR)?.let { texturesById[it] }
         val roughTex = mat.textureIdFor(TextureMapChannel.ROUGHNESS)?.let { texturesById[it] }
         val metalTex = mat.textureIdFor(TextureMapChannel.METALLIC)?.let { texturesById[it] }
+        val emVec = colorArgbToVec4(mat.emissionArgb)
+        val fallbackBc = mat.baseColorArgb.toInt()
+        val fallbackBaseR = ((fallbackBc ushr 16) and 0xFF) / 255f
+        val fallbackBaseG = ((fallbackBc ushr 8) and 0xFF) / 255f
+        val fallbackBaseB = (fallbackBc and 0xFF) / 255f
+        val fallbackEmR = emVec.x * mat.emissionStrength
+        val fallbackEmG = emVec.y * mat.emissionStrength
+        val fallbackEmB = emVec.z * mat.emissionStrength
 
         val lx = 0.52f; val ly = -0.62f; val lz = 0.58f
         val lLen = sqrt(lx * lx + ly * ly + lz * lz)
         val lnx = lx / lLen; val lny = ly / lLen; val lnz = lz / lLen
+        val hx = lnx; val hy = lny; val hz = (lnz + 1f)
+        val hLen = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-5f)
+        val hnx = hx / hLen; val hny = hy / hLen; val hnz = hz / hLen
+        val invTwoPi = 1f / (2f * PI.toFloat())
+        val invPi = 1f / PI.toFloat()
+        val invSize = 1f / size
 
         for (py in 0 until size) {
-            val nyS = (py + 0.5f) / size * 2f - 1f
+            val nyS = (py + 0.5f) * invSize * 2f - 1f
+            val rowOff = py * size
             for (px in 0 until size) {
-                val nxS = (px + 0.5f) / size * 2f - 1f
+                val nxS = (px + 0.5f) * invSize * 2f - 1f
                 val r2 = nxS * nxS + nyS * nyS
                 if (r2 > 0.94f) {
                     val checker = ((px / 8 + py / 8) and 1) == 0
-                    out[py * size + px] = if (checker) 0xFF262626.toInt() else 0xFF333333.toInt()
+                    out[rowOff + px] = if (checker) 0xFF262626.toInt() else 0xFF333333.toInt()
                     continue
                 }
                 val nzS = sqrt((1f - r2).coerceAtLeast(0.001f))
-                val u = 0.5f + atan2(nxS, nzS) / (2f * PI.toFloat())
-                val v = 0.5f - asin(nyS.coerceIn(-1f, 1f)) / PI.toFloat()
+                val u = 0.5f + atan2(nxS, nzS) * invTwoPi
+                val v = 0.5f - asin(nyS.coerceIn(-1f, 1f)) * invPi
 
-                val sample = if (useGraph) {
-                    evaluatePixel(mat.shaderGraph!!, texturesById, u, v)
+                val sBaseR: Float
+                val sBaseG: Float
+                val sBaseB: Float
+                val sMet: Float
+                val sRgh: Float
+                val sEmR: Float
+                val sEmG: Float
+                val sEmB: Float
+                if (preparedGraph != null && graphCtx != null) {
+                    preparedGraph.evaluateInto(u, v, graphCtx)
+                    sBaseR = graphCtx.resBaseR; sBaseG = graphCtx.resBaseG; sBaseB = graphCtx.resBaseB
+                    sMet = graphCtx.resMetallic; sRgh = graphCtx.resRoughness
+                    sEmR = graphCtx.resEmR; sEmG = graphCtx.resEmG; sEmB = graphCtx.resEmB
                 } else {
-                    val bc = if (baseTex != null) MaterialPresetsAndWorkflows.sampleBilinear(baseTex, u, v) else mat.baseColorArgb.toInt()
-                    val rgh = if (roughTex != null) ((MaterialPresetsAndWorkflows.sampleBilinear(roughTex, u, v) ushr 16) and 0xFF) / 255f else mat.roughness
-                    val met = if (metalTex != null) ((MaterialPresetsAndWorkflows.sampleBilinear(metalTex, u, v) ushr 16) and 0xFF) / 255f else mat.metallic
-                    val em = colorArgbToVec4(mat.emissionArgb)
-                    EvaluatedShaderSample(
-                        baseR = ((bc ushr 16) and 0xFF) / 255f,
-                        baseG = ((bc ushr 8) and 0xFF) / 255f,
-                        baseB = (bc and 0xFF) / 255f,
-                        metallic = met,
-                        roughness = rgh,
-                        emissionR = em.x * mat.emissionStrength,
-                        emissionG = em.y * mat.emissionStrength,
-                        emissionB = em.z * mat.emissionStrength,
-                        alpha = mat.alpha
-                    )
+                    if (baseTex != null) {
+                        val bc = MaterialPresetsAndWorkflows.sampleBilinear(baseTex, u, v)
+                        sBaseR = ((bc ushr 16) and 0xFF) / 255f
+                        sBaseG = ((bc ushr 8) and 0xFF) / 255f
+                        sBaseB = (bc and 0xFF) / 255f
+                    } else {
+                        sBaseR = fallbackBaseR; sBaseG = fallbackBaseG; sBaseB = fallbackBaseB
+                    }
+                    sRgh = if (roughTex != null) ((MaterialPresetsAndWorkflows.sampleBilinear(roughTex, u, v) ushr 16) and 0xFF) / 255f else mat.roughness
+                    sMet = if (metalTex != null) ((MaterialPresetsAndWorkflows.sampleBilinear(metalTex, u, v) ushr 16) and 0xFF) / 255f else mat.metallic
+                    sEmR = fallbackEmR; sEmG = fallbackEmG; sEmB = fallbackEmB
                 }
 
                 val ndotl = maxOf(0f, nxS * lnx + nyS * lny + nzS * lnz)
-                val hx = lnx; val hy = lny; val hz = (lnz + 1f)
-                val hLen = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-5f)
-                val ndoth = maxOf(0f, (nxS * hx + nyS * hy + nzS * hz) / hLen)
-                val specPow = (1f - sample.roughness.coerceIn(0.03f, 0.98f)).let { 4f + it * it * 140f }
-                val fresnel = 0.04f + (1f - 0.04f) * (1f - nzS).pow(4)
-                val spec = ndoth.pow(specPow) * (fresnel + sample.metallic * 0.85f) * 1.4f
+                val ndoth = maxOf(0f, nxS * hnx + nyS * hny + nzS * hnz)
+                val specPow = (1f - sRgh.coerceIn(0.03f, 0.98f)).let { 4f + it * it * 140f }
+                val omz = 1f - nzS
+                val omz4 = omz * omz * omz * omz
+                val fresnel = 0.04f + (1f - 0.04f) * omz4
+                val spec = ndoth.pow(specPow) * (fresnel + sMet * 0.85f) * 1.4f
                 val coatSpec = if (mat.clearcoat > 0.01f) ndoth.pow(180f) * mat.clearcoat * 1.1f else 0f
 
-                val diffWeight = (1f - sample.metallic) * (1f - mat.transmission * 0.7f)
-                val litR = sample.baseR * (0.18f + ndotl * 0.85f) * diffWeight +
-                    (sample.baseR * sample.metallic + (1f - sample.metallic)) * spec + coatSpec + sample.emissionR
-                val litG = sample.baseG * (0.18f + ndotl * 0.85f) * diffWeight +
-                    (sample.baseG * sample.metallic + (1f - sample.metallic)) * spec + coatSpec + sample.emissionG
-                val litB = sample.baseB * (0.18f + ndotl * 0.85f) * diffWeight +
-                    (sample.baseB * sample.metallic + (1f - sample.metallic)) * spec + coatSpec + sample.emissionB
+                val diffWeight = (1f - sMet) * (1f - mat.transmission * 0.7f)
+                val diffTerm = (0.18f + ndotl * 0.85f) * diffWeight
+                val specMix = (1f - sMet)
+                val litR = sBaseR * diffTerm + (sBaseR * sMet + specMix) * spec + coatSpec + sEmR
+                val litG = sBaseG * diffTerm + (sBaseG * sMet + specMix) * spec + coatSpec + sEmG
+                val litB = sBaseB * diffTerm + (sBaseB * sMet + specMix) * spec + coatSpec + sEmB
 
-                val toneR = litR / (1f + litR)
-                val toneG = litG / (1f + litG)
-                val toneB = litB / (1f + litB)
-                out[py * size + px] = MaterialPresetsAndWorkflows.argbFromFloats(toneR, toneG, toneB, 1f)
+                out[rowOff + px] = MaterialPresetsAndWorkflows.argbFromFloats(
+                    litR / (1f + litR),
+                    litG / (1f + litG),
+                    litB / (1f + litB),
+                    1f
+                )
             }
+        }
+        synchronized(previewCacheLock) {
+            previewCache[cacheKey] = out.copyOf()
         }
         return out
     }

@@ -32,6 +32,7 @@ import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -142,7 +143,7 @@ internal fun LeftProceduralCreatePage3D(
             StudioSegmentedTab("Linear", !arrayRadial, { arrayRadial = false }, Modifier.weight(1f))
             StudioSegmentedTab("Radial", arrayRadial, { arrayRadial = true }, Modifier.weight(1f))
         }
-        Text("Count: $arrayCount · Offset: ${String.format("%.1fm", arraySpacing)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+        Text("Count: $arrayCount · Offset: ${String.format(Locale.US, "%.1fm", arraySpacing)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = arrayCount.toFloat(), onValueChange = { arrayCount = it.toInt() }, valueRange = 2f..12f)
         Slider(value = arraySpacing, onValueChange = { arraySpacing = it }, valueRange = 0.5f..5.0f)
 
@@ -220,14 +221,14 @@ internal fun LeftCurveSplinePage3D(
             modifier = Modifier.fillMaxWidth()
         )
 
-        Text("Bevel Radius: ${String.format("%.2fm", curveData.bevelRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Bevel Radius: ${String.format(Locale.US, "%.2fm", curveData.bevelRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(
             value = curveData.bevelRadius.coerceIn(0f, 0.5f),
             onValueChange = { r -> viewModel.updateSelectedCurve3D("Curve Bevel") { it.copy(bevelRadius = r) } },
             valueRange = 0f..0.5f
         )
 
-        Text("Extrude Depth: ${String.format("%.2fm", curveData.extrudeDepth)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Extrude Depth: ${String.format(Locale.US, "%.2fm", curveData.extrudeDepth)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(
             value = curveData.extrudeDepth.coerceIn(0f, 1.5f),
             onValueChange = { d -> viewModel.updateSelectedCurve3D("Curve Extrude") { it.copy(extrudeDepth = d) } },
@@ -301,7 +302,7 @@ internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
             }
         }
 
-        Text("Height Scale: ${String.format("%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Height Scale: ${String.format(Locale.US, "%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
 
         StudioSegmentedTab(
@@ -374,7 +375,7 @@ internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
             }
         }
 
-        Text("Scale: ${String.format("%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Scale: ${String.format(Locale.US, "%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
 
         StudioSegmentedTab(
@@ -407,7 +408,7 @@ internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Foliage & Trees")
-        Text("Height: ${String.format("%.1fm", treeHeight)} · Branches: $branches", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+        Text("Height: ${String.format(Locale.US, "%.1fm", treeHeight)} · Branches: $branches", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = treeHeight, onValueChange = { treeHeight = it }, valueRange = 2.0f..10.0f)
         Slider(value = branches.toFloat(), onValueChange = { branches = it.toInt() }, valueRange = 2f..8f)
         PanelActionButton3D(
@@ -425,7 +426,7 @@ internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
             onClick = { viewModel.addProceduralRock3D(radius = 1.0f) },
             modifier = Modifier.fillMaxWidth().testTag("env_add_rock")
         )
-        Text("Terrain Grid: ${terrainRes}×${terrainRes} · Relief: ${String.format("%.1fm", terrainAmp)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+        Text("Terrain Grid: ${terrainRes}×${terrainRes} · Relief: ${String.format(Locale.US, "%.1fm", terrainAmp)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = terrainRes.toFloat(), onValueChange = { terrainRes = it.toInt() }, valueRange = 8f..36f)
         Slider(value = terrainAmp, onValueChange = { terrainAmp = it }, valueRange = 0.2f..5.0f)
         PanelActionButton3D(

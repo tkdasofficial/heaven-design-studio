@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -37,6 +39,7 @@ fun UnsavedChangesDialog(
         confirmButton = {
             Button(
                 onClick = onSaveAndLeave,
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_save_and_leave_button")
             ) {
                 Text("Save & Leave")
@@ -46,6 +49,7 @@ fun UnsavedChangesDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onLeaveWithoutSaving,
+                    shape = CircleShape,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_discard_button")
                 ) {
@@ -53,6 +57,7 @@ fun UnsavedChangesDialog(
                 }
                 OutlinedButton(
                     onClick = onCancel,
+                    shape = CircleShape,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_cancel_button")
                 ) {
                     Text("Cancel")
@@ -78,6 +83,7 @@ fun ConfirmationDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
+                shape = CircleShape,
                 colors = if (isDestructive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 else ButtonDefaults.buttonColors(),
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("confirm_dialog_button")
@@ -88,6 +94,7 @@ fun ConfirmationDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("cancel_dialog_button")
             ) {
                 Text("Cancel")
@@ -127,6 +134,7 @@ fun NameInputDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(text) },
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("name_dialog_confirm")
             ) {
                 Text(confirmLabel)
@@ -135,6 +143,7 @@ fun NameInputDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {
                 Text("Cancel")
@@ -168,12 +177,12 @@ fun ProjectDetailsDialog(
                 DetailRow("Last Modified", formatExactTimestamp(project.metadata.modifiedAt))
                 DetailRow("Last Opened", formatExactTimestamp(project.metadata.lastOpenedAt))
                 if (project.metadata.estimatedBytes > 0) {
-                    DetailRow("Local Size", "${(project.metadata.estimatedBytes / 1024f).let { String.format("%.1f KB", it) }}")
+                    DetailRow("Local Size", "${(project.metadata.estimatedBytes / 1024f).let { String.format(java.util.Locale.US, "%.1f KB", it) }}")
                 }
             }
         },
         confirmButton = {
-            Button(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+            Button(onClick = onDismiss, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                 Text("Close")
             }
         }
@@ -243,12 +252,13 @@ fun ToolCommandSearchDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                                     .clickable {
                                         item.onSelect()
                                         onDismiss()
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -306,12 +316,16 @@ fun HelpShortcutsDialog(onDismiss: () -> Unit) {
                         sections.forEachIndexed { idx, (title, _) ->
                             val sel = idx == selectedSection
                             Surface(
-                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).clickable { selectedSection = idx },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { selectedSection = idx },
                                 color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(6.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                             ) {
-                                Box(Modifier.padding(horizontal = 10.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                                Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                                     Text(title, style = MaterialTheme.typography.labelLarge, color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                                 }
                             }

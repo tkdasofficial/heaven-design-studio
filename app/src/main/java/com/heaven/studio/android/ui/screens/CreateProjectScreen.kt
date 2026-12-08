@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -62,7 +63,11 @@ fun CreateProjectScreen(
                         style = MaterialTheme.typography.titleLarge
                     )
                 }
-                TextButton(onClick = onCancel, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                TextButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
                     Text("Cancel")
                 }
             }
@@ -104,6 +109,7 @@ fun CreateProjectScreen(
                     Button(
                         onClick = onContinueToSetup,
                         enabled = state.selectedChoice != null,
+                        shape = CircleShape,
                         modifier = Modifier.defaultMinSize(minWidth = 160.dp, minHeight = 48.dp).testTag("create_continue_button")
                     ) {
                         Text("Continue")
@@ -140,6 +146,7 @@ fun CreateProjectScreen(
                                 AssistChip(
                                     onClick = { onUpdateState { it.copy(name = suggestion) } },
                                     enabled = !state.isCreating,
+                                    shape = CircleShape,
                                     label = { Text("Use '$suggestion'") }
                                 )
                             }
@@ -152,6 +159,7 @@ fun CreateProjectScreen(
                                     FilterChip(
                                         selected = state.targetProjectType == t,
                                         enabled = !state.isCreating,
+                                        shape = CircleShape,
                                         onClick = { onUpdateState { it.copy(targetProjectType = t) } },
                                         label = { Text(t.label) }
                                     )
@@ -197,6 +205,7 @@ fun CreateProjectScreen(
                                         FilterChip(
                                             selected = state.widthPx == dims.first && state.heightPx == dims.second,
                                             enabled = !state.isCreating,
+                                            shape = CircleShape,
                                             onClick = { onUpdateState { it.copy(widthPx = dims.first, heightPx = dims.second) } },
                                             label = { Text(label) }
                                         )
@@ -227,6 +236,7 @@ fun CreateProjectScreen(
                                         FilterChip(
                                             selected = state.orientation == ori,
                                             enabled = !state.isCreating,
+                                            shape = CircleShape,
                                             onClick = {
                                                 onUpdateState { cur ->
                                                     val (w, h) = when (ori) {
@@ -249,13 +259,14 @@ fun CreateProjectScreen(
                                         FilterChip(
                                             selected = state.backgroundMode == bg,
                                             enabled = !state.isCreating,
+                                            shape = CircleShape,
                                             onClick = { onUpdateState { it.copy(backgroundMode = bg) } },
                                             label = { Text(bg.label) }
                                         )
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    FilterChip(selected = true, enabled = !state.isCreating, onClick = {}, label = { Text("RGB (8-bit)") })
+                                    FilterChip(selected = true, enabled = !state.isCreating, shape = CircleShape, onClick = {}, label = { Text("RGB (8-bit)") })
                                     CapabilityBadge("CMYK / Linear staged for later")
                                 }
                             } else {
@@ -266,6 +277,7 @@ fun CreateProjectScreen(
                                         FilterChip(
                                             selected = state.sceneTemplate == tpl,
                                             enabled = !state.isCreating,
+                                            shape = CircleShape,
                                             onClick = {
                                                 onUpdateState {
                                                     it.copy(
@@ -282,13 +294,14 @@ fun CreateProjectScreen(
                                 Text("Scene Units & Viewport Startup", style = MaterialTheme.typography.titleSmall)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SceneUnits.entries.forEach { u ->
-                                        FilterChip(selected = state.units == u, enabled = !state.isCreating, onClick = { onUpdateState { it.copy(units = u) } }, label = { Text(u.label) })
+                                        FilterChip(selected = state.units == u, enabled = !state.isCreating, shape = CircleShape, onClick = { onUpdateState { it.copy(units = u) } }, label = { Text(u.label) })
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     FilterChip(
                                         selected = state.showGrid,
                                         enabled = !state.isCreating,
+                                        shape = CircleShape,
                                         onClick = { onUpdateState { it.copy(showGrid = !it.showGrid) } },
                                         label = { Text("Grid Enabled") }
                                     )
@@ -296,6 +309,7 @@ fun CreateProjectScreen(
                                         FilterChip(
                                             selected = state.viewportMode == pm,
                                             enabled = !state.isCreating,
+                                            shape = CircleShape,
                                             onClick = { onUpdateState { it.copy(viewportMode = pm) } },
                                             label = { Text(pm.label) }
                                         )
@@ -307,6 +321,7 @@ fun CreateProjectScreen(
                                     FilterChip(
                                         selected = state.starterPrimitive == null,
                                         enabled = !state.isCreating,
+                                        shape = CircleShape,
                                         onClick = { onUpdateState { it.copy(starterPrimitive = null, sceneTemplate = SceneTemplate3D.EMPTY) } },
                                         label = { Text("None (Empty)") }
                                     )
@@ -314,6 +329,7 @@ fun CreateProjectScreen(
                                         FilterChip(
                                             selected = state.starterPrimitive == prim,
                                             enabled = !state.isCreating,
+                                            shape = CircleShape,
                                             onClick = { onUpdateState { it.copy(starterPrimitive = prim) } },
                                             label = { Text(prim.label) }
                                         )
@@ -369,6 +385,7 @@ fun CreateProjectScreen(
                     ) {
                         OutlinedButton(
                             onClick = onBackToTypes,
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(if (state.isCreating) "Cancel Create" else "Back")
@@ -376,6 +393,7 @@ fun CreateProjectScreen(
                         Button(
                             onClick = onCreateSubmit,
                             enabled = !state.isCreating,
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minWidth = 180.dp, minHeight = 48.dp).testTag("create_submit_button")
                         ) {
                             if (state.isCreating) {

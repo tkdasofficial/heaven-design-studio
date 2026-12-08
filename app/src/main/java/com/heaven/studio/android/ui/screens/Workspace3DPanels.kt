@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -37,7 +38,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,8 +59,10 @@ import com.heaven.studio.android.ui.theme.AxisXColor
 import com.heaven.studio.android.ui.theme.AxisYColor
 import com.heaven.studio.android.ui.theme.AxisZColor
 import com.heaven.studio.android.ui.theme.LocalStudioColors
+import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -162,11 +164,11 @@ private fun LeftMainMenu3D(
     viewModel: WorkspaceViewModel
 ) {
     val isMesh = primarySelected?.kind == ObjectKind3D.MESH
+    val boneTotal = scene.objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE }?.armatureData?.bones?.size
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        StudioSectionLabel("Create & Libraries")
         PanelCategoryRow3D(
             icon = Icons.Outlined.AddBox,
             title = "Create",
@@ -210,7 +212,6 @@ private fun LeftMainMenu3D(
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.ENVIRONMENT_STUDIO) }
         )
 
-        StudioSectionLabel("Scene & Selection")
         PanelCategoryRow3D(
             icon = Icons.Outlined.AccountTree,
             title = "Hierarchy",
@@ -224,8 +225,6 @@ private fun LeftMainMenu3D(
             testTag = "left_cat_object_selection",
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.OBJECT_SELECTION) }
         )
-
-        StudioSectionLabel("Modeling & Sculpting")
         PanelCategoryRow3D(
             icon = Icons.Outlined.Edit,
             title = "Edit Mode",
@@ -270,8 +269,6 @@ private fun LeftMainMenu3D(
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.RETOPOLOGY_CLEANUP) }
         )
 
-        StudioSectionLabel("Rigging & Skeleton")
-        val boneTotal = scene.objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE }?.armatureData?.bones?.size
         PanelCategoryRow3D(
             icon = Icons.Outlined.Accessibility,
             title = "Skeleton & Bones",
@@ -310,7 +307,6 @@ private fun LeftMainMenu3D(
             }
         )
 
-        StudioSectionLabel("UV & Materials")
         PanelCategoryRow3D(
             icon = Icons.Outlined.Texture,
             title = "UV Unwrap Studio",
@@ -371,7 +367,6 @@ private fun LeftMainMenu3D(
             onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.TEXTURE_BAKE_STUDIO) }
         )
 
-        StudioSectionLabel("Animation")
         PanelCategoryRow3D(
             icon = Icons.Outlined.Animation,
             title = "Animation Studio",
@@ -502,7 +497,7 @@ private fun LeftPrimitiveSettingsPage3D(
                 }
             }
 
-            Text("${primitive.paramALabel}: ${String.format("%.2f m", paramA)}", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
+            Text("${primitive.paramALabel}: ${String.format(Locale.US, "%.2f m", paramA)}", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
             Slider(
                 value = paramA.coerceIn(0.25f, 50f),
                 onValueChange = {
@@ -530,13 +525,13 @@ private fun LeftPrimitiveSettingsPage3D(
 
             if (primitive == PrimitiveType.CUBE || primitive == PrimitiveType.PLANE || primitive == PrimitiveType.GRID) {
                 Text("Width / Height / Depth", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
-                Text("W: ${String.format("%.2fm", width)}  H: ${String.format("%.2fm", height)}  D: ${String.format("%.2fm", depth)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+                Text("W: ${String.format(Locale.US, "%.2fm", width)}  H: ${String.format(Locale.US, "%.2fm", height)}  D: ${String.format(Locale.US, "%.2fm", depth)}", style = StudioMonoTextStyle, color = sc.textPrimary)
                 Slider(value = width.coerceIn(0.2f, 20f), onValueChange = { width = it }, valueRange = 0.2f..20f)
                 Slider(value = height.coerceIn(0.2f, 20f), onValueChange = { height = it }, valueRange = 0.2f..20f)
                 Slider(value = depth.coerceIn(0.2f, 20f), onValueChange = { depth = it }, valueRange = 0.2f..20f)
             }
             if (primitive == PrimitiveType.TUBE || primitive == PrimitiveType.TORUS) {
-                Text("Inner / Minor Radius: ${String.format("%.2fm", innerRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+                Text("Inner / Minor Radius: ${String.format(Locale.US, "%.2fm", innerRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                 Slider(value = innerRadius.coerceIn(0.05f, 10f), onValueChange = { innerRadius = it }, valueRange = 0.05f..10f)
             }
             if (primitive == PrimitiveType.UV_SPHERE || primitive == PrimitiveType.TORUS) {
@@ -562,7 +557,7 @@ private fun LeftPrimitiveSettingsPage3D(
                 viewModel.addPrimitive3D(primitive, paramA, paramB, params)
             },
             colors = ButtonDefaults.buttonColors(containerColor = sc.activeFill, contentColor = sc.onActiveFill),
-            shape = RoundedCornerShape(8.dp),
+            shape = CircleShape,
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp).testTag("confirm_add_primitive")
         ) {
             Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -586,7 +581,7 @@ private fun LeftSceneHierarchyPage3D(
                 Button(
                     onClick = { viewModel.addPrimitive3D(PrimitiveType.CUBE) },
                     colors = ButtonDefaults.buttonColors(containerColor = sc.activeFill, contentColor = sc.onActiveFill),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = CircleShape
                 ) { Text("Add Cube") }
             }
         }
@@ -636,7 +631,7 @@ private fun LeftSceneHierarchyPage3D(
                     }
                     IconButton(
                         onClick = { viewModel.updateObjectById3D(obj.id, "Toggled visibility") { it.copy(isVisible = !it.isVisible) } },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(30.dp).clip(CircleShape)
                     ) {
                         Icon(
                             if (obj.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
@@ -647,7 +642,7 @@ private fun LeftSceneHierarchyPage3D(
                     }
                     IconButton(
                         onClick = { viewModel.updateObjectById3D(obj.id, "Toggled lock") { it.copy(isLocked = !it.isLocked) } },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(30.dp).clip(CircleShape)
                     ) {
                         Icon(
                             if (obj.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
@@ -806,10 +801,10 @@ private fun LeftMeshEditingPage3D(
         if (ui3D.mode != Mode3D.EDIT) {
             PanelActionButton3D("Enter Edit Mode", Icons.Outlined.Edit, { viewModel.set3DMode(Mode3D.EDIT) }, Modifier.fillMaxWidth())
         }
-        Text("Tool Amount: ${String.format("%.2f", ui3D.editAmount)} · Cuts / Segments: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Tool Amount: ${String.format(Locale.US, "%.2f", ui3D.editAmount)} · Cuts / Segments: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = ui3D.editAmount.coerceIn(-1f, 1.5f), onValueChange = { viewModel.updateEditToolParams(amount = it) }, valueRange = -1f..1.5f)
         Slider(value = ui3D.editSegments.toFloat().coerceIn(1f, 8f), onValueChange = { viewModel.updateEditToolParams(segments = it.toInt()) }, valueRange = 1f..8f)
-        Text("Bevel Profile Convexity: ${String.format("%.2f", ui3D.bevelProfile)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+        Text("Bevel Profile Convexity: ${String.format(Locale.US, "%.2f", ui3D.bevelProfile)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(
             value = ui3D.bevelProfile.coerceIn(0.05f, 1.0f),
             onValueChange = { viewModel.updateEditToolParams(bevelProfile = it) },
@@ -865,9 +860,9 @@ private fun LeftSculptingPage3D(
             }
         }
         HorizontalDivider(color = sc.hairlineBorder)
-        Text("Brush Radius: ${String.format("%.2f", ui3D.sculptBrushSize)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Brush Radius: ${String.format(Locale.US, "%.2f", ui3D.sculptBrushSize)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = ui3D.sculptBrushSize, onValueChange = { viewModel.updateSculptSettings(size = it) }, valueRange = 0.1f..1.5f)
-        Text("Strength: ${String.format("%.2f", ui3D.sculptBrushStrength)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+        Text("Strength: ${String.format(Locale.US, "%.2f", ui3D.sculptBrushStrength)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = ui3D.sculptBrushStrength, onValueChange = { viewModel.updateSculptSettings(strength = it) }, valueRange = 0.05f..1.0f)
 
         Text("Falloff Curve", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
@@ -896,7 +891,7 @@ private fun LeftSculptingPage3D(
             modifier = Modifier.fillMaxWidth()
         )
         if (ui3D.sculptDyntopo) {
-            Text("Dyntopo Detail Size: ${String.format("%.2f", ui3D.sculptDyntopoDetail)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+            Text("Dyntopo Detail Size: ${String.format(Locale.US, "%.2f", ui3D.sculptDyntopoDetail)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             Slider(value = ui3D.sculptDyntopoDetail, onValueChange = { viewModel.updateSculptSettings(dyntopoDetail = it) }, valueRange = 0.05f..0.4f)
         }
 
@@ -919,7 +914,7 @@ private fun LeftSculptingPage3D(
                     disabledContainerColor = sc.panelElevated,
                     disabledContentColor = sc.textDisabled
                 ),
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 38.dp)
             ) {
                 Text("Stroke", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
@@ -1002,7 +997,7 @@ private fun LeftOrganizationPage3D(
         HorizontalDivider(color = sc.hairlineBorder)
         OutlinedButton(
             onClick = onRequestDeleteConfirm,
-            shape = RoundedCornerShape(8.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.outlinedButtonColors(containerColor = sc.cardBg, contentColor = sc.danger),
             border = BorderStroke(1.dp, sc.danger.copy(alpha = 0.65f)),
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp)
@@ -1138,187 +1133,111 @@ private fun RightMainMenu3D(
         )
     val showAnimation = hasSel || ui3D.mode == Mode3D.ANIMATE || ui3D.animDockExpanded || scene.animationClips.any { it.tracks.isNotEmpty() }
 
-    var expandObjectGroup by remember { mutableStateOf(true) }
-    var expandMeshGroup by remember { mutableStateOf(true) }
-    var expandUvGroup by remember { mutableStateOf(true) }
-    var expandMaterialGroup by remember { mutableStateOf(true) }
-    var expandRigGroup by remember { mutableStateOf(true) }
-    var expandAnimGroup by remember { mutableStateOf(true) }
-    var expandWorldGroup by remember { mutableStateOf(true) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (primarySelected != null) {
-            StudioCollapsibleGroup(
-                title = "Object",
+            PanelCategoryRow3D(
                 icon = Icons.Outlined.OpenWith,
-                isExpanded = expandObjectGroup,
-                onToggle = { expandObjectGroup = !expandObjectGroup },
-                testTag = "right_group_object"
-            ) {
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.OpenWith,
-                    title = "Transform & Name",
-                    testTag = "right_cat_transform",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.TRANSFORM) }
-                )
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.GridOn,
-                    title = "Pivot & Snap",
-                    testTag = "right_cat_pivot_snapping",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.PIVOT_SNAPPING) }
-                )
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Visibility,
-                    title = "Visibility & Lock",
-                    testTag = "right_cat_visibility",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.VISIBILITY) }
-                )
-            }
-
-            StudioCollapsibleGroup(
-                title = when (kind) {
-                    ObjectKind3D.LIGHT -> "Light"
-                    ObjectKind3D.CAMERA -> "Camera"
-                    ObjectKind3D.CURVE -> "Curve"
-                    ObjectKind3D.ARMATURE -> "Armature"
-                    else -> "Mesh"
-                },
+                title = "Transform & Name",
+                testTag = "right_cat_transform",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.TRANSFORM) }
+            )
+            PanelCategoryRow3D(
+                icon = Icons.Outlined.GridOn,
+                title = "Pivot & Snap",
+                testTag = "right_cat_pivot_snapping",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.PIVOT_SNAPPING) }
+            )
+            PanelCategoryRow3D(
+                icon = Icons.Outlined.Visibility,
+                title = "Visibility & Lock",
+                testTag = "right_cat_visibility",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.VISIBILITY) }
+            )
+            PanelCategoryRow3D(
                 icon = Icons.Outlined.ViewInAr,
-                isExpanded = expandMeshGroup,
-                onToggle = { expandMeshGroup = !expandMeshGroup },
-                badgeText = if (isMesh && primarySelected.modifiers.isNotEmpty()) "${primarySelected.modifiers.size} mod" else null,
-                testTag = "right_group_mesh"
-            ) {
+                title = when (kind) {
+                    ObjectKind3D.LIGHT -> "Light Settings"
+                    ObjectKind3D.CAMERA -> "Camera Lens"
+                    else -> "Geometry & LOD"
+                },
+                testTag = "right_cat_geometry",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.GEOMETRY) }
+            )
+            if (isMesh) {
                 PanelCategoryRow3D(
-                    icon = Icons.Outlined.ViewInAr,
-                    title = when (kind) {
-                        ObjectKind3D.LIGHT -> "Light Settings"
-                        ObjectKind3D.CAMERA -> "Camera Lens"
-                        else -> "Geometry & LOD"
-                    },
-                    testTag = "right_cat_geometry",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.GEOMETRY) }
+                    icon = Icons.Outlined.Layers,
+                    title = "Modifiers",
+                    trailingCount = if (primarySelected.modifiers.isNotEmpty()) "${primarySelected.modifiers.size}" else null,
+                    testTag = "right_cat_modifiers",
+                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.MODIFIER_SETTINGS) }
                 )
-                if (isMesh) {
-                    PanelCategoryRow3D(
-                        icon = Icons.Outlined.Layers,
-                        title = "Modifiers",
-                        trailingCount = if (primarySelected.modifiers.isNotEmpty()) "${primarySelected.modifiers.size}" else null,
-                        testTag = "right_cat_modifiers",
-                        onClick = { viewModel.navigateRight3D(RightPanelPage3D.MODIFIER_SETTINGS) }
-                    )
-                }
             }
         }
 
         if (showUv) {
-            StudioCollapsibleGroup(
-                title = "UV Mapping",
+            PanelCategoryRow3D(
                 icon = Icons.Outlined.Texture,
-                isExpanded = expandUvGroup,
-                onToggle = { expandUvGroup = !expandUvGroup },
-                testTag = "right_group_uv"
-            ) {
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Texture,
-                    title = "UV Properties",
-                    testTag = "right_cat_uv_properties",
-                    onClick = {
-                        viewModel.ensureActiveMeshHasUvData()
-                        viewModel.navigateRight3D(RightPanelPage3D.UV_PROPERTIES)
-                    }
-                )
-            }
+                title = "UV Properties",
+                testTag = "right_cat_uv_properties",
+                onClick = {
+                    viewModel.ensureActiveMeshHasUvData()
+                    viewModel.navigateRight3D(RightPanelPage3D.UV_PROPERTIES)
+                }
+            )
         }
 
         if (showMaterials) {
-            StudioCollapsibleGroup(
-                title = "Materials & Texturing",
+            PanelCategoryRow3D(
                 icon = Icons.Outlined.Palette,
-                isExpanded = expandMaterialGroup,
-                onToggle = { expandMaterialGroup = !expandMaterialGroup },
-                badgeText = if (scene.materials.isNotEmpty()) "${scene.materials.size}" else null,
-                testTag = "right_group_materials"
-            ) {
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Palette,
-                    title = "Material",
-                    trailingCount = if (scene.materials.isNotEmpty()) "${scene.materials.size}" else null,
-                    testTag = "right_cat_material",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.MATERIAL) }
-                )
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Hub,
-                    title = "Shader Nodes",
-                    testTag = "right_cat_shader_nodes",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.SHADER_NODES) }
-                )
-            }
+                title = "Material",
+                trailingCount = if (scene.materials.isNotEmpty()) "${scene.materials.size}" else null,
+                testTag = "right_cat_material",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.MATERIAL) }
+            )
+            PanelCategoryRow3D(
+                icon = Icons.Outlined.Hub,
+                title = "Shader Nodes",
+                testTag = "right_cat_shader_nodes",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.SHADER_NODES) }
+            )
         }
 
         if (showRigging) {
-            StudioCollapsibleGroup(
-                title = "Rigging & Skeleton",
+            PanelCategoryRow3D(
                 icon = Icons.Outlined.Accessibility,
-                isExpanded = expandRigGroup,
-                onToggle = { expandRigGroup = !expandRigGroup },
-                testTag = "right_group_rigging"
-            ) {
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Accessibility,
-                    title = "Bone & Rig Props",
-                    testTag = "right_cat_bone_rig_props",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.BONE_RIG_PROPERTIES) }
-                )
-            }
+                title = "Bone & Rig Props",
+                testTag = "right_cat_bone_rig_props",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.BONE_RIG_PROPERTIES) }
+            )
         }
 
         if (showAnimation) {
-            StudioCollapsibleGroup(
-                title = "Animation",
-                icon = Icons.Outlined.Animation,
-                isExpanded = expandAnimGroup,
-                onToggle = { expandAnimGroup = !expandAnimGroup },
-                testTag = "right_group_animation"
-            ) {
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.Animation,
-                    title = "Timeline & Keyframes",
-                    testTag = "right_cat_animation",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.ANIMATION) }
-                )
-            }
-        }
-
-        StudioCollapsibleGroup(
-            title = "Viewport & World",
-            icon = Icons.Outlined.DisplaySettings,
-            isExpanded = expandWorldGroup,
-            onToggle = { expandWorldGroup = !expandWorldGroup },
-            testTag = "right_group_viewport"
-        ) {
             PanelCategoryRow3D(
-                icon = Icons.Outlined.DisplaySettings,
-                title = "Viewport & Large World",
-                testTag = "right_cat_render_viewport",
-                onClick = { viewModel.navigateRight3D(RightPanelPage3D.RENDER_VIEWPORT) }
+                icon = Icons.Outlined.Animation,
+                title = "Timeline & Keyframes",
+                testTag = "right_cat_animation",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.ANIMATION) }
             )
-            if (primarySelected == null && scene.objects.isNotEmpty()) {
-                PanelCategoryRow3D(
-                    icon = Icons.Outlined.GridOn,
-                    title = "Pivot & Snap",
-                    testTag = "right_cat_pivot_snapping",
-                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.PIVOT_SNAPPING) }
-                )
-            }
         }
 
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.DisplaySettings,
+            title = "Viewport & Large World",
+            testTag = "right_cat_render_viewport",
+            onClick = { viewModel.navigateRight3D(RightPanelPage3D.RENDER_VIEWPORT) }
+        )
         if (primarySelected == null && scene.objects.isNotEmpty()) {
+            PanelCategoryRow3D(
+                icon = Icons.Outlined.GridOn,
+                title = "Pivot & Snap",
+                testTag = "right_cat_pivot_snapping",
+                onClick = { viewModel.navigateRight3D(RightPanelPage3D.PIVOT_SNAPPING) }
+            )
             Text(
                 text = "Select an object in the viewport or Hierarchy to inspect its properties.",
                 style = MaterialTheme.typography.labelSmall,
@@ -1422,7 +1341,7 @@ private fun RightTransformPage3D(
                 Text("Dimensions (${primarySelected.kind.label})", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
                 Text(
                     "W ${formatCompactMeters(baseDim * t.scaleX)} × H ${formatCompactMeters(baseDim * t.scaleY)} × D ${formatCompactMeters(baseDim * t.scaleZ)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    style = StudioMonoTextStyle,
                     color = sc.textSecondary
                 )
             }
@@ -2084,7 +2003,7 @@ internal fun TelemetryRow(label: String, value: String, valueColor: Color = Loca
     val sc = LocalStudioColors.current
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(value, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = valueColor, maxLines = 1)
+        Text(value, style = StudioMonoTextStyle, color = valueColor, maxLines = 1)
     }
 }
 
@@ -2134,7 +2053,7 @@ internal fun DoubleTransformEditor(
                         }
                     },
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 28.dp),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = CircleShape,
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = sc.buttonIdleFill, contentColor = sc.buttonIdleLabel),
                     border = BorderStroke(1.dp, sc.buttonIdleBorder),
                     contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
@@ -2162,7 +2081,7 @@ private fun AxisNumericField(
             onValueChange = onTextChange,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, color = sc.textPrimary),
+            textStyle = StudioMonoTextStyle.copy(color = sc.textPrimary),
             modifier = Modifier.weight(1f).testTag(testTag)
         )
     }
@@ -2202,7 +2121,7 @@ private fun AxisSingleSlider(
             valueRange = range,
             modifier = Modifier.weight(1f).height(26.dp)
         )
-        Text("${value.roundToInt()}°", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textPrimary, modifier = Modifier.width(38.dp))
+        Text("${value.roundToInt()}°", style = StudioMonoTextStyle, color = sc.textPrimary, modifier = Modifier.width(38.dp))
     }
 }
 

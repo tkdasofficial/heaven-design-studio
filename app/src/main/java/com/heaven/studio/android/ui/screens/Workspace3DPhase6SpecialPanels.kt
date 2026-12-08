@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,12 +15,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.animation.FacialAndLipSyncEngine
 import com.heaven.studio.android.ui.components.StudioActionButton
@@ -28,6 +28,7 @@ import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -107,7 +108,7 @@ internal fun FacialAndLipSyncPanel3D(
             activeClip.audioTrack?.let { aud ->
                 Text(
                     "${aud.fileName} · ${aud.formatLabel} · ${aud.sampleRateHz}Hz · ${aud.durationMs}ms",
-                    fontSize = 9.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = sc.info
                 )
             }
@@ -126,8 +127,8 @@ internal fun FacialAndLipSyncPanel3D(
             val allKeys = activeClip.visemeTracks.flatMap { it.keys }
             allKeys.forEach { vk ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("F${vk.frame.roundToInt()} · ${vk.viseme.label}", fontSize = 10.sp, color = sc.textPrimary)
-                    TextButton(onClick = { viewModel.deleteVisemeKey3D(vk.id) }) { Text("Rm", fontSize = 10.sp, color = sc.danger) }
+                    Text("F${vk.frame.roundToInt()} · ${vk.viseme.label}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
+                    TextButton(onClick = { viewModel.deleteVisemeKey3D(vk.id) }, shape = CircleShape) { Text("Rm", style = MaterialTheme.typography.labelSmall, color = sc.danger) }
                 }
             }
         }
@@ -162,7 +163,7 @@ internal fun ShapeKeysStudioPanel3D(
             OutlinedTextField(
                 value = newKeyName,
                 onValueChange = { newKeyName = it },
-                placeholder = { Text("Shape key name", fontSize = 10.sp) },
+                placeholder = { Text("Shape key name", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -183,18 +184,19 @@ internal fun ShapeKeysStudioPanel3D(
         )
 
         targetMesh.shapeKeys.forEach { sk ->
-            Surface(color = sc.cardBg, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
+            Surface(color = sc.cardBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
                 Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${sk.name} (${sk.vertexIndices.size} vtx)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary)
+                        Text("${sk.name} (${sk.vertexIndices.size} vtx)", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                             StudioSegmentedTab("Mute", sk.muted, { viewModel.toggleShapeKeyMute3D(targetMesh.id, sk.id) })
                             TextButton(
                                 onClick = { viewModel.insertSmartKeyframe3D(specificShapeKeyId = sk.id) },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(24.dp)
-                            ) { Text("+Key", fontSize = 10.sp, color = sc.textPrimary) }
-                            IconButton(onClick = { viewModel.deleteShapeKey3D(targetMesh.id, sk.id) }, modifier = Modifier.size(24.dp)) {
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(26.dp)
+                            ) { Text("+Key", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary) }
+                            IconButton(onClick = { viewModel.deleteShapeKey3D(targetMesh.id, sk.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                                 Icon(Icons.Outlined.Delete, "Delete Shape Key", tint = sc.danger, modifier = Modifier.size(14.dp))
                             }
                         }
@@ -208,7 +210,7 @@ internal fun ShapeKeysStudioPanel3D(
                             colors = SliderDefaults.colors(thumbColor = sc.activeFill, activeTrackColor = sc.activeFill, inactiveTrackColor = sc.buttonIdleBorder),
                             modifier = Modifier.weight(1f).testTag("sk_slider_${sk.id}")
                         )
-                        Text(String.format(java.util.Locale.US, "%.2f", sk.weight), fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = sc.textPrimary)
+                        Text(String.format(Locale.US, "%.2f", sk.weight), style = StudioMonoTextStyle, color = sc.textPrimary)
                     }
                 }
             }
@@ -253,12 +255,12 @@ internal fun MechanicalDriversPanel3D(
                 Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(drv.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary)
-                            Text("${drv.kind.label} · Axis ${drv.axis}", fontSize = 9.sp, color = sc.textSecondary)
+                            Text(drv.name, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
+                            Text("${drv.kind.label} · Axis ${drv.axis}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(checked = drv.enabled, onCheckedChange = { en -> viewModel.updateMechanicalDriver3D(drv.id) { it.copy(enabled = en) } })
-                            IconButton(onClick = { viewModel.deleteMechanicalDriver3D(drv.id) }, modifier = Modifier.size(24.dp)) {
+                            IconButton(onClick = { viewModel.deleteMechanicalDriver3D(drv.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                                 Icon(Icons.Outlined.Delete, "Delete Driver", tint = sc.danger, modifier = Modifier.size(14.dp))
                             }
                         }
@@ -273,20 +275,20 @@ internal fun MechanicalDriversPanel3D(
                     val sliderCols = SliderDefaults.colors(thumbColor = sc.activeFill, activeTrackColor = sc.activeFill, inactiveTrackColor = sc.buttonIdleBorder)
                     when (drv.kind) {
                         MechanicalDriverKind.WHEEL_SPIN -> {
-                            Text("Radius ${String.format(java.util.Locale.US, "%.2fm", drv.wheelRadiusMeters)} · RPM ${drv.rpmOrSpeed.roundToInt()}", fontSize = 10.sp, color = sc.textSecondary)
+                            Text("Radius ${String.format(Locale.US, "%.2fm", drv.wheelRadiusMeters)} · RPM ${drv.rpmOrSpeed.roundToInt()}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                             Slider(value = drv.wheelRadiusMeters, onValueChange = { r -> viewModel.updateMechanicalDriver3D(drv.id) { it.copy(wheelRadiusMeters = r) } }, valueRange = 0.08f..1.5f, colors = sliderCols)
                             Slider(value = drv.rpmOrSpeed, onValueChange = { rpm -> viewModel.updateMechanicalDriver3D(drv.id) { it.copy(rpmOrSpeed = rpm) } }, valueRange = -360f..360f, colors = sliderCols)
                         }
                         MechanicalDriverKind.STEERING_PIVOT -> {
-                            Text("Steer Angle ${drv.steeringAngleDeg.roundToInt()}° (Limit ${drv.minLimit.roundToInt()}..${drv.maxLimit.roundToInt()}°)", fontSize = 10.sp, color = sc.textSecondary)
+                            Text("Steer Angle ${drv.steeringAngleDeg.roundToInt()}° (Limit ${drv.minLimit.roundToInt()}..${drv.maxLimit.roundToInt()}°)", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                             Slider(value = drv.steeringAngleDeg, onValueChange = { a -> viewModel.updateMechanicalDriver3D(drv.id) { it.copy(steeringAngleDeg = a) } }, valueRange = drv.minLimit..drv.maxLimit, colors = sliderCols)
                         }
                         MechanicalDriverKind.HINGE_DOOR -> {
-                            Text("Angle ${drv.currentValue.roundToInt()}°", fontSize = 10.sp, color = sc.textSecondary)
+                            Text("Angle ${drv.currentValue.roundToInt()}°", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                             Slider(value = drv.currentValue, onValueChange = { a -> viewModel.updateMechanicalDriver3D(drv.id) { it.copy(currentValue = a) } }, valueRange = drv.minLimit..drv.maxLimit, colors = sliderCols)
                         }
                         MechanicalDriverKind.ROTOR_BLADE, MechanicalDriverKind.PISTON_STROKE, MechanicalDriverKind.SUSPENSION_BOUNCE -> {
-                            Text("Speed ${drv.rpmOrSpeed.roundToInt()} · Travel ${String.format(java.util.Locale.US, "%.2fm", drv.suspensionTravelMeters)}", fontSize = 10.sp, color = sc.textSecondary)
+                            Text("Speed ${drv.rpmOrSpeed.roundToInt()} · Travel ${String.format(Locale.US, "%.2fm", drv.suspensionTravelMeters)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                             Slider(value = drv.rpmOrSpeed, onValueChange = { v -> viewModel.updateMechanicalDriver3D(drv.id) { it.copy(rpmOrSpeed = v) } }, valueRange = 0f..600f, colors = sliderCols)
                         }
                     }
@@ -323,7 +325,7 @@ internal fun StateMachinePanel3D(
         if (ui3D.stateMachineStatusText.isNotBlank()) {
             Text(
                 "Active: ${ui3D.stateMachineStatusText} (Blend ${(ui3D.stateMachineBlendProgress * 100).roundToInt()}%)",
-                fontSize = 10.sp,
+                style = MaterialTheme.typography.labelSmall,
                 color = sc.success
             )
         }
@@ -428,11 +430,11 @@ internal fun StateMachinePanel3D(
 
         StudioSectionLabel("Parameters (${sm.parameters.size})")
         sm.parameters.forEach { param ->
-            Surface(color = sc.cardBg, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
+            Surface(color = sc.cardBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Column(Modifier.width(78.dp)) {
-                        Text(param.name, fontSize = 10.sp, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(param.type.label, fontSize = 8.sp, color = sc.textSecondary)
+                        Text(param.name, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(param.type.label, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     }
                     when (param.type) {
                         AnimParamType.FLOAT -> {
@@ -447,7 +449,7 @@ internal fun StateMachinePanel3D(
                                 colors = sliderCols,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(String.format(java.util.Locale.US, "%.2f", param.floatValue), fontSize = 10.sp, color = sc.textPrimary)
+                            Text(String.format(Locale.US, "%.2f", param.floatValue), style = StudioMonoTextStyle, color = sc.textPrimary)
                         }
                         AnimParamType.BOOL -> {
                             Spacer(Modifier.weight(1f))
@@ -476,7 +478,7 @@ internal fun StateMachinePanel3D(
                                 )
                             }
                         },
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(28.dp).clip(CircleShape)
                     ) {
                         Icon(Icons.Outlined.Delete, "Delete Parameter", tint = sc.danger, modifier = Modifier.size(14.dp))
                     }
@@ -491,7 +493,7 @@ internal fun StateMachinePanel3D(
             val clipObj = clips.firstOrNull { it.id == st.clipId }
             Surface(
                 color = if (isCur) sc.buttonHoverFill else sc.cardBg,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, if (isCur) sc.success else sc.hairlineBorder)
             ) {
                 Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -499,25 +501,26 @@ internal fun StateMachinePanel3D(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "${st.name}${if (isEntry) " [Entry]" else ""}",
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = sc.textPrimary,
-                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text("Clip: ${clipObj?.name ?: st.clipId} · ${String.format(java.util.Locale.US, "%.2fx", st.speed)}", fontSize = 9.sp, color = sc.textSecondary)
+                            Text("Clip: ${clipObj?.name ?: st.clipId} · ${String.format(Locale.US, "%.2fx", st.speed)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(
                                 onClick = { viewModel.updateStateMachine3D { it.copy(activeStateId = st.id) } },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(26.dp)
-                            ) { Text(if (isCur) "Active" else "Activate", fontSize = 9.sp, color = if (isCur) sc.success else sc.textPrimary) }
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) { Text(if (isCur) "Active" else "Activate", style = MaterialTheme.typography.labelSmall, color = if (isCur) sc.success else sc.textPrimary) }
                             TextButton(
                                 onClick = { viewModel.updateStateMachine3D { it.copy(entryStateId = st.id) } },
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                modifier = Modifier.height(26.dp)
-                            ) { Text("Entry", fontSize = 9.sp, color = sc.textSecondary) }
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) { Text("Entry", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary) }
                             if (sm.states.size > 1) {
                                 IconButton(
                                     onClick = {
@@ -531,7 +534,7 @@ internal fun StateMachinePanel3D(
                                             )
                                         }
                                     },
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
                                 ) { Icon(Icons.Outlined.Delete, "Delete State", tint = sc.danger, modifier = Modifier.size(14.dp)) }
                             }
                         }
@@ -559,7 +562,7 @@ internal fun StateMachinePanel3D(
                         )
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Speed", fontSize = 9.sp, color = sc.textSecondary)
+                        Text("Speed", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         Slider(
                             value = st.speed.coerceIn(0.2f, 2.5f),
                             onValueChange = { sp ->
@@ -578,27 +581,27 @@ internal fun StateMachinePanel3D(
 
         StudioSectionLabel("Transitions (${sm.transitions.size})")
         if (sm.transitions.isEmpty()) {
-            Text("No transitions yet. Tap + Add Transition above when at least 2 states exist.", fontSize = 9.sp, color = sc.textSecondary)
+            Text("No transitions yet. Tap + Add Transition above when at least 2 states exist.", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         }
         sm.transitions.forEach { tr ->
             val fromName = sm.states.firstOrNull { it.id == tr.fromStateId }?.name ?: tr.fromStateId
             val toName = sm.states.firstOrNull { it.id == tr.toStateId }?.name ?: tr.toStateId
             Surface(
                 color = sc.cardBg,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, sc.hairlineBorder),
                 modifier = Modifier.testTag("anim_sm_transition_card_${tr.id}")
             ) {
                 Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("$fromName -> $toName", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("$fromName -> $toName", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         IconButton(
                             onClick = {
                                 viewModel.updateStateMachine3D { cur ->
                                     cur.copy(transitions = cur.transitions.filterNot { it.id == tr.id })
                                 }
                             },
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(28.dp).clip(CircleShape)
                         ) {
                             Icon(Icons.Outlined.Delete, "Delete Transition", tint = sc.danger, modifier = Modifier.size(14.dp))
                         }
@@ -636,7 +639,7 @@ internal fun StateMachinePanel3D(
 
                     // Blend Duration + Exit Time
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Blend ${String.format(java.util.Locale.US, "%.2fs", tr.blendDurationSec)}", fontSize = 9.sp, color = sc.textSecondary)
+                        Text("Blend ${String.format(Locale.US, "%.2fs", tr.blendDurationSec)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         Slider(
                             value = tr.blendDurationSec.coerceIn(0.05f, 1.5f),
                             onValueChange = { b ->
@@ -672,13 +675,13 @@ internal fun StateMachinePanel3D(
                                 colors = sliderCols,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text("${(tr.exitTimeNormalized * 100).roundToInt()}%", fontSize = 9.sp, color = sc.textPrimary)
+                            Text("${(tr.exitTimeNormalized * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                         }
                     }
 
                     // Conditions editor
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Conditions (${tr.conditions.size})", fontSize = 9.sp, color = sc.textSecondary)
+                        Text("Conditions (${tr.conditions.size})", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         TextButton(
                             enabled = sm.parameters.isNotEmpty(),
                             onClick = {
@@ -694,9 +697,10 @@ internal fun StateMachinePanel3D(
                                     })
                                 }
                             },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                            modifier = Modifier.height(24.dp)
-                        ) { Text("+ Condition", fontSize = 9.sp, color = sc.textPrimary) }
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) { Text("+ Condition", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary) }
                     }
 
                     tr.conditions.forEachIndexed { cIdx, cond ->
@@ -729,9 +733,10 @@ internal fun StateMachinePanel3D(
                                             }
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.weight(1f).height(26.dp)
-                                ) { Text(param?.name ?: cond.parameterId, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.weight(1f).height(28.dp)
+                                ) { Text(param?.name ?: cond.parameterId, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 
                                 OutlinedButton(
                                     onClick = {
@@ -745,9 +750,10 @@ internal fun StateMachinePanel3D(
                                             })
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(26.dp)
-                                ) { Text(cond.op.symbol, fontSize = 9.sp) }
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(28.dp)
+                                ) { Text(cond.op.symbol, style = MaterialTheme.typography.labelSmall) }
 
                                 IconButton(
                                     onClick = {
@@ -758,12 +764,12 @@ internal fun StateMachinePanel3D(
                                             })
                                         }
                                     },
-                                    modifier = Modifier.size(22.dp)
-                                ) { Icon(Icons.Outlined.Close, "Remove Condition", tint = sc.danger, modifier = Modifier.size(12.dp)) }
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                ) { Icon(Icons.Outlined.Close, "Remove Condition", tint = sc.danger, modifier = Modifier.size(13.dp)) }
                             }
                             if (cond.op in listOf(AnimComparisonOp.GREATER, AnimComparisonOp.LESS, AnimComparisonOp.EQUALS)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Thresh ${String.format(java.util.Locale.US, "%.2f", cond.threshold)}", fontSize = 9.sp, color = sc.textSecondary)
+                                    Text("Thresh ${String.format(Locale.US, "%.2f", cond.threshold)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                     Slider(
                                         value = cond.threshold.coerceIn(0f, 5f),
                                         onValueChange = { th ->

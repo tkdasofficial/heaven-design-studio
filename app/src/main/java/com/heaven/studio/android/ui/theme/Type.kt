@@ -20,6 +20,14 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium)
 )
 
+val StudioMonoTextStyle = TextStyle(
+    fontFamily = JetBrainsMonoFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 11.sp,
+    lineHeight = 15.sp,
+    letterSpacing = 0.1.sp
+)
+
 fun buildStudioTypography(scale: Float = 1.0f): Typography {
     val s = scale.coerceIn(0.85f, 1.25f)
     return Typography(
@@ -78,10 +86,10 @@ fun buildStudioTypography(scale: Float = 1.0f): Typography {
             lineHeight = (14f * s).sp
         ),
         labelSmall = TextStyle(
-            fontFamily = JetBrainsMonoFontFamily,
+            fontFamily = InterFontFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = (10f * s).sp,
-            lineHeight = (14f * s).sp
+            fontSize = (11f * s).sp,
+            lineHeight = (15f * s).sp
         )
     )
 }

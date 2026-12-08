@@ -73,6 +73,7 @@ object TextureBakingEngine {
         val samples = settings.samples.coerceIn(1, 32)
         val marginPx = settings.dilationMarginPx.coerceIn(0, 32)
 
+        val preparedGraphs = HashMap<String, Pair<ShaderNodeEngine.PreparedShaderGraph, ShaderNodeEngine.EvalContext>>()
         val faceOffsets = uvMap.buildFaceOffsets()
         for (fi in lowMesh.faces.indices) {
             if (shouldCancel()) break
@@ -135,7 +136,7 @@ object TextureBakingEngine {
                         val u = (u0 * bw0 + u1 * bw1 + u2 * bw2).coerceIn(0f, 1f)
                         val v = (v0 * bw0 + v1 * bw1 + v2 * bw2).coerceIn(0f, 1f)
 
-                        val shaderSample = sampleMaterialAtUv(mat, texturesById, u, v)
+                        val shaderSample = sampleMaterialAtUv(mat, texturesById, u, v, preparedGraphs)
 
                         var highNorm = surfNorm
                         var rayHeight = 0.5f
@@ -228,10 +229,16 @@ object TextureBakingEngine {
         mat: MaterialSlot3D,
         texturesById: Map<String, TextureAsset>,
         u: Float,
-        v: Float
+        v: Float,
+        preparedGraphs: MutableMap<String, Pair<ShaderNodeEngine.PreparedShaderGraph, ShaderNodeEngine.EvalContext>>? = null
     ): ShaderNodeEngine.EvaluatedShaderSample {
         if (mat.useShaderGraph && mat.shaderGraph != null) {
-            return ShaderNodeEngine.evaluatePixel(mat.shaderGraph, texturesById, u, v)
+            val pair = preparedGraphs?.getOrPut(mat.id) {
+                val p = ShaderNodeEngine.prepareGraph(mat.shaderGraph, texturesById)
+                p to p.createContext()
+            }
+            return if (pair != null) pair.first.evaluatePixel(u, v, pair.second)
+            else ShaderNodeEngine.evaluatePixel(mat.shaderGraph, texturesById, u, v)
         }
         val albTex = mat.textureIdFor(TextureMapChannel.BASE_COLOR)?.let { texturesById[it] }
         val rghTex = mat.textureIdFor(TextureMapChannel.ROUGHNESS)?.let { texturesById[it] }

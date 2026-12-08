@@ -3,6 +3,7 @@ package com.heaven.studio.android.ui.viewmodel
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.uv.*
+import java.util.Locale
 
 /**
  * Pure stateless coordinator for Phase 4 UV Mapping, Unwrapping, Seam Editing,
@@ -272,7 +273,7 @@ object Workspace3DUvController {
         val nextData = UVMappingEngine.replaceActiveMap(ensured, res.uvMap)
         return UvOperationOutcome(
             UVRiggingCompatibility.applyUvSafelyToRiggedObject(obj, mesh, nextData),
-            statusMessage = "Packed ${res.packedIslandCount} island(s) · ${"%.1f".format(res.coveragePercent)}% coverage (UDIM ${res.usedUdimTiles.joinToString(",")})"
+            statusMessage = "Packed ${res.packedIslandCount} island(s) · ${String.format(Locale.US, "%.1f", res.coveragePercent)}% coverage (UDIM ${res.usedUdimTiles.joinToString(",")})"
         )
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -80,6 +81,7 @@ internal fun LeftSkeletonStudioPage3D(
                     )
                     OutlinedButton(
                         onClick = { viewModel.cancelRigBackgroundJob() },
+                        shape = CircleShape,
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp).testTag("cancel_rig_job_button")
                     ) {
                         Text("Cancel Operation")
@@ -148,12 +150,14 @@ internal fun LeftSkeletonStudioPage3D(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(
                             onClick = { viewModel.confirmPendingSkeletonPreview() },
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp).testTag("confirm_skeleton_preview_button")
                         ) {
                             Text("Confirm")
                         }
                         OutlinedButton(
                             onClick = { viewModel.discardPendingSkeletonPreview() },
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f).defaultMinSize(minHeight = 44.dp).testTag("discard_skeleton_preview_button")
                         ) {
                             Text("Cancel")
@@ -176,6 +180,7 @@ internal fun LeftSkeletonStudioPage3D(
                     FilterChip(
                         selected = selectedProfile == prof,
                         onClick = { selectedProfile = prof },
+                        shape = CircleShape,
                         label = { Text(prof.label) },
                         modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("skel_prof_${prof.name.lowercase()}")
                     )
@@ -369,11 +374,11 @@ internal fun LeftSkeletonStudioPage3D(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 40.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(if (isAct || isMulti) sc.buttonHoverFill else sc.cardBg)
-                        .border(1.dp, if (isAct) sc.textPrimary else if (isMulti) MaterialTheme.colorScheme.primary else sc.hairlineBorder, RoundedCornerShape(6.dp))
+                        .border(1.dp, if (isAct) sc.textPrimary else if (isMulti) MaterialTheme.colorScheme.primary else sc.hairlineBorder, CircleShape)
                         .clickable { viewModel.selectBoneInArmature(armObj.id, b.id, multiSelect = false) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -392,7 +397,7 @@ internal fun LeftSkeletonStudioPage3D(
                     )
                     IconButton(
                         onClick = { viewModel.selectBoneInArmature(armObj.id, b.id, multiSelect = true) },
-                        modifier = Modifier.size(36.dp).testTag("bone_multiselect_${b.id}")
+                        modifier = Modifier.size(36.dp).clip(CircleShape).testTag("bone_multiselect_${b.id}")
                     ) {
                         Icon(
                             imageVector = if (isMulti) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
@@ -418,6 +423,7 @@ internal fun LeftSkeletonStudioPage3D(
                 )
                 OutlinedButton(
                     onClick = { viewModel.saveCurrentArmatureAsTemplate(templateNameInput) },
+                    shape = CircleShape,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("save_skeleton_template_button")
                 ) {
                     Text("Save")
@@ -485,6 +491,7 @@ internal fun LeftSkeletonStudioPage3D(
                                     viewModel.renameSkeletonTemplate(tpl.id, templateRenameDraft)
                                     editingTemplateId = null
                                 },
+                                shape = CircleShape,
                                 modifier = Modifier.defaultMinSize(minHeight = 40.dp)
                             ) {
                                 Text("Rename")
@@ -562,6 +569,7 @@ internal fun LeftRiggingStudioPage3D(
                     LinearProgressIndicator(progress = { ui3D.rigJobProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(
                         onClick = { viewModel.cancelRigBackgroundJob() },
+                        shape = CircleShape,
                         modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp)
                     ) { Text("Cancel") }
                 }
@@ -587,12 +595,14 @@ internal fun LeftRiggingStudioPage3D(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(
                     onClick = { viewModel.unbindMeshRig(clearWeights = false) },
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("unbind_rig_button")
                 ) {
                     Text("Unbind (Keep Weights)", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = { viewModel.unbindMeshRig(clearWeights = true) },
+                    shape = CircleShape,
                     modifier = Modifier.weight(1f).defaultMinSize(minHeight = 40.dp).testTag("detach_rig_button")
                 ) {
                     Text("Detach Rig", style = MaterialTheme.typography.labelSmall, color = sc.danger)
@@ -677,6 +687,7 @@ internal fun LeftRiggingStudioPage3D(
                         )
                         OutlinedButton(
                             onClick = { viewModel.applyBatchWeightOperation("ASSIGN_SELECTED", numericWeight) },
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 44.dp).testTag("assign_numeric_weight_button")
                         ) {
                             Text("Set ${String.format(Locale.US, "%.2f", numericWeight)}")
@@ -725,13 +736,13 @@ internal fun LeftRiggingStudioPage3D(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 40.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(if (isAct) sc.buttonHoverFill else sc.cardBg)
-                        .border(1.dp, if (isAct) sc.textPrimary else sc.hairlineBorder, RoundedCornerShape(6.dp))
+                        .border(1.dp, if (isAct) sc.textPrimary else sc.hairlineBorder, CircleShape)
                         .clickable {
                             armObj.let { viewModel.selectBoneInArmature(it.id, vg.boneId) }
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -741,7 +752,7 @@ internal fun LeftRiggingStudioPage3D(
                     }
                     IconButton(
                         onClick = { viewModel.toggleVertexGroupLock(vg.boneId) },
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(36.dp).clip(CircleShape)
                     ) {
                         Icon(
                             imageVector = if (vg.locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
@@ -751,7 +762,7 @@ internal fun LeftRiggingStudioPage3D(
                     }
                     IconButton(
                         onClick = { viewModel.removeVertexGroup(vg.boneId) },
-                        modifier = Modifier.size(36.dp).testTag("remove_vg_${vg.boneId}")
+                        modifier = Modifier.size(36.dp).clip(CircleShape).testTag("remove_vg_${vg.boneId}")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
@@ -954,14 +965,14 @@ internal fun LeftIkConstraintsStudioPage3D(
                             val tName = arm.bones.firstOrNull { it.id == c.targetBoneId }?.name ?: "None"
                             Text("Target: $tName · Inf ${String.format(Locale.US, "%.2f", c.influence)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         }
-                        IconButton(onClick = { viewModel.toggleConstraintOnActiveBone(c.id) }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { viewModel.toggleConstraintOnActiveBone(c.id) }, modifier = Modifier.size(36.dp).clip(CircleShape)) {
                             Icon(
                                 if (c.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                 contentDescription = "Toggle constraint",
                                 tint = if (c.enabled) sc.success else sc.textDisabled
                             )
                         }
-                        IconButton(onClick = { viewModel.removeConstraintFromActiveBone(c.id) }, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = { viewModel.removeConstraintFromActiveBone(c.id) }, modifier = Modifier.size(36.dp).clip(CircleShape)) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove constraint", tint = sc.danger)
                         }
                     }
@@ -1087,6 +1098,7 @@ internal fun LeftRigValidationPosePage3D(
                                 issue.autoFixActionId?.let { fixId ->
                                     OutlinedButton(
                                         onClick = { viewModel.applyRigValidationFix(fixId) },
+                                        shape = CircleShape,
                                         modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("autofix_$fixId")
                                     ) {
                                         Text("Auto-Fix")
@@ -1160,6 +1172,7 @@ internal fun RightBoneRigPropertiesPage3D(
             )
             OutlinedButton(
                 onClick = { viewModel.renameActiveBone(renameInput) },
+                shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {
                 Text("Set")

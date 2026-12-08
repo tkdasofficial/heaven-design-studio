@@ -625,7 +625,7 @@ object SvgAiGifCodec {
 
     private fun argbToHex(argb: Long): String {
         val v = argb.toInt()
-        return String.format("#%02X%02X%02X", (v ushr 16) and 0xFF, (v ushr 8) and 0xFF, v and 0xFF)
+        return String.format(Locale.US, "#%02X%02X%02X", (v ushr 16) and 0xFF, (v ushr 8) and 0xFF, v and 0xFF)
     }
 
     private fun escapeXml(s: String): String = s

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 data class HomeUiState(
     val projects: List<ProjectDocument> = emptyList(),
@@ -732,7 +733,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             val single = UniversalFileEngine.exportProject(
                                 doc = frameDoc,
                                 format = FileFormatId.PNG,
-                                baseName = "${baseName}_frame_${String.format("%03d", idx + 1)}",
+                                baseName = "${baseName}_frame_${String.format(Locale.US, "%03d", idx + 1)}",
                                 options2D = opts2D,
                                 rasterHook = hook
                             )

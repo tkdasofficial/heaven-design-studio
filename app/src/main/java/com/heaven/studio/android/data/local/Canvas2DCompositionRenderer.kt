@@ -88,8 +88,12 @@ object Canvas2DCompositionRenderer {
 
         val compositePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val clipXferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            xfermode = DST_IN_XFERMODE
         }
+        val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val scratchPath = Path()
+        val scratchRectF = RectF()
+        val passBitmapCache = if (imageLoader == null) HashMap<String, Bitmap?>() else null
 
         var activeClipBaseBmp: Bitmap? = null
         try {
@@ -102,12 +106,20 @@ object Canvas2DCompositionRenderer {
                 }
 
                 val layerBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-                var recycledLayerBmp = false
                 try {
                     val layerCanvas = Canvas(layerBmp)
                     layerCanvas.save()
                     layerCanvas.scale(sx, sy)
-                    drawLayerContents(layerCanvas, layer, filesDir, imageLoader)
+                    drawLayerContents(
+                        canvas = layerCanvas,
+                        layer = layer,
+                        filesDir = filesDir,
+                        imageLoader = imageLoader,
+                        paint = drawPaint,
+                        scratchPath = scratchPath,
+                        scratchRectF = scratchRectF,
+                        passBitmapCache = passBitmapCache
+                    )
                     layerCanvas.restore()
 
                     if (layer.isClippingMask && activeClipBaseBmp != null) {
@@ -125,14 +137,14 @@ object Canvas2DCompositionRenderer {
                 } finally {
                     if (activeClipBaseBmp !== layerBmp && !layerBmp.isRecycled) {
                         layerBmp.recycle()
-                        recycledLayerBmp = true
                     }
-                    @Suppress("UNUSED_VARIABLE")
-                    val ignored = recycledLayerBmp
                 }
             }
         } finally {
             activeClipBaseBmp?.let { if (!it.isRecycled) it.recycle() }
+            passBitmapCache?.values?.forEach { bmp ->
+                if (bmp != null && !bmp.isRecycled) bmp.recycle()
+            }
         }
         return outBmp
     }
@@ -265,15 +277,25 @@ object Canvas2DCompositionRenderer {
         canvas: Canvas,
         layer: Layer2D,
         filesDir: File?,
-        imageLoader: ((String) -> Bitmap?)?
+        imageLoader: ((String) -> Bitmap?)?,
+        paint: Paint,
+        scratchPath: Path,
+        scratchRectF: RectF,
+        passBitmapCache: MutableMap<String, Bitmap?>?
     ) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
         // 1. Raster Images
-        layer.images.forEach { imgElem ->
+        for (ii in layer.images.indices) {
+            val imgElem = layer.images[ii]
             val assetBmp = imageLoader?.invoke(imgElem.filePath) ?: run {
                 val f = if (filesDir != null) File(filesDir, imgElem.filePath) else null
-                if (f != null && f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                if (f != null && f.exists()) {
+                    val key = f.absolutePath
+                    if (passBitmapCache != null) {
+                        passBitmapCache.getOrPut(key) { BitmapFactory.decodeFile(key) }
+                    } else {
+                        BitmapFactory.decodeFile(key)
+                    }
+                } else null
             }
             if (assetBmp != null) {
                 try {
@@ -281,34 +303,35 @@ object Canvas2DCompositionRenderer {
                     paint.isAntiAlias = true
                     paint.isFilterBitmap = true
                     paint.alpha = (imgElem.opacity * 255f).roundToInt().coerceIn(0, 255)
-                    val dst = RectF(imgElem.x, imgElem.y, imgElem.x + imgElem.width, imgElem.y + imgElem.height)
+                    scratchRectF.set(imgElem.x, imgElem.y, imgElem.x + imgElem.width, imgElem.y + imgElem.height)
                     canvas.save()
                     if (imgElem.rotationDeg != 0f) {
-                        canvas.rotate(imgElem.rotationDeg, dst.centerX(), dst.centerY())
+                        canvas.rotate(imgElem.rotationDeg, scratchRectF.centerX(), scratchRectF.centerY())
                     }
-                    canvas.drawBitmap(assetBmp, null, dst, paint)
+                    canvas.drawBitmap(assetBmp, null, scratchRectF, paint)
                     canvas.restore()
                 } finally {
-                    if (imageLoader == null && !assetBmp.isRecycled) assetBmp.recycle()
+                    if (imageLoader == null && passBitmapCache == null && !assetBmp.isRecycled) assetBmp.recycle()
                 }
             }
         }
 
         // 2. Shapes
-        layer.shapes.forEach { sh ->
-            drawShape(canvas, sh, paint)
+        for (si in layer.shapes.indices) {
+            drawShape(canvas, layer.shapes[si], paint, scratchPath, scratchRectF)
         }
 
         // 3. Bezier / Vector Paths
-        layer.paths.forEach { bp ->
+        for (bi in layer.paths.indices) {
+            val bp = layer.paths[bi]
             if (bp.nodes.isNotEmpty()) {
-                val path = buildBezierNativePath(bp)
+                buildBezierNativePath(bp, scratchPath)
                 bp.fillArgb?.let { f ->
                     paint.reset()
                     paint.isAntiAlias = true
                     paint.style = Paint.Style.FILL
                     paint.color = f.toInt()
-                    canvas.drawPath(path, paint)
+                    canvas.drawPath(scratchPath, paint)
                 }
                 if (bp.strokeWidth > 0f && bp.strokeArgb != 0L) {
                     paint.reset()
@@ -318,18 +341,20 @@ object Canvas2DCompositionRenderer {
                     paint.strokeJoin = Paint.Join.ROUND
                     paint.strokeWidth = bp.strokeWidth
                     paint.color = bp.strokeArgb.toInt()
-                    canvas.drawPath(path, paint)
+                    canvas.drawPath(scratchPath, paint)
                 }
             }
         }
 
         // 4. Strokes (including Eraser with CLEAR within isolated layer bitmap)
-        layer.strokes.filter { it.points.size >= 2 }.forEach { st ->
-            val path = Path().apply {
-                moveTo(st.points.first().x, st.points.first().y)
-                for (i in 1 until st.points.size) {
-                    lineTo(st.points[i].x, st.points[i].y)
-                }
+        for (sti in layer.strokes.indices) {
+            val st = layer.strokes[sti]
+            if (st.points.size < 2) continue
+            scratchPath.rewind()
+            scratchPath.moveTo(st.points[0].x, st.points[0].y)
+            for (i in 1 until st.points.size) {
+                val p = st.points[i]
+                scratchPath.lineTo(p.x, p.y)
             }
             paint.reset()
             paint.isAntiAlias = true
@@ -339,41 +364,52 @@ object Canvas2DCompositionRenderer {
             paint.strokeWidth = st.width
             if (st.isEraser) {
                 paint.color = Color.TRANSPARENT
-                paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+                paint.xfermode = CLEAR_XFERMODE
             } else {
                 paint.color = modulateArgb(st.colorArgb, st.opacity)
             }
-            canvas.drawPath(path, paint)
+            canvas.drawPath(scratchPath, paint)
         }
 
         // 5. Texts (multi-line, bold, align, lineSpacing, rotation)
-        layer.texts.forEach { tx ->
+        for (ti in layer.texts.indices) {
+            val tx = layer.texts[ti]
             paint.reset()
             paint.isAntiAlias = true
             paint.style = Paint.Style.FILL
             paint.color = tx.colorArgb.toInt()
             paint.textSize = tx.fontSizeSp
-            paint.typeface = Typeface.create(Typeface.DEFAULT, if (tx.bold) Typeface.BOLD else Typeface.NORMAL)
+            paint.typeface = if (tx.bold) BOLD_TYPEFACE else NORMAL_TYPEFACE
             paint.textAlign = when (tx.align) {
                 TextAlign2D.LEFT -> Paint.Align.LEFT
                 TextAlign2D.CENTER -> Paint.Align.CENTER
                 TextAlign2D.RIGHT -> Paint.Align.RIGHT
             }
-            val lines = tx.text.split('\n')
             val lineHeight = tx.fontSizeSp * tx.lineSpacing.coerceIn(0.6f, 3f)
             canvas.save()
             if (tx.rotationDeg != 0f) {
                 canvas.rotate(tx.rotationDeg, tx.x, tx.y)
             }
             val baseOffset = tx.fontSizeSp * 0.85f
-            lines.forEachIndexed { idx, line ->
-                canvas.drawText(line, tx.x, tx.y + baseOffset + idx * lineHeight, paint)
+            if ('\n' in tx.text) {
+                val lines = tx.text.split('\n')
+                for (idx in lines.indices) {
+                    canvas.drawText(lines[idx], tx.x, tx.y + baseOffset + idx * lineHeight, paint)
+                }
+            } else {
+                canvas.drawText(tx.text, tx.x, tx.y + baseOffset, paint)
             }
             canvas.restore()
         }
     }
 
-    private fun drawShape(canvas: Canvas, sh: ShapeElement2D, paint: Paint) {
+    private fun drawShape(
+        canvas: Canvas,
+        sh: ShapeElement2D,
+        paint: Paint,
+        scratchPath: Path,
+        scratchRectF: RectF
+    ) {
         val left = min(sh.x, sh.x + sh.width)
         val top = min(sh.y, sh.y + sh.height)
         val w = abs(sh.width).coerceAtLeast(1f)
@@ -411,28 +447,28 @@ object Canvas2DCompositionRenderer {
                     paint.color = modulateArgb(col, sh.opacity)
                     canvas.drawLine(left, midY, left + w * 0.82f, midY, paint)
 
-                    val head = Path().apply {
-                        moveTo(left + w, midY)
-                        lineTo(left + w * 0.72f, top)
-                        lineTo(left + w * 0.72f, top + h)
-                        close()
-                    }
+                    scratchPath.rewind()
+                    scratchPath.moveTo(left + w, midY)
+                    scratchPath.lineTo(left + w * 0.72f, top)
+                    scratchPath.lineTo(left + w * 0.72f, top + h)
+                    scratchPath.close()
                     paint.reset()
                     paint.isAntiAlias = true
                     paint.style = Paint.Style.FILL
                     paint.color = modulateArgb(col, sh.opacity)
-                    canvas.drawPath(head, paint)
+                    canvas.drawPath(scratchPath, paint)
                 }
             }
             else -> {
-                val path = buildClosedShapePath(sh.kind, left, top, w, h, sh.cornerRadius, sh.sides, sh.innerRadiusRatio)
+                buildClosedShapePath(sh.kind, left, top, w, h, sh.cornerRadius, sh.sides, sh.innerRadiusRatio, scratchPath, scratchRectF)
                 val shouldFill = sh.useGradient || sh.fillArgb != 0L
                 if (shouldFill) {
                     paint.reset()
                     paint.isAntiAlias = true
                     paint.style = Paint.Style.FILL
                     if (sh.useGradient) {
-                        val stops = sh.effectiveGradientStops().map { modulateArgb(it, sh.opacity) }.toIntArray()
+                        val rawStops = sh.effectiveGradientStops()
+                        val stops = IntArray(rawStops.size) { i -> modulateArgb(rawStops[i], sh.opacity) }
                         paint.shader = if (sh.gradientType == GradientType2D.RADIAL) {
                             RadialGradient(
                                 cx,
@@ -454,7 +490,7 @@ object Canvas2DCompositionRenderer {
                     } else {
                         paint.color = modulateArgb(sh.fillArgb, sh.opacity)
                     }
-                    canvas.drawPath(path, paint)
+                    canvas.drawPath(scratchPath, paint)
                 }
                 if (sh.strokeWidth > 0f && sh.strokeArgb != 0L) {
                     paint.reset()
@@ -463,7 +499,7 @@ object Canvas2DCompositionRenderer {
                     paint.strokeJoin = Paint.Join.ROUND
                     paint.strokeWidth = sh.strokeWidth
                     paint.color = modulateArgb(sh.strokeArgb, sh.opacity)
-                    canvas.drawPath(path, paint)
+                    canvas.drawPath(scratchPath, paint)
                 }
             }
         }
@@ -478,16 +514,19 @@ object Canvas2DCompositionRenderer {
         h: Float,
         cornerRadius: Float,
         sides: Int,
-        innerRatio: Float
-    ): Path {
-        val path = Path()
+        innerRatio: Float,
+        path: Path,
+        rect: RectF
+    ) {
+        path.rewind()
         when (kind) {
             ShapeKind2D.RECTANGLE -> {
-                val rect = RectF(left, top, left + w, top + h)
+                rect.set(left, top, left + w, top + h)
                 path.addRoundRect(rect, cornerRadius.coerceAtLeast(0f), cornerRadius.coerceAtLeast(0f), Path.Direction.CW)
             }
             ShapeKind2D.ELLIPSE -> {
-                path.addOval(RectF(left, top, left + w, top + h), Path.Direction.CW)
+                rect.set(left, top, left + w, top + h)
+                path.addOval(rect, Path.Direction.CW)
             }
             ShapeKind2D.TRIANGLE -> {
                 path.moveTo(left + w * 0.5f, top)
@@ -528,14 +567,13 @@ object Canvas2DCompositionRenderer {
             }
             ShapeKind2D.LINE, ShapeKind2D.ARROW -> Unit
         }
-        return path
     }
 
-    private fun buildBezierNativePath(bp: BezierPath2D): Path {
-        val path = Path()
+    private fun buildBezierNativePath(bp: BezierPath2D, path: Path) {
+        path.rewind()
         val nodes = bp.nodes
-        if (nodes.isEmpty()) return path
-        path.moveTo(nodes.first().x, nodes.first().y)
+        if (nodes.isEmpty()) return
+        path.moveTo(nodes[0].x, nodes[0].y)
         if (bp.nodeType == BezierNodeType.SMOOTH && nodes.size >= 3) {
             for (i in 1 until nodes.size - 1) {
                 val c = nodes[i]
@@ -552,7 +590,6 @@ object Canvas2DCompositionRenderer {
             }
         }
         if (bp.closed && nodes.size >= 3) path.close()
-        return path
     }
 
     private fun modulateArgb(argb: Long, factorAlpha: Float): Int {
@@ -562,12 +599,22 @@ object Canvas2DCompositionRenderer {
         return (outA shl 24) or (base and 0x00FFFFFF)
     }
 
+    private val CLEAR_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+    private val DST_IN_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+    private val MULTIPLY_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+    private val SCREEN_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+    private val OVERLAY_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
+    private val DARKEN_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
+    private val LIGHTEN_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
+    private val NORMAL_TYPEFACE = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    private val BOLD_TYPEFACE = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
     private fun toPorterDuffXfermode(mode: BlendMode2D): PorterDuffXfermode? = when (mode) {
         BlendMode2D.NORMAL -> null
-        BlendMode2D.MULTIPLY -> PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
-        BlendMode2D.SCREEN -> PorterDuffXfermode(PorterDuff.Mode.SCREEN)
-        BlendMode2D.OVERLAY -> PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
-        BlendMode2D.DARKEN -> PorterDuffXfermode(PorterDuff.Mode.DARKEN)
-        BlendMode2D.LIGHTEN -> PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
+        BlendMode2D.MULTIPLY -> MULTIPLY_XFERMODE
+        BlendMode2D.SCREEN -> SCREEN_XFERMODE
+        BlendMode2D.OVERLAY -> OVERLAY_XFERMODE
+        BlendMode2D.DARKEN -> DARKEN_XFERMODE
+        BlendMode2D.LIGHTEN -> LIGHTEN_XFERMODE
     }
 }

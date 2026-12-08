@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +56,7 @@ import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.Vec3d
 import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.LocalStudioMetrics
+import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -135,7 +135,7 @@ fun StudioIconButton(
     selected: Boolean = false,
     enabled: Boolean = true,
     tint: Color? = null,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = CircleShape,
     outlined: Boolean = true,
     compact: Boolean = false
 ) {
@@ -169,14 +169,23 @@ fun StudioIconButton(
     }
     val minSize = if (compact) 40.dp else metrics.minTouchTarget
     val iconSize = if (compact) 19.dp else 21.dp
+    val effectiveShape = if (shape == CircleShape || !metrics.alwaysShowIconLabels) CircleShape else shape
 
     Box(
         modifier = modifier
-            .defaultMinSize(minWidth = minSize, minHeight = minSize)
-            .clip(shape)
+            .then(
+                if (metrics.alwaysShowIconLabels) {
+                    Modifier
+                        .defaultMinSize(minWidth = minSize, minHeight = minSize)
+                        .padding(horizontal = 0.dp)
+                } else {
+                    Modifier.size(minSize)
+                }
+            )
+            .clip(effectiveShape)
             .background(bg)
             .then(
-                if (border != Color.Transparent) Modifier.border(1.dp, border, shape) else Modifier
+                if (border != Color.Transparent) Modifier.border(1.dp, border, effectiveShape) else Modifier
             )
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .focusable(enabled = enabled, interactionSource = interactionSource)
@@ -186,7 +195,13 @@ fun StudioIconButton(
                 enabled = enabled,
                 onClick = onClick
             )
-            .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 4.dp)
+            .then(
+                if (metrics.alwaysShowIconLabels) {
+                    Modifier.padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 4.dp)
+                } else {
+                    Modifier
+                }
+            )
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
@@ -238,7 +253,7 @@ fun StudioSegmentedTab(
     Surface(
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(CircleShape)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .focusable(enabled = enabled, interactionSource = interactionSource)
             .clickable(
@@ -248,7 +263,7 @@ fun StudioSegmentedTab(
                 onClick = onClick
             ),
         color = bg,
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, border)
     ) {
         Row(
@@ -301,12 +316,12 @@ fun StudioPanelHeader(
                 Box(
                     modifier = Modifier
                         .size(32.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(if (isHoverOrFocus) sc.buttonHoverFill else sc.buttonIdleFill)
                         .border(
                             1.dp,
                             if (isHoverOrFocus) sc.buttonHoverBorder else sc.buttonIdleBorder,
-                            RoundedCornerShape(6.dp)
+                            CircleShape
                         )
                         .hoverable(interactionSource = interactionSource)
                         .focusable(interactionSource = interactionSource)
@@ -355,7 +370,6 @@ fun StudioSectionLabel(
     Text(
         text = text.uppercase(),
         style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.6.sp
         ),
@@ -406,7 +420,7 @@ fun StudioCategoryRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .hoverable(interactionSource = interactionSource, enabled = enabled)
             .focusable(enabled = enabled, interactionSource = interactionSource)
             .clickable(
@@ -417,7 +431,7 @@ fun StudioCategoryRow(
             )
             .testTag(testTag),
         color = rowBg,
-        shape = RoundedCornerShape(10.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, rowBorder)
     ) {
         Row(
@@ -507,7 +521,7 @@ fun StudioCollapsibleGroup(
                 if (badgeText != null) {
                     Text(
                         text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         color = sc.textSecondary
                     )
                 }
@@ -582,7 +596,7 @@ fun StudioActionButton(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interactionSource,
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = if (isHoverOrFocus) sc.buttonHoverFill else sc.buttonIdleFill,
             contentColor = fgCol,
@@ -590,7 +604,7 @@ fun StudioActionButton(
             disabledContentColor = sc.textDisabled
         ),
         border = BorderStroke(1.dp, borderCol),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         modifier = modifier
             .defaultMinSize(minHeight = 38.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
@@ -621,7 +635,7 @@ fun StudioPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = sc.activeFill,
             contentColor = sc.onActiveFill,
@@ -665,7 +679,7 @@ fun StudioSliderRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(valueText, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textSecondary)
+            Text(valueText, style = StudioMonoTextStyle, color = sc.textSecondary)
         }
         Slider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
@@ -699,9 +713,9 @@ fun StudioToggleRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 40.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(CircleShape)
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -793,14 +807,14 @@ fun StudioNumericInput(
     ) {
         Surface(
             color = accentColor.copy(alpha = 0.16f),
-            shape = RoundedCornerShape(4.dp),
+            shape = CircleShape,
             border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = accentColor,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
             )
         }
         OutlinedTextField(
@@ -810,7 +824,7 @@ fun StudioNumericInput(
             suffix = if (suffix.isNotEmpty()) {
                 { Text(suffix, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary) }
             } else null,
-            textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+            textStyle = StudioMonoTextStyle,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             modifier = Modifier
                 .weight(1f)
@@ -939,14 +953,14 @@ fun CapabilityBadge(
     Surface(
         modifier = modifier,
         color = bg,
-        shape = RoundedCornerShape(4.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             maxLines = 1
         )
     }
@@ -1079,6 +1093,7 @@ fun ProjectContentThumbnail(
                     modifier = Modifier.size(28.dp)
                 )
             } else {
+                val scratchPath = remember { Path() }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cw = doc.canvas2D.widthPx.toFloat().coerceAtLeast(1f)
                     val ch = doc.canvas2D.heightPx.toFloat().coerceAtLeast(1f)
@@ -1096,10 +1111,13 @@ fun ProjectContentThumbnail(
                         }
                         layer.strokes.forEach { st ->
                             if (st.points.size >= 2) {
-                                val p = Path()
-                                p.moveTo(st.points.first().x * sx, st.points.first().y * sy)
-                                st.points.drop(1).forEach { pt -> p.lineTo(pt.x * sx, pt.y * sy) }
-                                drawPath(p, color = Color(st.colorArgb), style = Stroke(width = (st.width * sx).coerceAtLeast(1.5f)))
+                                scratchPath.rewind()
+                                scratchPath.moveTo(st.points.first().x * sx, st.points.first().y * sy)
+                                for (i in 1 until st.points.size) {
+                                    val pt = st.points[i]
+                                    scratchPath.lineTo(pt.x * sx, pt.y * sy)
+                                }
+                                drawPath(scratchPath, color = Color(st.colorArgb), style = Stroke(width = (st.width * sx).coerceAtLeast(1.5f)))
                             }
                         }
                         layer.texts.forEach { tx ->

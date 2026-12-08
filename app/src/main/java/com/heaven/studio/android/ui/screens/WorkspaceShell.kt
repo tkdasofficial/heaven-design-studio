@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -318,18 +319,18 @@ fun WorkspaceShell(
                                     .padding(bottom = 8.dp)
                                     .testTag("floating_contextual_toolbar"),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = CircleShape,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     floatingContextContent()
                                     IconButton(
                                         onClick = onDismissContextToolbar,
-                                        modifier = Modifier.size(34.dp).testTag("dismiss_context_toolbar")
+                                        modifier = Modifier.size(34.dp).clip(CircleShape).testTag("dismiss_context_toolbar")
                                     ) {
                                         Icon(
                                             Icons.Outlined.Close,
@@ -530,7 +531,7 @@ private fun WorkspaceSidePanel(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
+                    IconButton(onClick = onCollapse, modifier = Modifier.size(32.dp).clip(CircleShape)) {
                         Icon(
                             imageVector = if (isRightPanel) Icons.Outlined.ChevronRight else Icons.Outlined.ChevronLeft,
                             contentDescription = "Collapse $title",
@@ -574,7 +575,7 @@ private fun WorkspaceBottomPanel(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(title, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
-                IconButton(onClick = onCollapse, modifier = Modifier.size(30.dp)) {
+                IconButton(onClick = onCollapse, modifier = Modifier.size(32.dp).clip(CircleShape)) {
                     Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Collapse $title", modifier = Modifier.size(18.dp))
                 }
             }

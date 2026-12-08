@@ -6,8 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
@@ -78,13 +80,14 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 46.dp)
+                            .clip(CircleShape)
                             .clickable { selectedCategory = cat }
                             .testTag("settings_cat_${cat.name.lowercase()}"),
                         color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = CircleShape,
                         border = BorderStroke(1.dp, if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                             Text(
                                 text = cat.label,
                                 style = MaterialTheme.typography.labelLarge,
@@ -139,6 +142,7 @@ fun SettingsScreen(
                                 }
                                 statusNotice = "Restored ${selectedCategory.label} defaults"
                             },
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                         ) {
                             Text("Restore Defaults")
@@ -153,6 +157,7 @@ fun SettingsScreen(
                                 ThemeMode.entries.forEach { m ->
                                     FilterChip(
                                         selected = settings.themeMode == m,
+                                        shape = CircleShape,
                                         onClick = { onUpdate { it.copy(themeMode = m) }; statusNotice = "Applied ${m.label} theme" },
                                         label = { Text(m.label) }
                                     )
@@ -162,14 +167,14 @@ fun SettingsScreen(
                         SettingSection("UI Scale (${(settings.uiScale * 100).toInt()}%)") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(0.85f to "85%", 1.0f to "100%", 1.15f to "115%").forEach { (s, lbl) ->
-                                    FilterChip(selected = settings.uiScale == s, onClick = { onUpdate { it.copy(uiScale = s) } }, label = { Text(lbl) })
+                                    FilterChip(selected = settings.uiScale == s, shape = CircleShape, onClick = { onUpdate { it.copy(uiScale = s) } }, label = { Text(lbl) })
                                 }
                             }
                         }
                         SettingSection("Layout Density") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 DensityMode.entries.forEach { d ->
-                                    FilterChip(selected = settings.densityMode == d, onClick = { onUpdate { it.copy(densityMode = d) } }, label = { Text(d.label) })
+                                    FilterChip(selected = settings.densityMode == d, shape = CircleShape, onClick = { onUpdate { it.copy(densityMode = d) } }, label = { Text(d.label) })
                                 }
                             }
                         }
@@ -182,7 +187,7 @@ fun SettingsScreen(
                         SettingSection("Default Side Panel Behavior") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PanelStartupBehavior.entries.forEach { b ->
-                                    FilterChip(selected = settings.defaultPanelBehavior == b, onClick = { onUpdate { it.copy(defaultPanelBehavior = b) } }, label = { Text(b.label) })
+                                    FilterChip(selected = settings.defaultPanelBehavior == b, shape = CircleShape, onClick = { onUpdate { it.copy(defaultPanelBehavior = b) } }, label = { Text(b.label) })
                                 }
                             }
                         }
@@ -191,6 +196,7 @@ fun SettingsScreen(
                                 ViewportLayoutMode.entries.forEach { mode ->
                                     FilterChip(
                                         selected = settings.viewportLayoutMode == mode,
+                                        shape = CircleShape,
                                         onClick = {
                                             onUpdate { it.copy(viewportLayoutMode = mode) }
                                             statusNotice = "Viewport layout: ${mode.label}"
@@ -207,7 +213,7 @@ fun SettingsScreen(
                         SettingSection("3D Startup Projection") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ProjectionMode.entries.forEach { p ->
-                                    FilterChip(selected = settings.defaultViewportProjection == p, onClick = { onUpdate { it.copy(defaultViewportProjection = p) } }, label = { Text(p.label) })
+                                    FilterChip(selected = settings.defaultViewportProjection == p, shape = CircleShape, onClick = { onUpdate { it.copy(defaultViewportProjection = p) } }, label = { Text(p.label) })
                                 }
                             }
                         }
@@ -217,7 +223,7 @@ fun SettingsScreen(
                         SettingSection("Touch Gesture Mapping") {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 GestureMapping.entries.forEach { gm ->
-                                    FilterChip(selected = settings.gestureMapping == gm, onClick = { onUpdate { it.copy(gestureMapping = gm) } }, label = { Text(gm.label) })
+                                    FilterChip(selected = settings.gestureMapping == gm, shape = CircleShape, onClick = { onUpdate { it.copy(gestureMapping = gm) } }, label = { Text(gm.label) })
                                 }
                             }
                         }
@@ -227,14 +233,14 @@ fun SettingsScreen(
                         SettingSection("Long-Press Behavior") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 LongPressBehavior.entries.forEach { lp ->
-                                    FilterChip(selected = settings.longPressBehavior == lp, onClick = { onUpdate { it.copy(longPressBehavior = lp) } }, label = { Text(lp.label) })
+                                    FilterChip(selected = settings.longPressBehavior == lp, shape = CircleShape, onClick = { onUpdate { it.copy(longPressBehavior = lp) } }, label = { Text(lp.label) })
                                 }
                             }
                         }
                         SettingToggle("Enable Selection Precision Mode by Default", settings.defaultPrecisionMode) { v ->
                             onUpdate { it.copy(defaultPrecisionMode = v) }
                         }
-                        SettingSection("Touch Sensitivity (${String.format("%.1fx", settings.touchSensitivity)})") {
+                        SettingSection("Touch Sensitivity (${String.format(java.util.Locale.US, "%.1fx", settings.touchSensitivity)})") {
                             Slider(
                                 value = settings.touchSensitivity,
                                 onValueChange = { v -> onUpdate { it.copy(touchSensitivity = v) } },
@@ -258,7 +264,7 @@ fun SettingsScreen(
                         SettingSection("Viewport Quality") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ViewportQuality.entries.forEach { q ->
-                                    FilterChip(selected = settings.viewportQuality == q, onClick = { onUpdate { it.copy(viewportQuality = q) } }, label = { Text(q.label) })
+                                    FilterChip(selected = settings.viewportQuality == q, shape = CircleShape, onClick = { onUpdate { it.copy(viewportQuality = q) } }, label = { Text(q.label) })
                                 }
                             }
                         }
@@ -268,14 +274,14 @@ fun SettingsScreen(
                         SettingSection("Texture Preview Limit") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("512", "1K", "2K", "4K").forEach { lim ->
-                                    FilterChip(selected = settings.texturePreviewLimit == lim, onClick = { onUpdate { it.copy(texturePreviewLimit = lim) } }, label = { Text(lim) })
+                                    FilterChip(selected = settings.texturePreviewLimit == lim, shape = CircleShape, onClick = { onUpdate { it.copy(texturePreviewLimit = lim) } }, label = { Text(lim) })
                                 }
                             }
                         }
                         SettingSection("FPS Cap") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(30, 60).forEach { fps ->
-                                    FilterChip(selected = settings.fpsCap == fps, onClick = { onUpdate { it.copy(fpsCap = fps) } }, label = { Text("$fps FPS") })
+                                    FilterChip(selected = settings.fpsCap == fps, shape = CircleShape, onClick = { onUpdate { it.copy(fpsCap = fps) } }, label = { Text("$fps FPS") })
                                 }
                             }
                         }
@@ -288,7 +294,7 @@ fun SettingsScreen(
                         SettingSection("Autosave Interval") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(30 to "30 sec", 60 to "1 min", 180 to "3 min", 300 to "5 min").forEach { (sec, lbl) ->
-                                    FilterChip(selected = settings.autosaveIntervalSec == sec, onClick = { onUpdate { it.copy(autosaveIntervalSec = sec) } }, label = { Text(lbl) })
+                                    FilterChip(selected = settings.autosaveIntervalSec == sec, shape = CircleShape, onClick = { onUpdate { it.copy(autosaveIntervalSec = sec) } }, label = { Text(lbl) })
                                 }
                             }
                         }
@@ -298,7 +304,7 @@ fun SettingsScreen(
                         SettingSection("Local Recovery History Limit") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(3, 5, 10).forEach { lim ->
-                                    FilterChip(selected = settings.localRecoveryHistoryLimit == lim, onClick = { onUpdate { it.copy(localRecoveryHistoryLimit = lim) } }, label = { Text("$lim snapshots") })
+                                    FilterChip(selected = settings.localRecoveryHistoryLimit == lim, shape = CircleShape, onClick = { onUpdate { it.copy(localRecoveryHistoryLimit = lim) } }, label = { Text("$lim snapshots") })
                                 }
                             }
                         }
@@ -308,14 +314,14 @@ fun SettingsScreen(
                         SettingSection("Default 2D Canvas Size") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(1080 to 1080, 1920 to 1080, 2048 to 2048, 3840 to 2160).forEach { (w, h) ->
-                                    FilterChip(selected = settings.default2DWidth == w && settings.default2DHeight == h, onClick = { onUpdate { it.copy(default2DWidth = w, default2DHeight = h) } }, label = { Text("${w}×${h}") })
+                                    FilterChip(selected = settings.default2DWidth == w && settings.default2DHeight == h, shape = CircleShape, onClick = { onUpdate { it.copy(default2DWidth = w, default2DHeight = h) } }, label = { Text("${w}×${h}") })
                                 }
                             }
                         }
                         SettingSection("Default 3D Units") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SceneUnits.entries.forEach { u ->
-                                    FilterChip(selected = settings.default3DUnits == u, onClick = { onUpdate { it.copy(default3DUnits = u) } }, label = { Text(u.label) })
+                                    FilterChip(selected = settings.default3DUnits == u, shape = CircleShape, onClick = { onUpdate { it.copy(default3DUnits = u) } }, label = { Text(u.label) })
                                 }
                             }
                         }
@@ -333,21 +339,21 @@ fun SettingsScreen(
                         SettingSection("Default Export Format") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ExportFormatsCatalog.allFormats.take(5).forEach { fmt ->
-                                    FilterChip(selected = settings.defaultExportFormatId == fmt.id, onClick = { onUpdate { it.copy(defaultExportFormatId = fmt.id) } }, label = { Text(fmt.extension.uppercase()) })
+                                    FilterChip(selected = settings.defaultExportFormatId == fmt.id, shape = CircleShape, onClick = { onUpdate { it.copy(defaultExportFormatId = fmt.id) } }, label = { Text(fmt.extension.uppercase()) })
                                 }
                             }
                         }
                         SettingSection("Default Texture Size") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("512", "1K", "2K", "4K").forEach { sz ->
-                                    FilterChip(selected = settings.defaultExportTextureSize == sz, onClick = { onUpdate { it.copy(defaultExportTextureSize = sz) } }, label = { Text(sz) })
+                                    FilterChip(selected = settings.defaultExportTextureSize == sz, shape = CircleShape, onClick = { onUpdate { it.copy(defaultExportTextureSize = sz) } }, label = { Text(sz) })
                                 }
                             }
                         }
                         SettingSection("Default 3D Axis Preset") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("Y-Up / Right-Handed", "Z-Up / Blender-Style", "Y-Up / Left-Handed").forEach { ax ->
-                                    FilterChip(selected = settings.defaultExportAxisPreset == ax, onClick = { onUpdate { it.copy(defaultExportAxisPreset = ax) } }, label = { Text(ax) })
+                                    FilterChip(selected = settings.defaultExportAxisPreset == ax, shape = CircleShape, onClick = { onUpdate { it.copy(defaultExportAxisPreset = ax) } }, label = { Text(ax) })
                                 }
                             }
                         }
@@ -421,6 +427,7 @@ fun SettingsScreen(
                                 Button(
                                     onClick = { showResetConfirm = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    shape = CircleShape,
                                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("settings_reset_all_button")
                                 ) {
                                     Text("Reset All Settings")

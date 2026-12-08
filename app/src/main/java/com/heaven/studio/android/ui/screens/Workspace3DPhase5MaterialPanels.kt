@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.materials.MaterialPresetsAndWorkflows
 import com.heaven.studio.android.ui.components.StudioActionButton
@@ -31,6 +30,7 @@ import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
+import java.util.Locale
 
 @Composable
 internal fun LeftMaterialStudioPage3D(
@@ -103,13 +103,13 @@ internal fun LeftMaterialStudioPage3D(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(mat.name, style = MaterialTheme.typography.labelMedium, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${mat.workflow.label.take(5)} • M ${"%.1f".format(mat.metallic)} R ${"%.1f".format(mat.roughness)} • $assignedCount obj",
+                                    "${mat.workflow.label.take(5)} • M ${String.format(Locale.US, "%.1f", mat.metallic)} R ${String.format(Locale.US, "%.1f", mat.roughness)} • $assignedCount obj",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = sc.textSecondary,
                                     maxLines = 1
                                 )
                             }
-                            IconButton(onClick = { viewModel.duplicateMaterial(mat.id) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { viewModel.duplicateMaterial(mat.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate Material", modifier = Modifier.size(15.dp), tint = sc.buttonIdleLabel)
                             }
                             IconButton(
@@ -117,11 +117,11 @@ internal fun LeftMaterialStudioPage3D(
                                     renameTargetId = if (renameTargetId == mat.id) null else mat.id
                                     renameDraft = mat.name
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(28.dp).clip(CircleShape)
                             ) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "Rename Material", modifier = Modifier.size(15.dp), tint = sc.buttonIdleLabel)
                             }
-                            IconButton(onClick = { viewModel.deleteMaterial(mat.id) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { viewModel.deleteMaterial(mat.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete Material", modifier = Modifier.size(15.dp), tint = sc.danger)
                             }
                         }
@@ -167,16 +167,16 @@ internal fun LeftMaterialStudioPage3D(
                     val slotMat = scene.materials.firstOrNull { it.id == mid }
                     Surface(
                         color = sc.cardBg,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = CircleShape,
                         border = BorderStroke(1.dp, sc.hairlineBorder)
                     ) {
-                        Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("#$idx ${slotMat?.name ?: mid}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                             Icon(
                                 Icons.Outlined.Close,
                                 contentDescription = "Unassign Slot",
                                 tint = sc.danger,
-                                modifier = Modifier.size(14.dp).clickable { viewModel.removeMaterialAssignmentFromSelected(mid) }
+                                modifier = Modifier.size(14.dp).clip(CircleShape).clickable { viewModel.removeMaterialAssignmentFromSelected(mid) }
                             )
                         }
                     }

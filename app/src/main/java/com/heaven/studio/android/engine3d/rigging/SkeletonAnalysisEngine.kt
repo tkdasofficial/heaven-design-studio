@@ -5,6 +5,7 @@ import com.heaven.studio.android.engine3d.HierarchyTransformResolver
 import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
 import com.heaven.studio.android.engine3d.Vec3
+import java.util.Locale
 import kotlin.math.*
 
 data class MeshSliceStats(
@@ -205,12 +206,12 @@ object SkeletonAnalysisEngine {
 
         val suspectedProfile = when {
             wheelCenters.isNotEmpty() || "car" in joinedNames || "wheel" in joinedNames || "chassis" in joinedNames || "door" in joinedNames -> {
-                landmarks += "Chassis Bounding Box (${"%.2f".format(sizeX)} x ${"%.2f".format(sizeY)} x ${"%.2f".format(sizeZ)})"
+                landmarks += "Chassis Bounding Box (${String.format(Locale.US, "%.2f", sizeX)} x ${String.format(Locale.US, "%.2f", sizeY)} x ${String.format(Locale.US, "%.2f", sizeZ)})"
                 if (wheelCenters.isNotEmpty()) landmarks += "${wheelCenters.size} Wheel Assemblies Detected"
                 SkeletonProfile.MECHANICAL
             }
             sizeZ > sizeY * 1.25f && sizeY < sizeZ -> {
-                landmarks += "Horizontal Spine Axis (Z=${"%.2f".format(sizeZ)}m)"
+                landmarks += "Horizontal Spine Axis (Z=${String.format(Locale.US, "%.2f", sizeZ)}m)"
                 landmarks += "Front & Rear Stance Envelope"
                 if ("wing" in joinedNames || "dragon" in joinedNames) SkeletonProfile.CREATURE else SkeletonProfile.QUADRUPED
             }
@@ -224,9 +225,9 @@ object SkeletonAnalysisEngine {
                 SkeletonProfile.STYLIZED
             }
             else -> {
-                landmarks += "Pelvis Center @ Y=${"%.2f".format(minY + sizeY * 0.48f)}"
-                landmarks += "Shoulder Span @ Y=${"%.2f".format(minY + sizeY * 0.78f)}"
-                landmarks += "Cranial Apex @ Y=${"%.2f".format(maxY)}"
+                landmarks += "Pelvis Center @ Y=${String.format(Locale.US, "%.2f", minY + sizeY * 0.48f)}"
+                landmarks += "Shoulder Span @ Y=${String.format(Locale.US, "%.2f", minY + sizeY * 0.78f)}"
+                landmarks += "Cranial Apex @ Y=${String.format(Locale.US, "%.2f", maxY)}"
                 if ("finger" in joinedNames || "eye" in joinedNames || partNames.size >= 8) {
                     landmarks += "Facial & Finger Sub-Parts Detected"
                     SkeletonProfile.HUMAN

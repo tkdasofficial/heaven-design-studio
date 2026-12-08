@@ -1,5 +1,6 @@
 package com.heaven.studio.android
 
+import android.app.Application
 import android.content.Context
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
@@ -12,6 +13,7 @@ import com.heaven.studio.android.io.ExportOptions2D
 import com.heaven.studio.android.io.FileFormatId
 import com.heaven.studio.android.io.codecs2d.SvgAiGifCodec
 import com.heaven.studio.android.io.codecs2d.Universal2DEngine
+import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -358,5 +360,56 @@ class Phase2DCanvasAndExportTest {
         assertEquals(ShapeKind2D.STAR, decShape.kind)
         assertEquals(0.4f, decShape.innerRadiusRatio, 0.001f)
         assertEquals(listOf(0xFFFF0000L, 0xFF00FF00L, 0xFF0000FFL), decShape.gradientStopsArgb)
+    }
+
+    @Test
+    fun `text and bezier elements support resize rotation duplication and deletion in WorkspaceViewModel`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = WorkspaceViewModel(app)
+        val text = TextElement2D(id = "tx_1", text = "HEAVEN", x = 100f, y = 120f, fontSizeSp = 24f)
+        val bezier = BezierPath2D(
+            id = "bp_1",
+            nodes = listOf(Point2D(40f, 40f), Point2D(120f, 40f), Point2D(120f, 120f)),
+            closed = true
+        )
+        val doc = make2DDoc(
+            w = 400,
+            h = 400,
+            layers = listOf(
+                Layer2D(
+                    id = "layer_1",
+                    name = "Layer 1",
+                    texts = listOf(text),
+                    paths = listOf(bezier)
+                )
+            )
+        )
+        vm.openProjectDocument(doc, AppSettings(), isNarrowLandscape = false)
+
+        // Select text, resize, rotate, duplicate, and verify both original + duplicate exist
+        vm.select2DElementAt(110f, 130f)
+        assertEquals("tx_1", vm.ui2D.value.selectedElementId)
+        vm.resizeSelected2DElement(dw = 40f, dh = 0f, isContinuous = false)
+        val resizedText = vm.shell.value.project!!.state2D.frames[0].layers[0].texts.first { it.id == "tx_1" }
+        assertTrue("Expected font size to grow from 24sp, got ${resizedText.fontSizeSp}", resizedText.fontSizeSp > 24f)
+        vm.setSelected2DRotation(45f, isContinuous = false)
+        val rotatedText = vm.shell.value.project!!.state2D.frames[0].layers[0].texts.first { it.id == "tx_1" }
+        assertEquals(45f, rotatedText.rotationDeg, 0.01f)
+        vm.duplicateSelected2DElement()
+        assertEquals(2, vm.shell.value.project!!.state2D.frames[0].layers[0].texts.size)
+        vm.deleteSelected2DElement()
+        assertEquals(1, vm.shell.value.project!!.state2D.frames[0].layers[0].texts.size)
+
+        // Select bezier path, resize proportionally, duplicate, then delete duplicate
+        vm.select2DElementAt(80f, 80f)
+        assertEquals("bp_1", vm.ui2D.value.selectedElementId)
+        val beforeSpan = Canvas2DTransformOps.pathBounds(vm.shell.value.project!!.state2D.frames[0].layers[0].paths[0])!!.width
+        vm.resizeSelected2DElement(dw = 80f, dh = 80f, isContinuous = false)
+        val afterSpan = Canvas2DTransformOps.pathBounds(vm.shell.value.project!!.state2D.frames[0].layers[0].paths[0])!!.width
+        assertTrue("Expected Bezier path width ($afterSpan) > original ($beforeSpan)", afterSpan > beforeSpan)
+        vm.duplicateSelected2DElement()
+        assertEquals(2, vm.shell.value.project!!.state2D.frames[0].layers[0].paths.size)
+        vm.deleteSelected2DElement()
+        assertEquals(1, vm.shell.value.project!!.state2D.frames[0].layers[0].paths.size)
     }
 }

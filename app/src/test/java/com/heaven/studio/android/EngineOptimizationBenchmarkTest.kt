@@ -3,6 +3,7 @@ package com.heaven.studio.android
 import com.heaven.studio.android.data.local.ProjectJsonCodec
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.*
+import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -337,5 +338,72 @@ class EngineOptimizationBenchmarkTest {
 
         val (near, far) = Math3D.computeDynamicNearFar(cameraDistance = 7.5, maxRenderDistance = 16000.0)
         assertTrue("Tight depth precision at default camera distance (far/near <= 5000)", far / near <= 5000f)
+    }
+
+    @Test
+    fun `shader node prepared graph matches evaluatePixel and preview LRU cache accelerates repeated previews`() {
+        ShaderNodeEngine.clearPreviewCache()
+        assertEquals(0, ShaderNodeEngine.previewCacheSize())
+
+        val baseMat = MaterialSlot3D(
+            id = "mat_shader_bench",
+            name = "NoiseMetal",
+            baseColorArgb = 0xFF38BDF8L,
+            roughness = 0.28f,
+            metallic = 0.72f,
+            useShaderGraph = true
+        )
+        var graph = ShaderNodeEngine.createDefaultPrincipledGraph(baseMat)
+        val (gNoise, noiseNode) = ShaderNodeEngine.addNode(graph, ShaderNodeType.NOISE_TEXTURE, 120f, 120f)
+        val (gRamp, rampNode) = ShaderNodeEngine.addNode(gNoise, ShaderNodeType.COLOR_RAMP, 280f, 120f)
+        val principledId = gRamp.nodes.first { it.type == ShaderNodeType.PRINCIPLED_PBR }.id
+        var connected = ShaderNodeEngine.connectNodes(gRamp, noiseNode.id, "Fac", rampNode.id, "Fac")
+        connected = ShaderNodeEngine.connectNodes(connected, rampNode.id, "Color", principledId, "Base Color")
+
+        val prepared = ShaderNodeEngine.prepareGraph(connected, emptyMap())
+        val uSamples = floatArrayOf(0.11f, 0.37f, 0.64f, 0.89f)
+        val vSamples = floatArrayOf(0.19f, 0.52f, 0.77f, 0.93f)
+        for (u in uSamples) {
+            for (v in vSamples) {
+                val a = ShaderNodeEngine.evaluatePixel(connected, emptyMap(), u, v)
+                val b = prepared.evaluatePixel(u, v)
+                assertEquals(a.baseR, b.baseR, 1e-5f)
+                assertEquals(a.baseG, b.baseG, 1e-5f)
+                assertEquals(a.baseB, b.baseB, 1e-5f)
+                assertEquals(a.roughness, b.roughness, 1e-5f)
+                assertEquals(a.metallic, b.metallic, 1e-5f)
+            }
+        }
+
+        val compileStart = System.nanoTime()
+        val compiled = ShaderNodeEngine.compileGraphToPbrTextures(connected, emptyMap(), resolution = 128)
+        val compileMs = (System.nanoTime() - compileStart) / 1_000_000.0
+        assertEquals(4, compiled.size)
+        assertEquals(128 * 128, compiled[TextureMapChannel.BASE_COLOR]!!.flattenedArgb.size)
+        println("BENCHMARK: compileGraphToPbrTextures(128x128)=${compileMs}ms")
+
+        val shaderMat = baseMat.copy(shaderGraph = connected, useShaderGraph = true)
+        val missStart = System.nanoTime()
+        val firstPreview = ShaderNodeEngine.renderMaterialPreviewSphere(shaderMat, emptyMap(), size = 80)
+        val missMs = (System.nanoTime() - missStart) / 1_000_000.0
+
+        val hitStart = System.nanoTime()
+        val secondPreview = ShaderNodeEngine.renderMaterialPreviewSphere(shaderMat, emptyMap(), size = 80)
+        val hitMs = (System.nanoTime() - hitStart) / 1_000_000.0
+        assertArrayEquals(firstPreview, secondPreview)
+        assertEquals(1, ShaderNodeEngine.previewCacheSize())
+        println("BENCHMARK: renderMaterialPreviewSphere(80x80) miss=${missMs}ms hit=${hitMs}ms")
+
+        // Verify LRU bound <= 32 entries across 40 distinct materials
+        for (i in 0 until 40) {
+            ShaderNodeEngine.renderMaterialPreviewSphere(
+                MaterialSlot3D(id = "lru_$i", name = "Mat $i", roughness = (i % 10) * 0.1f),
+                emptyMap(),
+                size = 32
+            )
+        }
+        assertTrue("Preview LRU cache size (${ShaderNodeEngine.previewCacheSize()}) must remain bounded <= 32", ShaderNodeEngine.previewCacheSize() <= 32)
+        ShaderNodeEngine.clearPreviewCache()
+        assertEquals(0, ShaderNodeEngine.previewCacheSize())
     }
 }

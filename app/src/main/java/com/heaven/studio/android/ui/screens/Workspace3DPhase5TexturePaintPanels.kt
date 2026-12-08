@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -86,7 +87,7 @@ internal fun LeftTexturePaintStudioPage3D(
                 onClick = { viewModel.undoPaintStroke() },
                 enabled = ui3D.paintStrokeCanUndo,
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 36.dp).testTag("paint_undo_btn"),
-                shape = RoundedCornerShape(8.dp)
+                shape = CircleShape
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "Undo Paint", modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
@@ -96,7 +97,7 @@ internal fun LeftTexturePaintStudioPage3D(
                 onClick = { viewModel.redoPaintStroke() },
                 enabled = ui3D.paintStrokeCanRedo,
                 modifier = Modifier.weight(1f).defaultMinSize(minHeight = 36.dp).testTag("paint_redo_btn"),
-                shape = RoundedCornerShape(8.dp)
+                shape = CircleShape
             ) {
                 Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "Redo Paint", modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
@@ -313,7 +314,7 @@ internal fun LeftTextureBakeStudioPage3D(
         if (ui3D.bakeJobActive) {
             LinearProgressIndicator(progress = { ui3D.bakeJobProgress }, modifier = Modifier.fillMaxWidth())
             Text(ui3D.bakeJobMessage, style = MaterialTheme.typography.labelSmall, color = sc.info)
-            OutlinedButton(onClick = { viewModel.cancelTextureBakeJob() }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { viewModel.cancelTextureBakeJob() }, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
                 Text("Cancel Bake")
             }
         } else {
@@ -371,7 +372,7 @@ internal fun Texture2DPaintPane(
                         viewModel.setTexture2DEditorOpen(false)
                         viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = false) }
                     },
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(28.dp).clip(CircleShape)
                 ) {
                     Icon(Icons.Outlined.Close, contentDescription = "Close 2D Texture Pane", modifier = Modifier.size(16.dp), tint = sc.textPrimary)
                 }
@@ -434,17 +435,17 @@ internal fun Texture2DPaintPane(
                     val isAct = layer.id == activeTex.activeLayerId
                     Surface(
                         color = if (isAct) sc.activeFill else sc.cardBg,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = CircleShape,
                         border = BorderStroke(1.dp, if (isAct) sc.activeFill else sc.hairlineBorder),
-                        modifier = Modifier.clickable { viewModel.selectTextureLayer(activeTex.id, layer.id) }
+                        modifier = Modifier.clip(CircleShape).clickable { viewModel.selectTextureLayer(activeTex.id, layer.id) }
                     ) {
-                        Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(layer.name, style = MaterialTheme.typography.labelSmall, color = if (isAct) sc.onActiveFill else sc.textPrimary)
                             Icon(
                                 if (layer.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                                 contentDescription = "Toggle Layer Visibility",
                                 tint = if (isAct) sc.onActiveFill else sc.textSecondary,
-                                modifier = Modifier.size(13.dp).clickable {
+                                modifier = Modifier.size(14.dp).clip(CircleShape).clickable {
                                     viewModel.updateTextureLayer(activeTex.id, layer.id) { it.copy(isVisible = !it.isVisible) }
                                 }
                             )
@@ -453,7 +454,7 @@ internal fun Texture2DPaintPane(
                                     Icons.Outlined.Close,
                                     contentDescription = "Delete Texture Layer",
                                     tint = sc.danger,
-                                    modifier = Modifier.size(13.dp).clickable { viewModel.deleteTextureLayer(activeTex.id, layer.id) }
+                                    modifier = Modifier.size(14.dp).clip(CircleShape).clickable { viewModel.deleteTextureLayer(activeTex.id, layer.id) }
                                 )
                             }
                         }

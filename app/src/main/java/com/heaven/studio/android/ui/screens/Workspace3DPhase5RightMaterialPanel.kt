@@ -33,6 +33,7 @@ import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.components.StudioSliderRow
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
+import java.util.Locale
 
 internal val Phase5QuickColorSwatches = listOf(
     0xFFF8FAFC, 0xFF94A3B8, 0xFF1E293B, 0xFFEF4444, 0xFFF97316,
@@ -292,14 +293,17 @@ internal fun RightMaterialPage3D(
                             }
                         }
                         if (binding != null) {
-                            Icon(
-                                Icons.Outlined.Close,
-                                contentDescription = "Clear Channel",
-                                tint = sc.danger,
-                                modifier = Modifier.size(16.dp).clickable {
-                                    viewModel.bindTextureToMaterialChannel(activeMat.id, channel, null)
-                                }
-                            )
+                            IconButton(
+                                onClick = { viewModel.bindTextureToMaterialChannel(activeMat.id, channel, null) },
+                                modifier = Modifier.size(28.dp).clip(CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Close,
+                                    contentDescription = "Clear Channel",
+                                    tint = sc.danger,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -350,10 +354,16 @@ internal fun RightMaterialPage3D(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                             Text(layer.name, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                             Row {
-                                IconButton(onClick = { viewModel.updateMaterialLayer(activeMat.id, layer.id) { it.copy(enabled = !it.enabled) } }, modifier = Modifier.size(24.dp)) {
+                                IconButton(
+                                    onClick = { viewModel.updateMaterialLayer(activeMat.id, layer.id) { it.copy(enabled = !it.enabled) } },
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                ) {
                                     Icon(if (layer.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, "Toggle Layer", tint = sc.buttonIdleLabel, modifier = Modifier.size(14.dp))
                                 }
-                                IconButton(onClick = { viewModel.deleteMaterialLayer(activeMat.id, layer.id) }, modifier = Modifier.size(24.dp)) {
+                                IconButton(
+                                    onClick = { viewModel.deleteMaterialLayer(activeMat.id, layer.id) },
+                                    modifier = Modifier.size(28.dp).clip(CircleShape)
+                                ) {
                                     Icon(Icons.Outlined.Close, "Delete Layer", modifier = Modifier.size(14.dp), tint = sc.danger)
                                 }
                             }
@@ -444,7 +454,7 @@ internal fun PbrSliderRow(
 ) {
     StudioSliderRow(
         label = label,
-        valueText = "%.2f".format(value),
+        valueText = String.format(Locale.US, "%.2f", value),
         value = value,
         valueRange = range,
         onValueChange = onValueChange,

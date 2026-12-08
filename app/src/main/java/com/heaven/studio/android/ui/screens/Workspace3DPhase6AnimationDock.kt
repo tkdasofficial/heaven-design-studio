@@ -31,17 +31,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.animation.InterpolationEngine
 import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -169,10 +168,10 @@ fun Workspace3DPhase6AnimationDock(
                 val timeSec = (ui3D.subFrame - activeClip.startFrame) / activeClip.fps.coerceAtLeast(1).toFloat()
                 Surface(
                     color = sc.buttonIdleFill,
-                    shape = RoundedCornerShape(6.dp),
+                    shape = CircleShape,
                     border = BorderStroke(1.dp, sc.buttonIdleBorder),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .clickable {
                             viewModel.updateAnimPreferences3D { it.copy(showSecondsInRuler = !it.showSecondsInRuler) }
                         }
@@ -180,13 +179,13 @@ fun Workspace3DPhase6AnimationDock(
                 ) {
                     Text(
                         text = if (scene.animPreferences.showSecondsInRuler) {
-                            String.format(java.util.Locale.US, "%.2fs / %dfps", timeSec, activeClip.fps)
+                            String.format(Locale.US, "%.2fs / %dfps", timeSec, activeClip.fps)
                         } else {
                             "${scene.currentFrame}/${activeClip.endFrame} (${activeClip.fps}f)"
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
+                        style = StudioMonoTextStyle,
                         color = sc.textPrimary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
 
@@ -221,13 +220,13 @@ fun Workspace3DPhase6AnimationDock(
                 Button(
                     onClick = { viewModel.insertSmartKeyframe3D() },
                     enabled = primarySelected != null || scene.materials.isNotEmpty(),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    shape = CircleShape,
                     modifier = Modifier.defaultMinSize(minHeight = 30.dp).testTag("dock_tl_insert_key")
                 ) {
                     Icon(Icons.Outlined.Key, null, modifier = Modifier.size(13.dp))
                     Spacer(Modifier.width(3.dp))
-                    Text("+ Key", fontSize = 11.sp)
+                    Text("+ Key", style = MaterialTheme.typography.labelSmall)
                 }
 
                 if (currentTab == AnimWorkspaceSubTab.GRAPH_EDITOR) {
@@ -336,6 +335,7 @@ private fun TimelineScrubberView(
                 }
                 .testTag("timeline_scrubber_canvas")
         ) {
+            val diamondPath = remember { Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -379,14 +379,13 @@ private fun TimelineScrubberView(
                     val x = ((kf - startF) / span) * w
                     val y = h * 0.48f
                     val r = 5.5f
-                    val path = Path().apply {
-                        moveTo(x, y - r)
-                        lineTo(x + r, y)
-                        lineTo(x, y + r)
-                        lineTo(x - r, y)
-                        close()
-                    }
-                    drawPath(path, sc.selectionPrimary)
+                    diamondPath.rewind()
+                    diamondPath.moveTo(x, y - r)
+                    diamondPath.lineTo(x + r, y)
+                    diamondPath.lineTo(x, y + r)
+                    diamondPath.lineTo(x - r, y)
+                    diamondPath.close()
+                    drawPath(diamondPath, sc.selectionPrimary)
                 }
 
                 // Markers
@@ -416,7 +415,7 @@ private fun TimelineScrubberView(
         ) {
             Text(
                 text = "Clip: ${clip.name} · ${clip.tracks.size} tracks · ${allKeyFrames.size} key frames · ${clip.markers.size} markers · ${clip.events.size} events",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = sc.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -425,14 +424,16 @@ private fun TimelineScrubberView(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
                     onClick = { viewModel.addAnimationMarker3D("M${clip.markers.size + 1}") },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(22.dp).testTag("timeline_add_marker_btn")
-                ) { Text("+Marker", fontSize = 10.sp) }
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(24.dp).testTag("timeline_add_marker_btn")
+                ) { Text("+Marker", style = MaterialTheme.typography.labelSmall) }
                 TextButton(
                     onClick = { viewModel.addAnimationEvent3D("Step", "Footstep") },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.height(22.dp).testTag("timeline_add_event_btn")
-                ) { Text("+Event", fontSize = 10.sp) }
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.height(24.dp).testTag("timeline_add_event_btn")
+                ) { Text("+Event", style = MaterialTheme.typography.labelSmall) }
             }
         }
     }
@@ -458,7 +459,7 @@ private fun DopeSheetView(
         ) {
             Text(
                 text = "Sel:${ui3D.selectedKeyframeIds.size}",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontFamily = FontFamily.Monospace),
+                style = StudioMonoTextStyle,
                 color = sc.textPrimary
             )
             SmallActionChip("-2f", enabled = ui3D.selectedKeyframeIds.isNotEmpty(), tag = "dope_shift_left") {
@@ -492,7 +493,7 @@ private fun DopeSheetView(
 
         if (clip.tracks.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No keyed tracks yet. Tap + Key to keyframe selected objects or bones.", fontSize = 11.sp, color = sc.textSecondary)
+                Text("No keyed tracks yet. Tap + Key to keyframe selected objects or bones.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             }
         } else {
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -509,8 +510,7 @@ private fun DopeSheetView(
                         ) {
                             Text(
                                 text = trk.name,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = sc.textPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -543,7 +543,7 @@ private fun DopeSheetView(
                         ) {
                             Text(
                                 text = ch.property.shortLabel,
-                                fontSize = 9.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = Color(ch.colorArgb),
                                 maxLines = 1,
                                 modifier = Modifier.width(74.dp)
@@ -595,6 +595,7 @@ private fun DopeKeyRowCanvas(
                 }
             }
     ) {
+        val diamondPath = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -605,10 +606,9 @@ private fun DopeKeyRowCanvas(
                 val cy = h * 0.5f
                 val isSel = kf.id in selectedIds
                 val r = if (isSel) 5.2f else 4f
-                val path = Path().apply {
-                    moveTo(x, cy - r); lineTo(x + r, cy); lineTo(x, cy + r); lineTo(x - r, cy); close()
-                }
-                drawPath(path, if (isSel) sc.selectionPrimary else color)
+                diamondPath.rewind()
+                diamondPath.moveTo(x, cy - r); diamondPath.lineTo(x + r, cy); diamondPath.lineTo(x, cy + r); diamondPath.lineTo(x - r, cy); diamondPath.close()
+                drawPath(diamondPath, if (isSel) sc.selectionPrimary else color)
             }
         }
     }
@@ -626,7 +626,7 @@ private fun GraphEditorView(
     }
     if (allChannels.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Insert keyframes to inspect & edit Bezier F-Curves.", fontSize = 11.sp, color = sc.textSecondary)
+            Text("Insert keyframes to inspect & edit Bezier F-Curves.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
         }
         return
     }
@@ -668,16 +668,17 @@ private fun GraphEditorView(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Post:${activeChannel.postExtrapolation.name.take(4)}", fontSize = 9.sp, color = sc.textSecondary)
+                Text("Post:${activeChannel.postExtrapolation.name.take(4)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                 TextButton(
                     onClick = {
                         val entries = ExtrapolationMode.entries
                         val next = entries[(entries.indexOf(activeChannel.postExtrapolation) + 1) % entries.size]
                         viewModel.setChannelExtrapolation3D(activeChannel.id, post = next)
                     },
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    modifier = Modifier.height(20.dp).testTag("graph_extrap_cycle")
-                ) { Text("Cycle", fontSize = 9.sp) }
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(22.dp).testTag("graph_extrap_cycle")
+                ) { Text("Cycle", style = MaterialTheme.typography.labelSmall) }
             }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(allChannels, key = { it.second.id }) { (trk, ch) ->
@@ -685,9 +686,10 @@ private fun GraphEditorView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isFocused) sc.buttonHoverFill else sc.panelElevated, RoundedCornerShape(4.dp))
+                            .clip(CircleShape)
+                            .background(if (isFocused) sc.buttonHoverFill else sc.panelElevated)
                             .clickable { viewModel.selectChannelInGraph3D(trk.id, ch.id) }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -695,7 +697,7 @@ private fun GraphEditorView(
                             Box(Modifier.size(7.dp).background(Color(ch.colorArgb), CircleShape))
                             Text(
                                 text = "${trk.name.take(6)}.${ch.property.shortLabel}",
-                                fontSize = 9.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = if (ch.visible) sc.textPrimary else sc.textDisabled,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -703,7 +705,7 @@ private fun GraphEditorView(
                         }
                         Text(
                             text = if (ch.visible) "V" else "-",
-                            fontSize = 9.sp,
+                            style = MaterialTheme.typography.labelSmall,
                             color = sc.textSecondary,
                             modifier = Modifier.clickable { viewModel.toggleChannelFlags3D(ch.id, toggleVisible = true) }.padding(horizontal = 3.dp)
                         )
@@ -783,6 +785,9 @@ private fun GraphEditorView(
                 }
                 .testTag("graph_fcurve_canvas")
         ) {
+            val curvePath = remember { Path() }
+            val activeStroke = remember { Stroke(width = 2.4f, cap = StrokeCap.Round) }
+            val inactiveStroke = remember { Stroke(width = 1.4f, cap = StrokeCap.Round) }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
@@ -799,19 +804,19 @@ private fun GraphEditorView(
 
                 // Draw sampled curves
                 visibleChannels.forEach { ch ->
-                    val path = Path()
+                    curvePath.rewind()
                     val samples = 64
                     for (s in 0..samples) {
                         val f = startF + (s / samples.toFloat()) * span
                         val v = InterpolationEngine.evaluateChannel(ch, f, 0f)
                         val pt = toScreen(f, v)
-                        if (s == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
+                        if (s == 0) curvePath.moveTo(pt.x, pt.y) else curvePath.lineTo(pt.x, pt.y)
                     }
                     val isSelCh = ch.id == activeChannel.id
                     drawPath(
-                        path = path,
+                        path = curvePath,
                         color = Color(ch.colorArgb).copy(alpha = if (isSelCh) 1f else 0.45f),
-                        style = Stroke(width = if (isSelCh) 2.4f else 1.4f, cap = StrokeCap.Round)
+                        style = if (isSelCh) activeStroke else inactiveStroke
                     )
                 }
 
@@ -859,12 +864,13 @@ private fun LipSyncDockView(
         ) {
             OutlinedButton(
                 onClick = { audioLauncher.launch(arrayOf("audio/*")) },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.height(26.dp).testTag("lipsync_import_audio_btn")
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(28.dp).testTag("lipsync_import_audio_btn")
             ) {
                 Icon(Icons.Outlined.AudioFile, null, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(clip.audioTrack?.fileName?.take(14) ?: "Load WAV/MP3/OGG", fontSize = 10.sp)
+                Text(clip.audioTrack?.fileName?.take(14) ?: "Load WAV/MP3/OGG", style = MaterialTheme.typography.labelSmall)
             }
             listOf(VisemeId.REST, VisemeId.MBP, VisemeId.AA, VisemeId.E, VisemeId.I, VisemeId.O, VisemeId.U, VisemeId.FV).forEach { v ->
                 SmallActionChip(
@@ -875,9 +881,10 @@ private fun LipSyncDockView(
             }
             Button(
                 onClick = { viewModel.addVisemeAtCurrentFrame3D() },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.height(26.dp).testTag("lipsync_place_viseme_btn")
-            ) { Text("+ ${ui3D.selectedVisemeId.name}", fontSize = 10.sp) }
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(28.dp).testTag("lipsync_place_viseme_btn")
+            ) { Text("+ ${ui3D.selectedVisemeId.name}", style = MaterialTheme.typography.labelSmall) }
         }
 
         // Waveform + Viseme keys strip
@@ -910,7 +917,7 @@ private fun LipSyncDockView(
             if (clip.audioTrack == null && visemes.isEmpty()) {
                 Text(
                     "Load local WAV/MP3/OGG for waveform visualization or place Viseme keys along frames.",
-                    fontSize = 10.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = sc.textSecondary,
                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 8.dp)
                 )
@@ -930,23 +937,22 @@ private fun SmallActionChip(
     val sc = LocalStudioColors.current
     Surface(
         color = if (selected) sc.activeFill else sc.buttonIdleFill,
-        shape = RoundedCornerShape(5.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, if (selected) sc.activeFill else sc.buttonIdleBorder),
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
+            .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .let { if (tag.isNotBlank()) it.testTag(tag) else it }
     ) {
         Text(
             text = label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = when {
                 !enabled -> sc.textDisabled
                 selected -> sc.onActiveFill
                 else -> sc.buttonIdleLabel
             },
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
 }

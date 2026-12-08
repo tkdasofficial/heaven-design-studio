@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 // =========================================================================
 // TEXTURE ASSET CREATION, PROCEDURAL GENERATORS & LAYERED 2D EDITOR
@@ -406,7 +407,7 @@ private fun WorkspaceViewModel.commitPaintOutcome(outcome: TexturePaintingEngine
         it.copy(
             paintStrokeCanUndo = paintUndoStack.canUndo,
             paintStrokeCanRedo = paintUndoStack.canRedo,
-            lastPaintHitInfo = "UV (${"%.2f".format(outcome.hitUvU)}, ${"%.2f".format(outcome.hitUvV)})"
+            lastPaintHitInfo = "UV (${String.format(Locale.US, "%.2f", outcome.hitUvU)}, ${String.format(Locale.US, "%.2f", outcome.hitUvV)})"
         )
     }
     bumpMaterialRevision()

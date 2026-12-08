@@ -16,12 +16,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.components.StudioPrimaryButton
@@ -29,6 +28,7 @@ import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.*
 import com.heaven.studio.android.ui.viewmodel.*
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -202,13 +202,13 @@ fun Workspace3DPhase6RightAnimationPage(
                 onClick = { viewModel.insertSmartKeyframe3D(interpolation) },
                 enabled = selectedObject != null || scene.materials.isNotEmpty(),
                 modifier = Modifier.weight(1f).testTag("tl3d_insert_keyframe"),
-                shape = RoundedCornerShape(8.dp)
+                shape = CircleShape
             ) { Text("+ Keyframe", style = MaterialTheme.typography.labelSmall) }
             OutlinedButton(
                 onClick = { viewModel.deleteKeyframeAtCurrentFrame3D() },
                 enabled = selectedObject != null,
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(8.dp)
+                shape = CircleShape
             ) { Text("- Keyframe", style = MaterialTheme.typography.labelSmall) }
         }
 
@@ -268,7 +268,7 @@ internal fun ClipsAndMarkersPanel3D(
             OutlinedTextField(
                 value = newClipName,
                 onValueChange = { newClipName = it },
-                placeholder = { Text("Clip name", fontSize = 11.sp) },
+                placeholder = { Text("Clip name", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -286,21 +286,21 @@ internal fun ClipsAndMarkersPanel3D(
             val isSel = clip.id == activeClip.id
             Surface(
                 color = if (isSel) sc.buttonHoverFill else sc.cardBg,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, if (isSel) sc.strongBorder else sc.hairlineBorder),
-                modifier = Modifier.fillMaxWidth().clickable { viewModel.selectAnimationClip3D(clip.id) }
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { viewModel.selectAnimationClip3D(clip.id) }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(clip.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${clip.startFrame}..${clip.endFrame} · ${clip.fps}fps · ${clip.tracks.size} trk", fontSize = 9.sp, color = sc.textSecondary)
+                        Text(clip.name, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${clip.startFrame}..${clip.endFrame} · ${clip.fps}fps · ${clip.tracks.size} trk", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     }
                     if (scene.animationClips.size > 1) {
-                        IconButton(onClick = { viewModel.deleteAnimationClip3D(clip.id) }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { viewModel.deleteAnimationClip3D(clip.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                             Icon(Icons.Outlined.Delete, "Delete Clip", tint = sc.danger, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -309,8 +309,8 @@ internal fun ClipsAndMarkersPanel3D(
         }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = { viewModel.duplicateActiveClip3D() }, modifier = Modifier.weight(1f)) {
-                Text("Duplicate Clip", fontSize = 10.sp)
+            OutlinedButton(onClick = { viewModel.duplicateActiveClip3D() }, shape = CircleShape, modifier = Modifier.weight(1f)) {
+                Text("Duplicate Clip", style = MaterialTheme.typography.labelSmall)
             }
             StudioSegmentedTab("Loop", activeClip.loopEnabled, { viewModel.updateActiveClipTiming3D(loopEnabled = !activeClip.loopEnabled) }, Modifier.weight(0.7f))
         }
@@ -335,38 +335,38 @@ internal fun ClipsAndMarkersPanel3D(
             OutlinedTextField(
                 value = customFpsText,
                 onValueChange = { customFpsText = it },
-                label = { Text("FPS", fontSize = 10.sp) },
+                label = { Text("FPS", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
-            OutlinedButton(onClick = { customFpsText.toIntOrNull()?.let { viewModel.updateActiveClipTiming3D(fps = it) } }) {
-                Text("Set FPS", fontSize = 10.sp)
+            OutlinedButton(onClick = { customFpsText.toIntOrNull()?.let { viewModel.updateActiveClipTiming3D(fps = it) } }, shape = CircleShape) {
+                Text("Set FPS", style = MaterialTheme.typography.labelSmall)
             }
-            OutlinedButton(onClick = { viewModel.updateActiveClipTiming3D(endFrame = (activeClip.endFrame + 30).coerceAtMost(2400)) }) {
-                Text("+30f", fontSize = 10.sp)
+            OutlinedButton(onClick = { viewModel.updateActiveClipTiming3D(endFrame = (activeClip.endFrame + 30).coerceAtMost(2400)) }, shape = CircleShape) {
+                Text("+30f", style = MaterialTheme.typography.labelSmall)
             }
         }
 
         HorizontalDivider(color = sc.hairlineBorder)
         StudioSectionLabel("Markers (${activeClip.markers.size}) & Events (${activeClip.events.size})")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(value = markerName, onValueChange = { markerName = it }, placeholder = { Text("Marker label", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = markerName, onValueChange = { markerName = it }, placeholder = { Text("Marker label", style = MaterialTheme.typography.labelSmall) }, singleLine = true, modifier = Modifier.weight(1f))
             StudioPrimaryButton(label = "+Mark", onClick = { viewModel.addAnimationMarker3D(markerName); markerName = "" })
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(value = eventName, onValueChange = { eventName = it }, placeholder = { Text("Event (e.g. Footstep)", fontSize = 10.sp) }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = eventName, onValueChange = { eventName = it }, placeholder = { Text("Event (e.g. Footstep)", style = MaterialTheme.typography.labelSmall) }, singleLine = true, modifier = Modifier.weight(1f))
             StudioPrimaryButton(label = "+Ev", onClick = { viewModel.addAnimationEvent3D(eventName.ifBlank { "Event" }, "Gameplay"); eventName = "" })
         }
         activeClip.markers.forEach { m ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("F${m.frame.roundToInt()} · ${m.name}", fontSize = 10.sp, color = sc.warning)
-                TextButton(onClick = { viewModel.deleteAnimationMarker3D(m.id) }) { Text("Rm", fontSize = 10.sp) }
+                Text("F${m.frame.roundToInt()} · ${m.name}", style = MaterialTheme.typography.labelSmall, color = sc.warning)
+                TextButton(onClick = { viewModel.deleteAnimationMarker3D(m.id) }, shape = CircleShape) { Text("Rm", style = MaterialTheme.typography.labelSmall) }
             }
         }
         activeClip.events.forEach { ev ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("F${ev.frame.roundToInt()} · ${ev.name} [${ev.category}]", fontSize = 10.sp, color = sc.info)
-                TextButton(onClick = { viewModel.deleteAnimationEvent3D(ev.id) }) { Text("Rm", fontSize = 10.sp) }
+                Text("F${ev.frame.roundToInt()} · ${ev.name} [${ev.category}]", style = MaterialTheme.typography.labelSmall, color = sc.info)
+                TextButton(onClick = { viewModel.deleteAnimationEvent3D(ev.id) }, shape = CircleShape) { Text("Rm", style = MaterialTheme.typography.labelSmall) }
             }
         }
     }
@@ -392,7 +392,7 @@ internal fun LayersAndMasksPanel3D(
             OutlinedTextField(
                 value = newLayerName,
                 onValueChange = { newLayerName = it },
-                placeholder = { Text("Layer name", fontSize = 10.sp) },
+                placeholder = { Text("Layer name", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -412,16 +412,16 @@ internal fun LayersAndMasksPanel3D(
                 color = if (isSel) sc.buttonHoverFill else sc.cardBg,
                 shape = RoundedCornerShape(8.dp),
                 border = BorderStroke(1.dp, if (isSel) sc.strongBorder else sc.hairlineBorder),
-                modifier = Modifier.fillMaxWidth().clickable { viewModel.selectAnimationLayer3D(layer.id) }
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { viewModel.selectAnimationLayer3D(layer.id) }
             ) {
                 Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${layer.name} (${layer.tracks.size} trk)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary)
+                        Text("${layer.name} (${layer.tracks.size} trk)", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             StudioSegmentedTab("Mute", layer.muted, { viewModel.updateAnimationLayer3D(layer.id) { it.copy(muted = !it.muted) } })
                             StudioSegmentedTab("Solo", layer.solo, { viewModel.updateAnimationLayer3D(layer.id) { it.copy(solo = !it.solo) } })
                             if (layer.id != "layer_base") {
-                                IconButton(onClick = { viewModel.deleteAnimationLayer3D(layer.id) }, modifier = Modifier.size(24.dp)) {
+                                IconButton(onClick = { viewModel.deleteAnimationLayer3D(layer.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                                     Icon(Icons.Outlined.Delete, "Delete Layer", tint = sc.danger, modifier = Modifier.size(14.dp))
                                 }
                             }
@@ -434,13 +434,13 @@ internal fun LayersAndMasksPanel3D(
                             }, Modifier.weight(1f))
                         }
                     }
-                    Text("Weight ${(layer.weight * 100).roundToInt()}%", fontSize = 10.sp, color = sc.textSecondary)
+                    Text("Weight ${(layer.weight * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     Slider(
                         value = layer.weight,
                         onValueChange = { w -> viewModel.updateAnimationLayer3D(layer.id) { it.copy(weight = w) } },
                         valueRange = 0f..1f
                     )
-                    Text("Bone Mask Preset", fontSize = 10.sp, color = sc.textSecondary)
+                    Text("Bone Mask Preset", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         BodyRegionMaskPreset.entries.filter { it != BodyRegionMaskPreset.CUSTOM }.forEach { preset ->
                             StudioSegmentedTab(
@@ -480,7 +480,7 @@ internal fun PoseLibraryPanel3D(
             OutlinedTextField(
                 value = poseName,
                 onValueChange = { poseName = it },
-                placeholder = { Text("Pose name", fontSize = 10.sp) },
+                placeholder = { Text("Pose name", style = MaterialTheme.typography.labelSmall) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -493,26 +493,27 @@ internal fun PoseLibraryPanel3D(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
                 onClick = { viewModel.mirrorArmaturePose3D() },
+                shape = CircleShape,
                 modifier = Modifier.weight(1f).testTag("anim_mirror_pose_btn")
-            ) { Text("Mirror Pose L↔R", fontSize = 10.sp) }
+            ) { Text("Mirror Pose L↔R", style = MaterialTheme.typography.labelSmall) }
             StudioSegmentedTab("Sel Bones", selectedOnly, { selectedOnly = !selectedOnly }, Modifier.weight(0.8f))
         }
-        Text("Apply Blend: ${(blendPercent * 100).roundToInt()}%", fontSize = 10.sp, color = sc.textSecondary)
+        Text("Apply Blend: ${(blendPercent * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = blendPercent, onValueChange = { blendPercent = it }, valueRange = 0.05f..1f)
 
         if (scene.poseLibrary.isEmpty()) {
-            Text("Pose your skeleton bones and tap Capture to build a reusable pose library.", fontSize = 11.sp, color = sc.textSecondary)
+            Text("Pose your skeleton bones and tap Capture to build a reusable pose library.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
         } else {
             scene.poseLibrary.forEach { pose ->
-                Surface(color = sc.cardBg, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
+                Surface(color = sc.cardBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
                     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(pose.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary)
-                            Text("${pose.bones.size} bones · ${pose.category}", fontSize = 9.sp, color = sc.textSecondary)
+                            Text(pose.name, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
+                            Text("${pose.bones.size} bones · ${pose.category}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             StudioPrimaryButton(label = "Apply", onClick = { viewModel.applyPoseAsset3D(pose.id, blendPercent, selectedOnly) })
-                            IconButton(onClick = { viewModel.deletePoseAsset3D(pose.id) }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { viewModel.deletePoseAsset3D(pose.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                                 Icon(Icons.Outlined.Delete, "Delete Pose", tint = sc.danger, modifier = Modifier.size(15.dp))
                             }
                         }
@@ -565,8 +566,9 @@ internal fun CharacterAndRetargetPanel3D(
             )
             OutlinedButton(
                 onClick = { viewModel.makeClipLoopSeamless3D() },
+                shape = CircleShape,
                 modifier = Modifier.weight(1f).testTag("anim_loop_seamless_btn")
-            ) { Text("Clean Loop", fontSize = 10.sp) }
+            ) { Text("Clean Loop", style = MaterialTheme.typography.labelSmall) }
         }
 
         // Root Motion Controls
@@ -574,7 +576,7 @@ internal fun CharacterAndRetargetPanel3D(
         Surface(color = sc.cardBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
             Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Root Motion Extraction", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = sc.textPrimary)
+                    Text("Root Motion Extraction", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.textPrimary)
                     Switch(checked = rm.enabled, onCheckedChange = { en -> viewModel.updateRootMotion3D { it.copy(enabled = en) } })
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -594,35 +596,39 @@ internal fun CharacterAndRetargetPanel3D(
             if (footBone != null) {
                 Surface(color = sc.cardBg, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, sc.hairlineBorder)) {
                     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Foot Lock (${footBone.name})", fontSize = 11.sp, color = sc.textPrimary)
+                        Text("Foot Lock (${footBone.name})", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("Start:", fontSize = 10.sp, color = sc.textSecondary)
+                                Text("Start:", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                 TextButton(
                                     onClick = { footStart = (footStart - 1).coerceAtLeast(activeClip.startFrame) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp).testTag("foot_start_dec")
-                                ) { Text("-", fontSize = 12.sp) }
-                                Text("F$footStart", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = sc.textPrimary)
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(28.dp).testTag("foot_start_dec")
+                                ) { Text("-", style = MaterialTheme.typography.labelMedium) }
+                                Text("F$footStart", style = StudioMonoTextStyle, color = sc.textPrimary)
                                 TextButton(
                                     onClick = { footStart = (footStart + 1).coerceAtMost(footEnd) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp).testTag("foot_start_inc")
-                                ) { Text("+", fontSize = 12.sp) }
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(28.dp).testTag("foot_start_inc")
+                                ) { Text("+", style = MaterialTheme.typography.labelMedium) }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("End:", fontSize = 10.sp, color = sc.textSecondary)
+                                Text("End:", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                                 TextButton(
                                     onClick = { footEnd = (footEnd - 1).coerceAtLeast(footStart) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp).testTag("foot_end_dec")
-                                ) { Text("-", fontSize = 12.sp) }
-                                Text("F$footEnd", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = sc.textPrimary)
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(28.dp).testTag("foot_end_dec")
+                                ) { Text("-", style = MaterialTheme.typography.labelMedium) }
+                                Text("F$footEnd", style = StudioMonoTextStyle, color = sc.textPrimary)
                                 TextButton(
                                     onClick = { footEnd = (footEnd + 1).coerceAtMost(activeClip.endFrame) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp).testTag("foot_end_inc")
-                                ) { Text("+", fontSize = 12.sp) }
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(28.dp).testTag("foot_end_inc")
+                                ) { Text("+", style = MaterialTheme.typography.labelMedium) }
                             }
                         }
                         StudioPrimaryButton(
@@ -644,27 +650,28 @@ internal fun CharacterAndRetargetPanel3D(
             StudioSectionLabel("Retarget Mapping & Diagnostics")
             if (report != null) {
                 Text(
-                    "Mapped ${report.mappedCount} bone(s) · Transferred ${report.transferredKeyframes} keys · Scale ${String.format(java.util.Locale.US, "%.2fx", report.profile.hipHeightRatio)}",
-                    fontSize = 10.sp,
+                    "Mapped ${report.mappedCount} bone(s) · Transferred ${report.transferredKeyframes} keys · Scale ${String.format(Locale.US, "%.2fx", report.profile.hipHeightRatio)}",
+                    style = MaterialTheme.typography.labelSmall,
                     color = sc.success
                 )
-                report.warnings.forEach { w -> Text("• $w", fontSize = 10.sp, color = sc.warning) }
+                report.warnings.forEach { w -> Text("• $w", style = MaterialTheme.typography.labelSmall, color = sc.warning) }
             }
             if (activeProfile != null && activeArm != null && activeArm.bones.isNotEmpty()) {
                 val targetBones = activeArm.bones
                 activeProfile.mappings.take(12).forEach { entry ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(entry.sourceBoneName, fontSize = 10.sp, color = sc.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(entry.sourceBoneName, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         TextButton(
                             onClick = {
                                 val curIdx = targetBones.indexOfFirst { it.id == entry.targetBoneId }
                                 val nextBone = targetBones[(curIdx + 1) % targetBones.size]
                                 viewModel.updateManualBoneMapping3D(activeProfile.id, entry.sourceBoneName, nextBone.id)
                             },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                            modifier = Modifier.height(26.dp)
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(28.dp)
                         ) {
-                            Text(entry.targetBoneName ?: "Unmapped", fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                            Text(entry.targetBoneName ?: "Unmapped", style = StudioMonoTextStyle)
                         }
                     }
                 }
@@ -687,7 +694,7 @@ internal fun BakeAndCleanupPanel3D(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         StudioSectionLabel("Baking & Curve Cleanup")
-        Text("Reduction Tolerance: ${String.format(java.util.Locale.US, "%.3f", rdpTol)}", fontSize = 10.sp, color = sc.textSecondary)
+        Text("Reduction Tolerance: ${String.format(Locale.US, "%.3f", rdpTol)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(value = rdpTol, onValueChange = { rdpTol = it }, valueRange = 0.005f..0.15f)
 
         val preview = ui3D.pendingBakePreview
@@ -698,9 +705,9 @@ internal fun BakeAndCleanupPanel3D(
                 border = BorderStroke(1.dp, sc.strongBorder)
             ) {
                 Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Preview: ${preview.operation.label}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = sc.textPrimary)
-                    Text("Tracks: ${preview.affectedTracks} · Keys: ${preview.originalKeyframeCount} → ${preview.resultingKeyframeCount}", fontSize = 10.sp, color = sc.success)
-                    Text(preview.notes, fontSize = 10.sp, color = sc.textSecondary)
+                    Text("Preview: ${preview.operation.label}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = sc.textPrimary)
+                    Text("Tracks: ${preview.affectedTracks} · Keys: ${preview.originalKeyframeCount} → ${preview.resultingKeyframeCount}", style = MaterialTheme.typography.labelSmall, color = sc.success)
+                    Text(preview.notes, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         StudioPrimaryButton(
                             label = "Apply Bake",
@@ -710,8 +717,9 @@ internal fun BakeAndCleanupPanel3D(
                         )
                         OutlinedButton(
                             onClick = { viewModel.discardPendingBakeOperation3D() },
+                            shape = CircleShape,
                             modifier = Modifier.weight(1f).testTag("anim_bake_preview_discard_btn")
-                        ) { Text("Discard", fontSize = 10.sp) }
+                        ) { Text("Discard", style = MaterialTheme.typography.labelSmall) }
                     }
                 }
             }
@@ -721,11 +729,11 @@ internal fun BakeAndCleanupPanel3D(
             OutlinedButton(
                 onClick = { viewModel.previewBakeOperation3D(op, rdpTol) },
                 modifier = Modifier.fillMaxWidth().testTag("anim_bake_${op.name.lowercase()}"),
-                shape = RoundedCornerShape(8.dp)
+                shape = CircleShape
             ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(op.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = sc.textPrimary)
-                    Text(op.description, fontSize = 9.sp, color = sc.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    Text(op.label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium), color = sc.textPrimary)
+                    Text(op.description, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

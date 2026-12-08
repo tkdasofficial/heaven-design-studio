@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
@@ -1033,7 +1034,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedElementId = hitIds.firstOrNull()
             )
         }
-        val hex = String.format("#%06X", (result.sampledArgb.toInt() and 0x00FFFFFF))
+        val hex = String.format(Locale.US, "#%06X", (result.sampledArgb.toInt() and 0x00FFFFFF))
         _shell.update { it.copy(statusHint = "Magic Wand: ${result.boundsCanvas.width.toInt()}×${result.boundsCanvas.height.toInt()} region ($hex)") }
     }
 
@@ -1064,7 +1065,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 toolSettings = it.toolSettings.copy(foregroundArgb = opaque)
             )
         }
-        val hex = String.format("#%06X", (opaque.toInt() and 0x00FFFFFF))
+        val hex = String.format(Locale.US, "#%06X", (opaque.toInt() and 0x00FFFFFF))
         _shell.update { it.copy(statusHint = "Picked color $hex") }
         return opaque
     }
@@ -1298,6 +1299,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun resizeSelected2DElement(dw: Float, dh: Float, anchorX: Float = 0f, anchorY: Float = 0f, isContinuous: Boolean = true) {
         val selId = _ui2D.value.selectedElementId ?: return
+        val deltaMag = if (kotlin.math.abs(dw) >= kotlin.math.abs(dh)) dw else dh
         updateCurrent2DFrame(recordUndo = true, isContinuous = isContinuous, status = "Transformed element") { frame, _ ->
             frame.copy(layers = frame.layers.map { layer ->
                 if (layer.isLocked) layer else layer.copy(
@@ -1306,6 +1308,30 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                             val nextW = if (sh.kind == ShapeKind2D.LINE) sh.width + dw else (sh.width + dw).coerceAtLeast(24f)
                             val nextH = if (sh.kind == ShapeKind2D.LINE) sh.height + dh else (sh.height + dh).coerceAtLeast(24f)
                             sh.copy(x = sh.x + anchorX, y = sh.y + anchorY, width = nextW, height = nextH)
+                        }
+                    },
+                    texts = layer.texts.map { tx ->
+                        if (tx.id != selId) tx else tx.copy(
+                            x = tx.x + anchorX,
+                            y = tx.y + anchorY,
+                            fontSizeSp = (tx.fontSizeSp + deltaMag * 0.25f).coerceIn(8f, 160f)
+                        )
+                    },
+                    paths = layer.paths.map { bp ->
+                        if (bp.id != selId || bp.nodes.isEmpty()) bp else {
+                            val minX = bp.nodes.minOf { it.x }
+                            val maxX = bp.nodes.maxOf { it.x }
+                            val minY = bp.nodes.minOf { it.y }
+                            val maxY = bp.nodes.maxOf { it.y }
+                            val spanW = (maxX - minX).coerceAtLeast(24f)
+                            val spanH = (maxY - minY).coerceAtLeast(24f)
+                            val cx = (minX + maxX) * 0.5f
+                            val cy = (minY + maxY) * 0.5f
+                            val sx = ((spanW + dw) / spanW).coerceIn(0.25f, 4f)
+                            val sy = ((spanH + dh) / spanH).coerceIn(0.25f, 4f)
+                            bp.copy(nodes = bp.nodes.map { pt ->
+                                Point2D(cx + (pt.x - cx) * sx + anchorX, cy + (pt.y - cy) * sy + anchorY)
+                            })
                         }
                     },
                     images = layer.images.map { im ->
@@ -1782,7 +1808,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun setTaperSelected3D(taper: Float, isContinuous: Boolean = false) {
         val clamped = taper.coerceIn(-0.85f, 1.50f)
         if (isContinuous) notifyInteraction3D()
-        updateSelectedObjects3D("Taper ${String.format("%.2f", clamped)}", isContinuous = isContinuous) { obj ->
+        updateSelectedObjects3D("Taper ${String.format(Locale.US, "%.2f", clamped)}", isContinuous = isContinuous) { obj ->
             obj.copy(taperFactor = clamped)
         }
     }
@@ -1790,7 +1816,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun setExtrudeOffsetSelected3D(offset: Float, isContinuous: Boolean = false) {
         val clamped = offset.coerceIn(-0.5f, 1.25f)
         if (isContinuous) notifyInteraction3D()
-        updateSelectedObjects3D("Extrude offset ${String.format("%.2f", clamped)}", isContinuous = isContinuous) { obj ->
+        updateSelectedObjects3D("Extrude offset ${String.format(Locale.US, "%.2f", clamped)}", isContinuous = isContinuous) { obj ->
             obj.copy(vertexOffsetScale = clamped)
         }
     }
@@ -4303,7 +4329,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val meshObj = resolvePrimaryRiggedMesh(scene.objects) ?: return
         val rb = meshObj.rigBinding ?: return
         val t = threshold.coerceIn(0.0001f, 0.25f)
-        updateObjectById3D(meshObj.id, "Weight Threshold: ${"%.3f".format(t)}", isContinuous = true) {
+        updateObjectById3D(meshObj.id, "Weight Threshold: ${String.format(Locale.US, "%.3f", t)}", isContinuous = true) {
             it.copy(rigBinding = rb.copy(weightThreshold = t))
         }
     }

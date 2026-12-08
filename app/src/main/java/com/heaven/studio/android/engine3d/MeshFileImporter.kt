@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
@@ -61,7 +62,7 @@ object MeshFileImporter {
 
         val (fittedVertices, span, wasScaled) = centerAndNormalizeVertices(raw.vertices)
         if (wasScaled) {
-            warnings += "Mesh was auto-scaled from ${String.format("%.2f", span)} units to fit the studio viewport."
+            warnings += "Mesh was auto-scaled from ${String.format(Locale.US, "%.2f", span)} units to fit the studio viewport."
         }
 
         val rawVertCount = fittedVertices.size / 3

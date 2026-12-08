@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -19,9 +20,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -30,8 +30,10 @@ import com.heaven.studio.android.data.local.ExportFormatsCatalog
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.io.IoJobProgress
 import com.heaven.studio.android.io.IoJobState
+import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import com.heaven.studio.android.ui.viewmodel.ExportFlowUiState
 import com.heaven.studio.android.ui.viewmodel.ImportFlowUiState
+import java.util.Locale
 
 // S-04: Universal Local Import Flow (Single & Multi-file SAF + Batch + Dependencies + Diagnostics)
 @Composable
@@ -74,7 +76,7 @@ fun ImportFlowDialog(
                         CapabilityBadge("Universal Offline Engine", isWarning = false)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { showLogSheet = !showLogSheet }) {
+                        TextButton(onClick = { showLogSheet = !showLogSheet }, shape = CircleShape) {
                             Text(if (showLogSheet) "Hide Logs" else "I/O Logs")
                         }
                         StudioIconButton(Icons.Outlined.Close, "Close Import", "import_close_button", onDismiss)
@@ -85,6 +87,7 @@ fun ImportFlowDialog(
                     ImportCategory.entries.forEach { cat ->
                         FilterChip(
                             selected = state.category == cat,
+                            shape = CircleShape,
                             onClick = { onCategoryChange(cat) },
                             label = { Text(cat.label) },
                             modifier = Modifier.defaultMinSize(minHeight = 44.dp)
@@ -100,6 +103,7 @@ fun ImportFlowDialog(
                         state.batchOutcomes.forEachIndexed { idx, outcome ->
                             FilterChip(
                                 selected = idx == state.activeOutcomeIndex,
+                                shape = CircleShape,
                                 onClick = { onSelectBatchIndex(idx) },
                                 label = { Text("${outcome.candidate.fileName} (${outcome.uiState.name})") }
                             )
@@ -121,6 +125,7 @@ fun ImportFlowDialog(
                         Button(
                             onClick = { pickerLauncher.launch(arrayOf("*/*")) },
                             enabled = !state.isInspecting && state.uiState != ImportUiState.IMPORTING,
+                            shape = CircleShape,
                             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("import_browse_files_button")
                         ) {
                             Icon(Icons.Outlined.FolderOpen, contentDescription = null)
@@ -172,7 +177,7 @@ fun ImportFlowDialog(
                                     DetailRow("Filename", cand.fileName)
                                     DetailRow("Detected Format", state.detectedFormatLabel.ifBlank { cand.extension.uppercase() })
                                     if (state.detectedCategoryLabel.isNotBlank()) DetailRow("Category", state.detectedCategoryLabel)
-                                    DetailRow("File Size", cand.fileSizeBytes?.let { String.format("%.1f KB", it / 1024f) } ?: "Unknown")
+                                    DetailRow("File Size", cand.fileSizeBytes?.let { String.format(Locale.US, "%.1f KB", it / 1024f) } ?: "Unknown")
                                 }
                                 if (state.metadataDetails.isNotEmpty()) {
                                     HorizontalDivider()
@@ -197,8 +202,8 @@ fun ImportFlowDialog(
                                 }
                                 if (state.conflictProjectId != null) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        FilterChip(selected = !state.replaceExisting, onClick = { onReplaceToggle(false) }, label = { Text("Keep Both") })
-                                        FilterChip(selected = state.replaceExisting, onClick = { onReplaceToggle(true) }, label = { Text("Replace Existing") })
+                                        FilterChip(selected = !state.replaceExisting, shape = CircleShape, onClick = { onReplaceToggle(false) }, label = { Text("Keep Both") })
+                                        FilterChip(selected = state.replaceExisting, shape = CircleShape, onClick = { onReplaceToggle(true) }, label = { Text("Replace Existing") })
                                     }
                                 }
                                 state.errorMessage?.let { err ->
@@ -215,7 +220,7 @@ fun ImportFlowDialog(
 
                         if (showLogSheet && state.ioLogsSummary.isNotBlank()) {
                             HorizontalDivider()
-                            Text(state.ioLogsSummary, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                            Text(state.ioLogsSummary, style = StudioMonoTextStyle)
                         }
 
                         IoJobStrip(ioJobs = ioJobs, onCancel = onCancelJob)
@@ -241,13 +246,14 @@ fun ImportFlowDialog(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                    OutlinedButton(onClick = onDismiss, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                         Text(if (state.uiState == ImportUiState.COMPLETED) "Close" else "Cancel")
                     }
                     Spacer(Modifier.width(8.dp))
                     if (state.uiState == ImportUiState.COMPLETED && state.importedProjectId != null) {
                         Button(
                             onClick = { onOpenImported(state.importedProjectId) },
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("import_open_project_button")
                         ) {
                             Text("Open Imported Project")
@@ -259,6 +265,7 @@ fun ImportFlowDialog(
                         Button(
                             onClick = onImportClick,
                             enabled = !state.isInspecting && (state.uiState == ImportUiState.READY || state.uiState == ImportUiState.COMPATIBILITY_WARNING || readyCount > 0),
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("import_execute_button")
                         ) {
                             Text(if (readyCount > 1) "Import ($readyCount)" else "Import")
@@ -336,6 +343,7 @@ fun ExportDialog(
                     ExportCategory.entries.forEach { cat ->
                         FilterChip(
                             selected = selectedCat == cat,
+                            shape = CircleShape,
                             onClick = {
                                 selectedCat = cat
                                 val firstInCat = ExportFormatsCatalog.allFormats.firstOrNull { it.category == cat }
@@ -364,18 +372,19 @@ fun ExportDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 44.dp)
+                                    .clip(CircleShape)
                                     .background(
                                         if (isSel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                        RoundedCornerShape(6.dp)
+                                        CircleShape
                                     )
                                     .border(
                                         1.dp,
                                         if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(6.dp)
+                                        CircleShape
                                     )
                                     .testTag("export_format_${spec.id}")
                                     .clickable { onUpdate { it.copy(selectedFormat = spec) } }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -401,6 +410,7 @@ fun ExportDialog(
                             listOf(ExportContentScope.FULL_PROJECT, ExportContentScope.CURRENT_SCENE, ExportContentScope.SELECTED_OBJECTS).forEach { scope ->
                                 FilterChip(
                                     selected = state.contentScope == scope,
+                                    shape = CircleShape,
                                     onClick = { onUpdate { it.copy(contentScope = scope) } },
                                     label = { Text(scope.label) }
                                 )
@@ -410,10 +420,10 @@ fun ExportDialog(
                         if (fmt.category == ExportCategory.IMAGE_2D || fmt.id in setOf("gif_anim", "img_seq")) {
                             Text("2D Output Options", style = MaterialTheme.typography.titleSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                FilterChip(selected = state.transparentBackground, onClick = { onUpdate { it.copy(transparentBackground = !it.transparentBackground) } }, label = { Text("Transparent BG") })
-                                FilterChip(selected = state.activeLayerOnly, onClick = { onUpdate { it.copy(activeLayerOnly = !it.activeLayerOnly) } }, label = { Text("Active Layer") })
+                                FilterChip(selected = state.transparentBackground, shape = CircleShape, onClick = { onUpdate { it.copy(transparentBackground = !it.transparentBackground) } }, label = { Text("Transparent BG") })
+                                FilterChip(selected = state.activeLayerOnly, shape = CircleShape, onClick = { onUpdate { it.copy(activeLayerOnly = !it.activeLayerOnly) } }, label = { Text("Active Layer") })
                                 if (fmt.id != "gif_anim" && fmt.id != "img_seq") {
-                                    FilterChip(selected = state.activeFrameOnly, onClick = { onUpdate { it.copy(activeFrameOnly = !it.activeFrameOnly) } }, label = { Text("Active Frame") })
+                                    FilterChip(selected = state.activeFrameOnly, shape = CircleShape, onClick = { onUpdate { it.copy(activeFrameOnly = !it.activeFrameOnly) } }, label = { Text("Active Frame") })
                                 }
                             }
                             Text("Scale: ${state.imageResolutionScale}% • Quality: ${state.compressionLevel}%", style = MaterialTheme.typography.labelSmall)
@@ -428,6 +438,7 @@ fun ExportDialog(
                                 FilterChip(
                                     selected = state.includeMaterials && fmt.supportsMaterials,
                                     enabled = fmt.supportsMaterials,
+                                    shape = CircleShape,
                                     onClick = { onUpdate { it.copy(includeMaterials = !it.includeMaterials) } },
                                     label = { Text("Materials") },
                                     modifier = Modifier.testTag("export_include_materials_chip")
@@ -435,6 +446,7 @@ fun ExportDialog(
                                 FilterChip(
                                     selected = state.includeTextures && fmt.supportsTextures,
                                     enabled = fmt.supportsTextures,
+                                    shape = CircleShape,
                                     onClick = { onUpdate { it.copy(includeTextures = !it.includeTextures) } },
                                     label = { Text("Textures") },
                                     modifier = Modifier.testTag("export_include_textures_chip")
@@ -442,6 +454,7 @@ fun ExportDialog(
                                 FilterChip(
                                     selected = state.includeRigging && fmt.supportsRigging,
                                     enabled = fmt.supportsRigging,
+                                    shape = CircleShape,
                                     onClick = { onUpdate { it.copy(includeRigging = !it.includeRigging) } },
                                     label = { Text("Rigging") },
                                     modifier = Modifier.testTag("export_include_rigging_chip")
@@ -449,6 +462,7 @@ fun ExportDialog(
                                 FilterChip(
                                     selected = state.includeAnimation && fmt.supportsAnimation,
                                     enabled = fmt.supportsAnimation,
+                                    shape = CircleShape,
                                     onClick = { onUpdate { it.copy(includeAnimation = !it.includeAnimation) } },
                                     label = { Text("Animation") },
                                     modifier = Modifier.testTag("export_include_animation_chip")
@@ -457,10 +471,10 @@ fun ExportDialog(
                             if (fmt.supportsAxisScale || fmt.supportsGeometry) {
                                 Text("Geometry & Coordinate Options", style = MaterialTheme.typography.titleSmall)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(selected = state.triangulate, onClick = { onUpdate { it.copy(triangulate = !it.triangulate) } }, label = { Text("Triangulate") })
-                                    FilterChip(selected = state.applyModifiers, onClick = { onUpdate { it.copy(applyModifiers = !it.applyModifiers) } }, label = { Text("Apply Modifiers") })
+                                    FilterChip(selected = state.triangulate, shape = CircleShape, onClick = { onUpdate { it.copy(triangulate = !it.triangulate) } }, label = { Text("Triangulate") })
+                                    FilterChip(selected = state.applyModifiers, shape = CircleShape, onClick = { onUpdate { it.copy(applyModifiers = !it.applyModifiers) } }, label = { Text("Apply Modifiers") })
                                     if (fmt.id in setOf("stl", "ply")) {
-                                        FilterChip(selected = state.binaryVariant, onClick = { onUpdate { it.copy(binaryVariant = !it.binaryVariant) } }, label = { Text(if (state.binaryVariant) "Binary" else "ASCII") })
+                                        FilterChip(selected = state.binaryVariant, shape = CircleShape, onClick = { onUpdate { it.copy(binaryVariant = !it.binaryVariant) } }, label = { Text(if (state.binaryVariant) "Binary" else "ASCII") })
                                     }
                                 }
                                 if (fmt.supportsAxisScale) {
@@ -469,6 +483,7 @@ fun ExportDialog(
                                         listOf("Y-Up / Right-Handed", "Z-Up / Blender-Style", "Y-Up / Left-Handed").forEachIndexed { axIdx, ax ->
                                             FilterChip(
                                                 selected = state.axisConversion == ax,
+                                                shape = CircleShape,
                                                 onClick = { onUpdate { it.copy(axisConversion = ax) } },
                                                 label = { Text(ax) },
                                                 modifier = Modifier.testTag("export_axis_$axIdx")
@@ -480,6 +495,7 @@ fun ExportDialog(
                                         listOf(0.01f, 0.1f, 1.0f, 10.0f).forEach { sf ->
                                             FilterChip(
                                                 selected = kotlin.math.abs(state.scaleFactor - sf) < 1e-4f,
+                                                shape = CircleShape,
                                                 onClick = { onUpdate { it.copy(scaleFactor = sf) } },
                                                 label = { Text("${sf}x") }
                                             )
@@ -593,11 +609,11 @@ fun ExportDialog(
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = onSavePreset, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                    OutlinedButton(onClick = onSavePreset, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                         Text("Save Preset")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onDismiss, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                        OutlinedButton(onClick = onDismiss, shape = CircleShape, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
                             Text("Cancel")
                         }
                         Button(
@@ -611,6 +627,7 @@ fun ExportDialog(
                                     }
                                 }
                             },
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("export_confirm_button")
                         ) {
                             Text(if (state.isExporting) "Exporting…" else if (fmt.isImplementedNow) "Export ${suggestedExtension.uppercase()}" else "Preview Export Plan")
@@ -645,7 +662,7 @@ private fun IoJobStrip(ioJobs: List<IoJobProgress>, onCancel: (String) -> Unit) 
                         }
                     }
                     if (job.state == IoJobState.RUNNING || job.state == IoJobState.QUEUED) {
-                        TextButton(onClick = { onCancel(job.jobId) }) { Text("Cancel") }
+                        TextButton(onClick = { onCancel(job.jobId) }, shape = CircleShape) { Text("Cancel") }
                     }
                 }
             }

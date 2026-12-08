@@ -1,9 +1,9 @@
 # HEAVEN STUDIO — Master Technical Audit & Feature Status Documentation
 
 **Package:** `com.heaven.studio.android`  
-**Audit & Repair Basis:** Complete engineering repair and verification pass across Kotlin (`128` main source files, `80,270` lines), C++/CMake NDK (`app/src/main/cpp`, `11` files, `3,493` lines), and unit/Robolectric tests (`22` test files, `7,374` lines), verified by the full offline Gradle unit/Robolectric test suite (**134/134 passing across 22 test classes**), NDK/APK compilation (`compile_applet`), and `./gradlew :app:assembleDebug --no-configuration-cache`.
+**Audit & Repair Basis:** Complete engineering repair, UI design unification, workspace refinement, performance optimization, and verification pass across Kotlin (`128` main source files, `82,742` lines), C++/CMake NDK (`app/src/main/cpp`, `11` files, `3,493` lines), and unit/Robolectric tests (`22` test files, `7,541` lines), verified by the full offline Gradle unit/Robolectric test suite (**136/136 passing across 22 test classes**), NDK/APK compilation (`compile_applet`), and `./gradlew :app:assembleDebug --no-configuration-cache`.
 
-> **Verification Honesty Notice:** Every classification below is grounded strictly in inspected implementation code, C++ shader/JNI code, and executed CPU/Robolectric tests (`@GraphicsMode(GraphicsMode.Mode.NATIVE)` for real Android Skia/Canvas pixel verification). Because this environment is a headless Linux container without an attached GPU emulator or `adb`, the **C++ OpenGL ES 3.0 GPU rendering pipeline** (`libheaven_renderer.so`) is verified through NDK CMake compilation across all 4 ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), JNI binding checks, and Kotlin/C++ state-upload tests, while **runtime GPU shader execution on an emulator/physical device remains `NOT EXECUTED`**.
+> **Verification Honesty Notice:** Every classification below is grounded strictly in inspected implementation code, C++ shader/JNI code, and executed CPU/Robolectric tests (`@GraphicsMode(GraphicsMode.Mode.NATIVE)` for real Android Skia/Canvas pixel verification). Because this environment is a headless Linux container without an attached GPU emulator or `adb`, the **C++ OpenGL ES 3.0 GPU rendering pipeline** (`libheaven_renderer.so`) is verified through NDK CMake compilation across all 4 ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), JNI binding checks, and Kotlin/C++ state-upload tests, while **runtime GPU shader execution, real-device touch responsiveness, and physical-hardware frame profiling remain `NOT EXECUTED`**.
 
 ---
 
@@ -113,7 +113,7 @@ Summary across all 7 repaired engineering domains:
 | Feature Area | Implementation Files | Status | Details |
 | :--- | :--- | :--- | :--- |
 | **2D Transform & Raster/Vector Ops** | `Canvas2DTransformOps.kt`, `Workspace2DModels.kt`, `WorkspaceViewModel.kt`, `Workspace2DContent.kt`, `StudioCommonComponents.kt`, `ProjectJsonCodec.kt` | **FULLY FUNCTIONAL** *(Repaired)* | Implemented true canvas Crop & Resize, Flip Horizontal/Vertical & Rotate Canvas (baking transforms into element coords, brush strokes, and `imageBytes`), Freehand Lasso & Rect Marquee selection masks + marquee selection clear, Magic Wand BFS connected-component Flood Selection, Eyedropper sampling actual rendered canvas pixels via `Canvas2DCompositionRenderer`, Linear/Radial Gradients (with focal/angle controls), Editable Star points/inner ratio, Corner/Path Node Handle editing, Interactive Element Drag/Scale/Rotate + `ProjectJsonCodec` persistence + undo/redo. |
-| **2D Composition & Export Parity** | `Canvas2DCompositionRenderer.kt`, `AndroidIoBridge.kt`, `SvgAiGifCodec.kt` | **FULLY FUNCTIONAL** *(Repaired)* | Unified software renderer computes layer blend modes (`NORMAL`, `MULTIPLY`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `ADD`, `DIFFERENCE`), alpha `DST_IN` clipping masks, strokes (`ERASER` uses `PorterDuff.Mode.CLEAR`), rotated elements, `POLYGON`/`STAR`/`ARROW`, `LinearGradient`/`RadialGradient` shaders, SVG `<linearGradient>`/`<radialGradient>`/`mix-blend-mode`/rotation attributes, and animated multi-frame GIF89a export. Verified by real Skia pixel tests in `Phase2DCanvasAndExportTest` (**5/5 passing**). |
+| **2D Composition & Export Parity** | `Canvas2DCompositionRenderer.kt`, `AndroidIoBridge.kt`, `SvgAiGifCodec.kt` | **FULLY FUNCTIONAL** *(Repaired & Optimized)* | Unified software renderer computes layer blend modes (`NORMAL`, `MULTIPLY`, `SCREEN`, `OVERLAY`, `DARKEN`, `LIGHTEN`, `ADD`, `DIFFERENCE`), alpha `DST_IN` clipping masks, strokes (`ERASER` uses `PorterDuff.Mode.CLEAR`), rotated elements, `POLYGON`/`STAR`/`ARROW`, `LinearGradient`/`RadialGradient` shaders, SVG `<linearGradient>`/`<radialGradient>`/`mix-blend-mode`/rotation attributes, animated multi-frame GIF89a export, and repaired `TextElement2D`/`BezierPath2D` resize, rotation, duplication, and deletion in `WorkspaceViewModel`. Verified by real Skia pixel & ViewModel tests in `Phase2DCanvasAndExportTest` (**6/6 passing**). |
 
 ---
 
@@ -126,21 +126,33 @@ Summary across all 7 repaired engineering domains:
 
 ---
 
-## 9. Verification Results Executed After Final Edits
+## 9. UI Design System, Workspace Cleanup & Performance Optimization
 
-- **Dead-Button & TODO Audit (`grep` across `app/src/main/java`)**: 0 unintended dead controls (`CreateProjectScreen.kt:258` uses a deliberate single-option `RGB (8-bit)` chip next to `"CMYK / Linear staged for later"`).
+| Domain | Scope & Implementation | Verified Status |
+| :--- | :--- | :--- |
+| **Unified Button Geometry & Shapes** | Standardized square/1:1 icon controls to `CircleShape` and elongated action buttons, chips, segmented tabs, and panel category rows to capsule (`CircleShape`) styling across `HomeScreen`, `CreateProjectScreen`, `SettingsScreen`, `WorkspaceShell`, `Workspace2DContent`, `Workspace3DContent`, `Workspace3DPanels`, `DialogsAndOverlays`, `UniversalImportExportDialogs`, `AiCreatePanel`, and all Phase 2–6 panels. | **IMPLEMENTED & VERIFIED** |
+| **Brand Typography System (`Type.kt`)** | Unified `InterFontFamily` and `JetBrainsMonoFontFamily` (`StudioMonoTextStyle`) across UI screens, node editor, animation dock (`Workspace3DPhase6AnimationDock`), 3D telemetry rows, and viewport overlays, removing raw `FontFamily.Monospace` and inconsistent font-size overrides. | **IMPLEMENTED & VERIFIED** |
+| **Workspace Header & Panel Structure** | Preserved Left & Right Panel slide/open/close behavior while converting panel lists to direct line-by-line capsule rows without unnecessary section headings; removed `Organize` from `LeftMainMenu3D` (retained solely as `top_organize_button` in Workspace Header); removed redundant top object/Scene headings from Right Panel; removed centered `"Object Mode"` label from Workspace Header. Verified in `ExampleRobolectricTest`. | **IMPLEMENTED & VERIFIED** |
+| **Shader Graph & Material Preview Optimization** | `ShaderNodeEngine.kt` & `TextureBakingEngine.kt`: Pre-compiles shader node graphs into flat array `PreparedShaderGraph` + `EvalContext` with stamp-based memoization (eliminating per-pixel map/pair/enum/sorting allocations), plus synchronized bounded 32-entry LRU cache on `renderMaterialPreviewSphere`. | **IMPLEMENTED & BENCHMARKED** |
+| **2D/3D Viewport & Render Pass Caching** | `Viewport3DGLView.kt`, `NativeViewportHost.kt`, `Canvas2DCompositionRenderer.kt`: Hoisted hierarchy transforms, mesh/rig lookups, `Path`/`DashPathEffect`/matrix scratch buffers outside `Canvas.onDraw`; switched to zero-allocation `Math3D.*Into`; short-circuited redundant GPU texture/material uploads & isolated filtering; cached `PorterDuffXfermode`/`Typeface`, reused scratch drawing objects, and cached decoded bitmaps per 2D render pass. | **IMPLEMENTED & TESTED** |
+
+---
+
+## 10. Verification Results & Measured Benchmarks Executed After Final Edits
+
+- **Typography & Dead-Button Audit (`grep` across `app/src/main/java`)**: 0 remaining `FontFamily.Monospace` usages; 0 unintended dead controls (`CreateProjectScreen.kt` uses a deliberate single-option `RGB (8-bit)` chip next to `"CMYK / Linear staged for later"`).
 - **Android Debug + C++ NDK Compile (`compile_applet`)**: **PASSED** (`app:compileDebugKotlin`, `app:buildCMakeDebug` across `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
 - **Debug APK Assembly (`./gradlew :app:assembleDebug --no-configuration-cache`)**: **PASSED**.
-- **Full Offline JVM & Robolectric Test Suite (`./gradlew :app:testDebugUnitTest --no-configuration-cache -Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7`)**: **134 tests across 22 test classes — 134 passed, 0 failed, 0 errors, 0 skipped**:
+- **Full Offline JVM & Robolectric Test Suite (`./gradlew :app:testDebugUnitTest --rerun-tasks --no-configuration-cache -Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7`)**: **136 tests across 22 test classes — 136 passed, 0 failed, 0 errors, 0 skipped**:
   - `AsyncCreationAndLatencyTest` (7)
-  - `EngineOptimizationBenchmarkTest` (8)
+  - `EngineOptimizationBenchmarkTest` (9)
   - `ExampleRobolectricTest` (12)
   - `ExampleUnitTest` (1)
   - `FileImportEngineTest` (5)
   - `FullPipelineAuditAndFixesTest` (4)
   - `OfflineReconstructionEngineTest` (6)
   - `Phase2BooleansModifiersSculptTest` (7)
-  - `Phase2DCanvasAndExportTest` (5)
+  - `Phase2DCanvasAndExportTest` (6)
   - `Phase2GeometryAndTopologyTest` (7)
   - `Phase3RiggingUiRobolectricTest` (2)
   - `Phase3SkeletonAndRiggingTest` (9)
@@ -154,20 +166,26 @@ Summary across all 7 repaired engineering domains:
   - `Phase6AnimationUiRobolectricTest` (2)
   - `Phase6FsmAndPhase7ExportDialogsTest` (4)
   - `UniversalIoEngineTest` (13)
+- **Measured JVM Benchmark Results (Container CPU):**
+  - `ShaderNodeEngine.compileGraphToPbrTextures(128x128)` (Noise + ColorRamp 4-channel PBR graph): **53.40 ms**
+  - `ShaderNodeEngine.renderMaterialPreviewSphere(80x80)`: **12.68 ms** cache miss → **0.14 ms** cache hit (bounded LRU ≤ 32 entries)
+  - `Phase3SkeletonAndRiggingTest`: `autoGen = 7 ms`, `autoSkin = 101 ms`, `poseSolveAvg = 0.5 ms`, `lbsFrameAvg = 9.2 ms`, `dqsFrameAvg = 5.8 ms`
+  - `Phase4UvEngineTest` (3,840 tris, 6 islands): `unwrap = 328.5 ms`, `pack = 32.5 ms`, `validate = 125.1 ms`, `score = 100`
+  - `EngineOptimizationBenchmarkTest` large scene (150 objects / 2,400 instances): `1` spatial chunk index rebuild across `100` orbit frames, < `16 ms` per frame plan
 - **Live Device / Emulator GPU Rendering**: **NOT EXECUTED** (no attached Android emulator or `adb` in container).
 
 ---
 
-## 10. Summary Metrics & Remaining Architectural Boundaries
+## 11. Summary Metrics & Remaining Architectural Boundaries
 
 | Metric | Count |
 | :--- | :--- |
-| Main Kotlin Source Files / Lines | 128 files / 80,270 lines |
+| Main Kotlin Source Files / Lines | 128 files / 82,742 lines |
 | Native C++ / CMake Source Files / Lines | 11 files / 3,493 lines |
-| Unit & Robolectric Test Files / Lines | 22 files / 7,374 lines |
-| Executed Tests Passing | **134 / 134 (100%)** |
+| Unit & Robolectric Test Files / Lines | 22 files / 7,541 lines |
+| Executed Tests Passing | **136 / 136 (100%)** |
 
-**Explicit Remaining Boundaries (Intentional / Spec-Bound):**
+**Explicit Remaining Boundaries (Intentional / Spec-Bound / Environment Limits):**
 1. **Inspect-Only External Formats**: `STEP`, `IGES`, `.blend`, and binary `.usdc` require massive external C/C++ kernels (OpenCASCADE B-Rep, Blender SDNA scene graph, Pixar Crate binary) and remain honestly inspect-only without fake exporters.
 2. **Unsupported Export Targets**: `ABC` (Alembic), `TGA`, and `MP4` video export remain `isImplementedNow = false` in `ExportFormatsCatalog`.
-3. **Device GPU Sanity Pass**: Visual frame capture of `studio_renderer.cpp` 11-channel PBR & Specular-Glossiness shaders on a physical Android GPU / emulator should be run outside this headless container.
+3. **Physical Hardware & GPU Verification**: Frame pacing, touch latency, and visual output of `studio_renderer.cpp` 11-channel PBR & Specular-Glossiness OpenGL ES shaders on low-end/mid-range Android GPUs could not be measured in this headless container.

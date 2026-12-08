@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,15 +31,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -125,14 +125,14 @@ fun AiCreatePanel(
                     }
                     Surface(
                         color = sc.buttonHoverFill,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = CircleShape,
                         border = BorderStroke(1.dp, sc.hairlineBorder)
                     ) {
                         Text(
                             text = capabilities.tier.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                            style = MaterialTheme.typography.labelSmall,
                             color = sc.textPrimary,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -294,7 +294,7 @@ fun AiCreatePanel(
         if (opts.mode == AiReconstructionMode.ADVANCED || opts.mode == AiReconstructionMode.QUICK) {
             StudioSliderRow(
                 label = "Depth Thickness",
-                valueText = String.format("%.2fx", opts.depthThickness),
+                valueText = String.format(Locale.US, "%.2fx", opts.depthThickness),
                 value = opts.depthThickness,
                 valueRange = 0.25f..1.35f,
                 onValueChange = { v -> onUpdateOptions { it.copy(depthThickness = v.coerceIn(0.25f, 1.35f)) } }
@@ -400,18 +400,19 @@ fun AiCreatePanel(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Preview & Diagnostics", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = sc.success)
-                        Text("${preview.processingMs}ms", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = sc.textSecondary)
+                        Text("${preview.processingMs}ms", style = StudioMonoTextStyle, color = sc.textSecondary)
                     }
 
                     preview.customMesh?.let { mesh ->
                         Text(
                             text = "${mesh.vertexCount} verts • ${mesh.triangleCount} tris • ${preview.effectiveGridResolution}³ grid",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            style = StudioMonoTextStyle,
                             color = sc.textPrimary
                         )
                     }
                     Text(
                         text = String.format(
+                            Locale.US,
                             "Bounds: %.2f × %.2f × %.2f m",
                             preview.widthMeters, preview.heightMeters, preview.depthMeters
                         ),
@@ -435,7 +436,7 @@ fun AiCreatePanel(
                             align.viewDiagnostics.take(6).forEach { diag ->
                                 Text(
                                     text = "${diag.roleLabel}: ${diag.note} (${(diag.foregroundCoverage * 100f).roundToInt()}% fg)",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = sc.textSecondary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -452,7 +453,7 @@ fun AiCreatePanel(
                         ) {
                             Text(
                                 text = warn,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = sc.warning,
                                 modifier = Modifier.fillMaxWidth().padding(6.dp)
                             )
@@ -567,7 +568,7 @@ private fun ReferenceSlotCard(
                         } else {
                             "Tap to pick photo"
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         color = sc.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -613,19 +614,19 @@ private fun SmallSlotChipButton(
     Surface(
         onClick = onClick,
         color = if (active) sc.activeFill else sc.buttonIdleFill,
-        shape = RoundedCornerShape(6.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, if (active) sc.activeFill else sc.buttonIdleBorder),
-        modifier = Modifier.defaultMinSize(minHeight = 28.dp)
+        modifier = Modifier.defaultMinSize(minHeight = 30.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, null, tint = if (active) sc.onActiveFill else sc.textPrimary, modifier = Modifier.size(12.dp))
+            Icon(icon, null, tint = if (active) sc.onActiveFill else sc.textPrimary, modifier = Modifier.size(13.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                style = MaterialTheme.typography.labelSmall,
                 color = if (active) sc.onActiveFill else sc.textPrimary
             )
         }

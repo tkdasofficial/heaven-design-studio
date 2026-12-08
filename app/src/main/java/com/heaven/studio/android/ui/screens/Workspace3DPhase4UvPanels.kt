@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -17,11 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.uv.TexelDensityManager
@@ -35,9 +34,11 @@ import com.heaven.studio.android.ui.components.StudioSliderRow
 import com.heaven.studio.android.ui.components.StudioStatusPill
 import com.heaven.studio.android.ui.components.StudioToggleRow
 import com.heaven.studio.android.ui.theme.LocalStudioColors
+import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUvController
 import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
 import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -114,7 +115,7 @@ internal fun LeftUvUnwrapStudioPage3D(
                 Text(
                     text = uvData.invalidationReason.ifBlank { "Mesh topology changed — consider re-unwrapping." },
                     color = sc.textPrimary,
-                    fontSize = 10.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(6.dp)
                 )
             }
@@ -129,7 +130,7 @@ internal fun LeftUvUnwrapStudioPage3D(
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(ui3D.uvJobMessage.ifBlank { "Processing UVs…" }, fontSize = 10.sp, color = sc.textPrimary)
+                        Text(ui3D.uvJobMessage.ifBlank { "Processing UVs…" }, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
                         UvCompactBtn("Cancel", "uv_job_cancel_btn") { viewModel.cancelActiveUvJob() }
                     }
                     LinearProgressIndicator(
@@ -151,10 +152,11 @@ internal fun LeftUvUnwrapStudioPage3D(
                 modifier = Modifier.testTag("uv_preview_card")
             ) {
                 Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Preview: ${preview.label}", color = sc.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Preview: ${preview.label}", color = sc.textPrimary, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
                     Text(
-                        "${preview.islandCount} islands · ${"%.1f".format(preview.coveragePercent)}% cov · ${"%.2f".format(preview.averageStretch)}x stretch",
-                        color = sc.textSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace
+                        "${preview.islandCount} islands · ${String.format(Locale.US, "%.1f", preview.coveragePercent)}% cov · ${String.format(Locale.US, "%.2f", preview.averageStretch)}x stretch",
+                        color = sc.textSecondary,
+                        style = StudioMonoTextStyle
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         UvCompactBtn("Discard", "uv_panel_preview_discard_btn", Modifier.weight(1f)) { viewModel.discardUvPreview() }
@@ -177,34 +179,34 @@ internal fun LeftUvUnwrapStudioPage3D(
             val isAct = m.id == activeMap?.id
             Surface(
                 color = if (isAct) sc.buttonHoverFill else sc.cardBg,
-                shape = RoundedCornerShape(6.dp),
+                shape = CircleShape,
                 border = BorderStroke(1.dp, if (isAct) sc.activeFill else sc.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(CircleShape)
                     .clickable { viewModel.setActiveUvMap(m.id) }
                     .testTag("uv_map_row_${m.channelIndex}")
             ) {
-                Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "${m.name} [UV${m.channelIndex}]",
                                 color = sc.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = if (isAct) FontWeight.SemiBold else FontWeight.Normal,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (isAct) FontWeight.SemiBold else FontWeight.Normal),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 "${m.purpose.label} · ${m.islands.size} isl · ${m.textureWidth}px",
                                 color = sc.textSecondary,
-                                fontSize = 9.5.sp
+                                style = MaterialTheme.typography.labelSmall
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             IconButton(
                                 onClick = { viewModel.toggleUvMapVisibility(m.id) },
-                                modifier = Modifier.size(28.dp).testTag("uv_map_vis_${m.channelIndex}")
+                                modifier = Modifier.size(28.dp).clip(CircleShape).testTag("uv_map_vis_${m.channelIndex}")
                             ) {
                                 Icon(
                                     if (m.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
@@ -215,20 +217,20 @@ internal fun LeftUvUnwrapStudioPage3D(
                             }
                             IconButton(
                                 onClick = { renameMapId = m.id; renameBuffer = m.name },
-                                modifier = Modifier.size(28.dp).testTag("uv_map_rename_${m.channelIndex}")
+                                modifier = Modifier.size(28.dp).clip(CircleShape).testTag("uv_map_rename_${m.channelIndex}")
                             ) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "Rename UV map", tint = sc.textSecondary, modifier = Modifier.size(14.dp))
                             }
                             IconButton(
                                 onClick = { viewModel.duplicateUvMap(m.id) },
-                                modifier = Modifier.size(28.dp).testTag("uv_map_dup_${m.channelIndex}")
+                                modifier = Modifier.size(28.dp).clip(CircleShape).testTag("uv_map_dup_${m.channelIndex}")
                             ) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate UV map", tint = sc.textSecondary, modifier = Modifier.size(14.dp))
                             }
                             if (maps.size > 1) {
                                 IconButton(
                                     onClick = { viewModel.deleteUvMap(m.id) },
-                                    modifier = Modifier.size(28.dp).testTag("uv_map_del_${m.channelIndex}")
+                                    modifier = Modifier.size(28.dp).clip(CircleShape).testTag("uv_map_del_${m.channelIndex}")
                                 ) {
                                     Icon(Icons.Outlined.Delete, contentDescription = "Delete UV map", tint = sc.danger, modifier = Modifier.size(14.dp))
                                 }
@@ -242,7 +244,7 @@ internal fun LeftUvUnwrapStudioPage3D(
                                 onValueChange = { renameBuffer = it },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f).testTag("uv_map_rename_input"),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = sc.textPrimary)
+                                textStyle = MaterialTheme.typography.labelSmall.copy(color = sc.textPrimary)
                             )
                             UvCompactBtn("OK", "uv_map_rename_save_btn") {
                                 viewModel.renameUvMap(m.id, renameBuffer)
@@ -269,7 +271,7 @@ internal fun LeftUvUnwrapStudioPage3D(
                 }
             }
         }
-        Text(ui3D.uvUnwrapMethod.description, fontSize = 9.5.sp, color = sc.textSecondary)
+        Text(ui3D.uvUnwrapMethod.description, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
 
         // Preview-before-Apply switch
         Row(
@@ -277,7 +279,7 @@ internal fun LeftUvUnwrapStudioPage3D(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Preview before applying", fontSize = 11.sp, color = sc.textPrimary)
+            Text("Preview before applying", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
             Switch(
                 checked = ui3D.uvPreviewBeforeApply,
                 onCheckedChange = { viewModel.setUvPreviewBeforeApply(it) },
@@ -308,7 +310,7 @@ internal fun LeftUvUnwrapStudioPage3D(
             UvSliderRow("Angle Threshold", "${s.angleThresholdDeg.roundToInt()}°", s.angleThresholdDeg, 15f..89f, "uv_smart_angle_slider") { v ->
                 viewModel.updateSmartUvSettings { it.copy(angleThresholdDeg = v) }
             }
-            UvSliderRow("Island Margin", "${"%.3f".format(s.islandMargin)}", s.islandMargin, 0f..0.08f, "uv_smart_margin_slider") { v ->
+            UvSliderRow("Island Margin", String.format(Locale.US, "%.3f", s.islandMargin), s.islandMargin, 0f..0.08f, "uv_smart_margin_slider") { v ->
                 viewModel.updateSmartUvSettings { it.copy(islandMargin = v) }
             }
             UvSliderRow("Seam Sensitivity", "${(s.seamSensitivity * 100).roundToInt()}%", s.seamSensitivity, 0f..1f, "uv_smart_sens_slider") { v ->
@@ -317,7 +319,7 @@ internal fun LeftUvUnwrapStudioPage3D(
             UvSliderRow("Stretch Tolerance", "${(s.stretchingTolerance * 100).roundToInt()}%", s.stretchingTolerance, 0.05f..1.5f, "uv_smart_stretch_slider") { v ->
                 viewModel.updateSmartUvSettings { it.copy(stretchingTolerance = v) }
             }
-            UvSliderRow("Island Separation", "${"%.2f".format(s.islandSeparation)}x", s.islandSeparation, 0.5f..2.5f, "uv_smart_sep_slider") { v ->
+            UvSliderRow("Island Separation", "${String.format(Locale.US, "%.2f", s.islandSeparation)}x", s.islandSeparation, 0.5f..2.5f, "uv_smart_sep_slider") { v ->
                 viewModel.updateSmartUvSettings { it.copy(islandSeparation = v) }
             }
         } else {
@@ -336,20 +338,20 @@ internal fun LeftUvUnwrapStudioPage3D(
             UvSliderRow("Rotation", "${p.rotationDeg.roundToInt()}°", p.rotationDeg, -180f..180f, "uv_proj_rot_slider") { v ->
                 viewModel.updateUvProjectionSettings { it.copy(rotationDeg = v) }
             }
-            UvSliderRow("Scale U", "${"%.2f".format(p.scaleU)}", p.scaleU, 0.1f..4f, "uv_proj_su_slider") { v ->
+            UvSliderRow("Scale U", String.format(Locale.US, "%.2f", p.scaleU), p.scaleU, 0.1f..4f, "uv_proj_su_slider") { v ->
                 viewModel.updateUvProjectionSettings { it.copy(scaleU = v) }
             }
-            UvSliderRow("Scale V", "${"%.2f".format(p.scaleV)}", p.scaleV, 0.1f..4f, "uv_proj_sv_slider") { v ->
+            UvSliderRow("Scale V", String.format(Locale.US, "%.2f", p.scaleV), p.scaleV, 0.1f..4f, "uv_proj_sv_slider") { v ->
                 viewModel.updateUvProjectionSettings { it.copy(scaleV = v) }
             }
             if (ui3D.uvUnwrapMethod == UvUnwrapMethod.CUSTOM_DIRECTION) {
-                UvSliderRow("Dir X", "${"%.2f".format(p.customDirX)}", p.customDirX, -1f..1f, "uv_proj_dx") { v ->
+                UvSliderRow("Dir X", String.format(Locale.US, "%.2f", p.customDirX), p.customDirX, -1f..1f, "uv_proj_dx") { v ->
                     viewModel.updateUvProjectionSettings { it.copy(customDirX = v, axis = UvProjectionAxis.CUSTOM) }
                 }
-                UvSliderRow("Dir Y", "${"%.2f".format(p.customDirY)}", p.customDirY, -1f..1f, "uv_proj_dy") { v ->
+                UvSliderRow("Dir Y", String.format(Locale.US, "%.2f", p.customDirY), p.customDirY, -1f..1f, "uv_proj_dy") { v ->
                     viewModel.updateUvProjectionSettings { it.copy(customDirY = v, axis = UvProjectionAxis.CUSTOM) }
                 }
-                UvSliderRow("Dir Z", "${"%.2f".format(p.customDirZ)}", p.customDirZ, -1f..1f, "uv_proj_dz") { v ->
+                UvSliderRow("Dir Z", String.format(Locale.US, "%.2f", p.customDirZ), p.customDirZ, -1f..1f, "uv_proj_dz") { v ->
                     viewModel.updateUvProjectionSettings { it.copy(customDirZ = v, axis = UvProjectionAxis.CUSTOM) }
                 }
             }
@@ -519,8 +521,8 @@ internal fun LeftUvSeamsIslandsPage3D(
                 onValueChange = { groupNameBuf = it },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
-                textStyle = LocalTextStyle.current.copy(fontSize = 10.sp, color = sc.textPrimary),
-                label = { Text("Group", fontSize = 9.sp) }
+                textStyle = MaterialTheme.typography.labelSmall.copy(color = sc.textPrimary),
+                label = { Text("Group", style = MaterialTheme.typography.labelSmall) }
             )
             UvCompactBtn("Assign", "uv_isl_group_btn") { viewModel.groupSelectedUvIslands(groupNameBuf) }
             UvCompactBtn("1001", "uv_isl_udim_1001") { viewModel.moveSelectedUvIslandsToUdim(1001) }
@@ -532,30 +534,31 @@ internal fun LeftUvSeamsIslandsPage3D(
             val isMirrorIntent = activeMap?.intentionalOverlapIslandIds?.contains(isl.id) == true
             Surface(
                 color = if (isSel) sc.buttonHoverFill else sc.cardBg,
-                shape = RoundedCornerShape(6.dp),
+                shape = CircleShape,
                 border = BorderStroke(1.dp, if (isSel) sc.warning else sc.hairlineBorder),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(CircleShape)
                     .clickable { viewModel.selectUvIslandById(isl.id, additive = false) }
                     .testTag("uv_island_row_${isl.id}")
             ) {
-                Column(Modifier.padding(horizontal = 7.dp, vertical = 5.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 "${isl.name}${if (isMirrorIntent) " [Mir]" else ""}",
-                                color = sc.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, maxLines = 1
+                                color = sc.textPrimary, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), maxLines = 1
                             )
                             Text(
                                 "${isl.groupName} · ${isl.faceIndices.size}f · ${isl.texelDensity.roundToInt()} px/m · ${isl.udimTile}",
-                                color = sc.textSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                                color = sc.textSecondary, style = StudioMonoTextStyle
                             )
                         }
                         IconButton(
                             onClick = { renameIslId = isl.id; renameIslBuf = isl.name },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(28.dp).clip(CircleShape)
                         ) {
-                            Icon(Icons.Outlined.Edit, contentDescription = "Rename island", tint = sc.textSecondary, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Outlined.Edit, contentDescription = "Rename island", tint = sc.textSecondary, modifier = Modifier.size(14.dp))
                         }
                     }
                     if (renameIslId == isl.id) {
@@ -565,7 +568,7 @@ internal fun LeftUvSeamsIslandsPage3D(
                                 onValueChange = { renameIslBuf = it },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 10.sp, color = sc.textPrimary)
+                                textStyle = MaterialTheme.typography.labelSmall.copy(color = sc.textPrimary)
                             )
                             UvCompactBtn("OK", "uv_isl_rename_ok") {
                                 viewModel.renameUvIsland(isl.id, renameIslBuf)
@@ -638,7 +641,7 @@ internal fun LeftUvPackDensityPage3D(
             }
         }
 
-        UvSliderRow("Island Margin", "${"%.3f".format(pack.islandMargin)}", pack.islandMargin, 0f..0.08f, "uv_pack_margin_slider") { v ->
+        UvSliderRow("Island Margin", String.format(Locale.US, "%.3f", pack.islandMargin), pack.islandMargin, 0f..0.08f, "uv_pack_margin_slider") { v ->
             viewModel.updateUvPackingSettings { it.copy(islandMargin = v) }
         }
         UvSliderRow("Pixel Padding", "${pack.pixelPadding} px", pack.pixelPadding.toFloat(), 0f..32f, "uv_pack_pad_slider") { v ->
@@ -703,7 +706,7 @@ internal fun LeftUvPackDensityPage3D(
         if (tdSummary != null) {
             UvInfoCard(
                 "Avg: ${tdSummary.averageDensity.roundToInt()} px/m · Min: ${tdSummary.minDensity.roundToInt()} · Max: ${tdSummary.maxDensity.roundToInt()}\n" +
-                    "Ratio: ${"%.2f".format(tdSummary.varianceRatio)}x · Area UV: ${"%.1f".format(tdSummary.totalAreaUv * 100f)}%"
+                    "Ratio: ${String.format(Locale.US, "%.2f", tdSummary.varianceRatio)}x · Area UV: ${String.format(Locale.US, "%.1f", tdSummary.totalAreaUv * 100f)}%"
             )
         }
         UvSliderRow("Target Density", "${targetTd.roundToInt()} px/m", targetTd, 64f..2048f, "uv_td_target_slider") { targetTd = it }
@@ -784,20 +787,20 @@ internal fun LeftUvValidationPrepPage3D(
             ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("${report.mapName} Score", color = sc.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${report.score} / 100", color = scoreColor, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Text("${report.mapName} Score", color = sc.textPrimary, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Text("${report.score} / 100", color = scoreColor, style = StudioMonoTextStyle.copy(fontWeight = FontWeight.Bold))
                     }
-                    Text(report.summary, color = sc.textSecondary, fontSize = 10.sp)
+                    Text(report.summary, color = sc.textSecondary, style = MaterialTheme.typography.labelSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         UvStatusPill("Bake", report.isBakeReady)
                         UvStatusPill("Lightmap", report.isLightmapReady)
                         UvStatusPill("Valid", report.isValid)
                     }
                     Text(
-                        "Stretch: avg ${"%.2f".format(report.metrics.averageStretch)}x / max ${"%.2f".format(report.metrics.maxStretch)}x · " +
+                        "Stretch: avg ${String.format(Locale.US, "%.2f", report.metrics.averageStretch)}x / max ${String.format(Locale.US, "%.2f", report.metrics.maxStretch)}x · " +
                             "Angle: ${(report.metrics.averageAngleDistortion * 100).roundToInt()}% · " +
-                            "Cov: ${"%.1f".format(report.metrics.uvCoveragePercent)}%",
-                        color = sc.textSecondary, fontSize = 9.5.sp, fontFamily = FontFamily.Monospace
+                            "Cov: ${String.format(Locale.US, "%.1f", report.metrics.uvCoveragePercent)}%",
+                        color = sc.textSecondary, style = StudioMonoTextStyle
                     )
                 }
             }
@@ -812,16 +815,17 @@ internal fun LeftUvValidationPrepPage3D(
                     }
                     Surface(
                         color = sc.cardBg,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(0.8.dp, col.copy(alpha = 0.7f)),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable { viewModel.selectUvValidationIssue(issue) }
                             .testTag("uv_issue_${issue.id}")
                     ) {
-                        Column(Modifier.padding(7.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("${issue.severity.label.uppercase()} · ${issue.title}", color = col, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                            Text(issue.detail, color = sc.textSecondary, fontSize = 9.5.sp)
+                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("${issue.severity.label.uppercase(Locale.US)} · ${issue.title}", color = col, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold))
+                            Text(issue.detail, color = sc.textSecondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -843,9 +847,9 @@ internal fun LeftUvValidationPrepPage3D(
             modifier = Modifier.fillMaxWidth().testTag("uv_phase5_prep_card")
         ) {
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Active Channel: ${prep.activeMapName} (UV${prep.activeChannelIndex})", color = sc.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
-                Text("Lightmap Channel: ${prep.lightmapMapName ?: "Not created yet"}", color = sc.textSecondary, fontSize = 10.sp)
-                Text("Target Texture: ${prep.textureWidth} × ${prep.textureHeight} · Margin ${prep.bakeMarginPx}px", color = sc.textSecondary, fontSize = 10.sp)
+                Text("Active Channel: ${prep.activeMapName} (UV${prep.activeChannelIndex})", color = sc.textPrimary, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium))
+                Text("Lightmap Channel: ${prep.lightmapMapName ?: "Not created yet"}", color = sc.textSecondary, style = MaterialTheme.typography.labelSmall)
+                Text("Target Texture: ${prep.textureWidth} × ${prep.textureHeight} · Margin ${prep.bakeMarginPx}px", color = sc.textSecondary, style = MaterialTheme.typography.labelSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     UvStatusPill("Paint", prep.readyForTexturePainting)
                     UvStatusPill("Normal Bake", prep.readyForNormalBaking)
@@ -971,15 +975,15 @@ private fun UvCompactBtn(
     Box(
         modifier = modifier
             .height(30.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(sc.buttonIdleFill)
-            .border(1.dp, sc.buttonIdleBorder, RoundedCornerShape(6.dp))
+            .border(1.dp, sc.buttonIdleBorder, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp)
+            .padding(horizontal = 10.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = sc.buttonIdleLabel, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = sc.buttonIdleLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -996,14 +1000,14 @@ private fun UvPrimaryBtn(
     Box(
         modifier = modifier
             .height(32.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(accent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 12.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = content, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = content, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1056,9 +1060,9 @@ private fun UvNumField(
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label, fontSize = 9.sp) },
+        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
         singleLine = true,
-        textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, color = sc.textPrimary, fontFamily = FontFamily.Monospace),
+        textStyle = StudioMonoTextStyle.copy(color = sc.textPrimary),
         modifier = modifier.testTag(tag)
     )
 }

@@ -152,6 +152,7 @@ fun HomeScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(
                             onClick = { onDiscardRecovery(rec.metadata.id) },
+                            shape = CircleShape,
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
                             modifier = Modifier.defaultMinSize(minHeight = 40.dp)
                         ) {
@@ -163,7 +164,7 @@ fun HomeScreen(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("recover_project_button")
                         ) {
                             Text("Recover")
@@ -205,7 +206,7 @@ fun HomeScreen(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text("Filter")
@@ -231,10 +232,11 @@ fun HomeScreen(
                             recentSearches.forEach { term ->
                                 AssistChip(
                                     onClick = { onSearchQueryChange(term) },
+                                    shape = CircleShape,
                                     label = { Text(term) }
                                 )
                             }
-                            TextButton(onClick = onClearRecentSearches) { Text("Clear") }
+                            TextButton(onClick = onClearRecentSearches, shape = CircleShape) { Text("Clear") }
                         }
                     }
                 }
@@ -403,11 +405,13 @@ fun HomeScreen(
                                         if (selDoc != null) {
                                             TextButton(
                                                 onClick = { onOpenProject(selDoc.metadata.id) },
+                                                shape = CircleShape,
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                 modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                                             ) { Text("Open", style = MaterialTheme.typography.labelSmall) }
                                             TextButton(
                                                 onClick = { onExportProject(selDoc) },
+                                                shape = CircleShape,
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                 modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                                             ) { Text("Export", style = MaterialTheme.typography.labelSmall) }
@@ -415,11 +419,13 @@ fun HomeScreen(
                                     }
                                     TextButton(
                                         onClick = { onArchiveProjects(state.selectedProjectIds) },
+                                        shape = CircleShape,
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                                     ) { Text("Archive", style = MaterialTheme.typography.labelSmall) }
                                     TextButton(
                                         onClick = { deleteConfirmIds = state.selectedProjectIds },
+                                        shape = CircleShape,
                                         colors = ButtonDefaults.textButtonColors(contentColor = sc.danger),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                         modifier = Modifier.defaultMinSize(minHeight = 32.dp)
@@ -1047,7 +1053,7 @@ private fun ArchiveProjectsDialog(
                                         OutlinedButton(
                                             onClick = { onRestore(doc.metadata.id) },
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = CircleShape,
                                             modifier = Modifier.defaultMinSize(minHeight = 42.dp)
                                         ) {
                                             Text("Restore")
@@ -1055,6 +1061,7 @@ private fun ArchiveProjectsDialog(
                                         val scArchive = LocalStudioColors.current
                                         TextButton(
                                             onClick = { onDelete(doc.metadata.id) },
+                                            shape = CircleShape,
                                             colors = ButtonDefaults.textButtonColors(contentColor = scArchive.danger),
                                             modifier = Modifier.defaultMinSize(minHeight = 42.dp)
                                         ) {
@@ -1153,7 +1160,7 @@ private fun HomeSideUtilityRow(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 42.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .hoverable(interactionSource = interactionSource)
             .focusable(interactionSource = interactionSource)
             .clickable(
@@ -1162,10 +1169,10 @@ private fun HomeSideUtilityRow(
                 onClick = onClick
             ),
         color = if (isHoverOrFocus) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(10.dp)
+        shape = CircleShape
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

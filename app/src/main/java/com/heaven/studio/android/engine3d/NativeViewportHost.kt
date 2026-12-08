@@ -83,9 +83,15 @@ class NativeViewportHost(
     private val pendingBatchBySig = HashMap<String, InstancedDrawBatch>(32)
     private val materialLookupScratch = HashMap<String, MaterialSlot3D>(16)
     private val textureLookupScratch = HashMap<String, TextureAsset>(32)
+    private val objectLookupScratch = HashMap<String, SceneObject3D>(64)
     private val uploadedTextures = HashMap<String, UploadedTexState>(32)
     private var nextTexKeyCounter = 1
     private val subRangesByGpuSig = HashMap<String, List<MaterialSubRange>>(64)
+    private var lastSyncedTexturesRef: List<TextureAsset>? = null
+    private var lastSyncedMaterialsRef: List<MaterialSlot3D>? = null
+    private var lastIsolatedInputObjects: List<SceneObject3D>? = null
+    private var lastIsolatedIds: Set<String> = emptySet()
+    private var cachedIsolatedObjects: List<SceneObject3D> = emptyList()
 
     private val choreographer = Choreographer.getInstance()
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -238,7 +244,12 @@ class NativeViewportHost(
         }
 
         val visibleScene = if (curState.isolatedObjectIds.isNotEmpty()) {
-            effectiveScene.copy(objects = effectiveScene.objects.filter { it.id in curState.isolatedObjectIds })
+            if (effectiveScene.objects !== lastIsolatedInputObjects || curState.isolatedObjectIds != lastIsolatedIds) {
+                lastIsolatedInputObjects = effectiveScene.objects
+                lastIsolatedIds = curState.isolatedObjectIds
+                cachedIsolatedObjects = effectiveScene.objects.filter { it.id in curState.isolatedObjectIds }
+            }
+            effectiveScene.copy(objects = cachedIsolatedObjects)
         } else effectiveScene
 
         com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry.syncScene(
@@ -577,12 +588,21 @@ class NativeViewportHost(
 
     private fun syncSceneTextures(textures: List<TextureAsset>, materials: List<MaterialSlot3D>) {
         if (!nativeReady || nativeHandle == 0L || textures.isEmpty()) return
+        if (textures === lastSyncedTexturesRef && materials === lastSyncedMaterialsRef) return
+        lastSyncedTexturesRef = textures
+        lastSyncedMaterialsRef = materials
         textureLookupScratch.clear()
-        for (tex in textures) {
+        for (i in textures.indices) {
+            val tex = textures[i]
             textureLookupScratch[tex.id] = tex
-            val uvTr = materials.firstOrNull { mat ->
-                mat.textureBindings.values.any { it.textureId == tex.id }
-            }?.uvTransform
+            var uvTr: TextureUvTransform? = null
+            for (mi in materials.indices) {
+                val mat = materials[mi]
+                if (mat.textureBindings.values.any { it.textureId == tex.id }) {
+                    uvTr = mat.uvTransform
+                    break
+                }
+            }
             val wrapCode = when (uvTr?.wrapMode ?: TextureWrapMode.REPEAT) {
                 TextureWrapMode.REPEAT -> 0
                 TextureWrapMode.CLAMP -> 1
@@ -638,7 +658,12 @@ class NativeViewportHost(
         }
 
         val missingFlags = NativeRendererBridge.nativeFindMissingMeshes(nativeHandle, queryArr)
-        val lookup: (String) -> SceneObject3D? = { targetId -> sceneObjects.firstOrNull { it.id == targetId } }
+        objectLookupScratch.clear()
+        for (i in sceneObjects.indices) {
+            val o = sceneObjects[i]
+            objectLookupScratch[o.id] = o
+        }
+        val lookup: (String) -> SceneObject3D? = { targetId -> objectLookupScratch[targetId] }
         var uploads = 0
         for (i in 0 until minOf(queryCount, missingFlags.size)) {
             if (!missingFlags[i]) continue

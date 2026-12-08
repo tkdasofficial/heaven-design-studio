@@ -2,6 +2,7 @@ package com.heaven.studio.android.engine3d.rigging
 
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.Vec3
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -210,11 +211,11 @@ object RigValidationEngine {
                 issues += RigValidationIssue(
                     severity = RigIssueSeverity.WARNING,
                     code = "EXCESSIVE_STRETCH",
-                    message = "Current pose shows ${"%.1f".format(maxEdgeStretch)}x triangle edge stretch — check bone weights or enable DQS",
+                    message = "Current pose shows ${String.format(Locale.US, "%.1f", maxEdgeStretch)}x triangle edge stretch — check bone weights or enable DQS",
                     suggestedFix = "Switch to Dual Quaternion skinning or smooth weights around joint crease"
                 )
             } else {
-                passed += "Deformation stretch healthy (max ${"%.2f".format(maxEdgeStretch)}x)"
+                passed += "Deformation stretch healthy (max ${String.format(Locale.US, "%.2f", maxEdgeStretch)}x)"
             }
         }
 
