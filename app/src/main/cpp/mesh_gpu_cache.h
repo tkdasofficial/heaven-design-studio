@@ -14,6 +14,7 @@ struct PendingMeshData {
     std::vector<float> vertices;      // 3 floats per vertex
     std::vector<float> normals;       // 3 floats per vertex
     std::vector<uint8_t> colors;      // 4 bytes (RGBA) per vertex
+    std::vector<float> uvs;           // 2 floats per vertex
     std::vector<uint16_t> triIndices;
     std::vector<uint16_t> wireIndices;
 };
@@ -23,6 +24,7 @@ struct GpuMesh {
     GLuint posVbo = 0;
     GLuint normVbo = 0;
     GLuint colVbo = 0;
+    GLuint uvVbo = 0;
     GLuint triEbo = 0;
     GLuint wireEbo = 0;
     GLuint pointEbo = 0;

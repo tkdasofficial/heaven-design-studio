@@ -14,6 +14,7 @@ void GpuMesh::destroy() {
     if (posVbo) { glDeleteBuffers(1, &posVbo); posVbo = 0; }
     if (normVbo) { glDeleteBuffers(1, &normVbo); normVbo = 0; }
     if (colVbo) { glDeleteBuffers(1, &colVbo); colVbo = 0; }
+    if (uvVbo) { glDeleteBuffers(1, &uvVbo); uvVbo = 0; }
     if (triEbo) { glDeleteBuffers(1, &triEbo); triEbo = 0; }
     if (wireEbo) { glDeleteBuffers(1, &wireEbo); wireEbo = 0; }
     if (pointEbo) { glDeleteBuffers(1, &pointEbo); pointEbo = 0; }
@@ -62,6 +63,12 @@ void MeshGpuCache::bindCommonVertexAttribs(const GpuMesh& mesh, GLuint sharedIns
     glBindBuffer(GL_ARRAY_BUFFER, mesh.colVbo);
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, 4 * sizeof(uint8_t), nullptr);
+
+    if (mesh.uvVbo) {
+        glBindBuffer(GL_ARRAY_BUFFER, mesh.uvVbo);
+        glEnableVertexAttribArray(7);
+        glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+    }
 
     bindInstanceMatrixAttribs(sharedInstanceVbo);
 }
@@ -112,6 +119,18 @@ GpuMesh* MeshGpuCache::upload(PendingMeshData&& data, GLuint sharedInstanceVbo, 
         GL_ARRAY_BUFFER,
         static_cast<GLsizeiptr>(data.colors.size() * sizeof(uint8_t)),
         data.colors.empty() ? nullptr : data.colors.data(),
+        GL_STATIC_DRAW
+    );
+
+    if (data.uvs.size() < static_cast<size_t>(mesh.vertexCount) * 2) {
+        data.uvs.assign(static_cast<size_t>(mesh.vertexCount) * 2, 0.0f);
+    }
+    glGenBuffers(1, &mesh.uvVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, mesh.uvVbo);
+    glBufferData(
+        GL_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(data.uvs.size() * sizeof(float)),
+        data.uvs.empty() ? nullptr : data.uvs.data(),
         GL_STATIC_DRAW
     );
 

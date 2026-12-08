@@ -63,8 +63,19 @@ object NativeRendererBridge {
         vertices: FloatArray,
         normals: FloatArray,
         vertexColors: FloatArray?,
+        uvs: FloatArray?,
         triIndices: ShortArray?,
         wireIndices: ShortArray?
+    )
+
+    external fun nativeUploadTexture(
+        handle: Long,
+        texKey: Int,
+        width: Int,
+        height: Int,
+        argbPixels: IntArray,
+        wrapMode: Int,
+        filterMode: Int
     )
 
     external fun nativeSubmitFrame(
@@ -72,6 +83,7 @@ object NativeRendererBridge {
         sequence: Long,
         qualityTier: Int,
         displayMode: Int,
+        materialPreviewChannel: Int,
         resolutionScale: Float,
         bgR: Float,
         bgG: Float,

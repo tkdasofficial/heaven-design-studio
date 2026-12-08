@@ -84,7 +84,15 @@ object ObjMtlCodec {
                             val parsedMats = TextureAndMaterialSystem.parseMtl(String(hit.second, Charsets.UTF_8))
                             parsedMats.forEach { m ->
                                 mtlMaterials[m.name] = m
-                                listOfNotNull(m.baseColorTextureId, m.normalTextureId).forEach { texPath ->
+                                listOfNotNull(
+                                    m.baseColorTextureId,
+                                    m.normalTextureId,
+                                    m.roughnessTextureId,
+                                    m.metallicTextureId,
+                                    m.aoTextureId,
+                                    m.emissiveTextureId,
+                                    m.opacityTextureId
+                                ).forEach { texPath ->
                                     val texHit = resolveSibling(texPath)
                                     deps += DependencyRef(texPath, "MTL Texture", texHit != null, texHit?.first)
                                     if (texHit != null && textures.none { it.id == texPath }) {
@@ -326,13 +334,19 @@ object ObjMtlCodec {
         }
 
         val companions = LinkedHashMap<String, ByteArray>()
-        if (options.includeMaterials) {
-            companions[mtlFileName] = TextureAndMaterialSystem.writeMtl(scene.materials).toByteArray(Charsets.UTF_8)
-        }
+        val texFileNamesById = LinkedHashMap<String, String>()
         if (options.includeTextures) {
-            scene.textures.forEach { tex ->
-                tex.encodedBytes?.let { companions[tex.name] = it }
+            scene.textures.forEachIndexed { tIdx, tex ->
+                val raw = tex.encodedBytes ?: return@forEachIndexed
+                val base = tex.name.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "tex_$tIdx" }
+                val withExt = if (base.endsWith(".png", true) || base.endsWith(".jpg", true)) base else "$base.png"
+                val finalName = if (companions.containsKey(withExt)) "${tIdx}_$withExt" else withExt
+                companions[finalName] = raw
+                texFileNamesById[tex.id] = finalName
             }
+        }
+        if (options.includeMaterials) {
+            companions[mtlFileName] = TextureAndMaterialSystem.writeMtl(scene.materials, texFileNamesById).toByteArray(Charsets.UTF_8)
         }
 
         return UniversalExportOutput(

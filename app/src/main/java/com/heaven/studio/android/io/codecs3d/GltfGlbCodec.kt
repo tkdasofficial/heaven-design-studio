@@ -226,6 +226,13 @@ object GltfGlbCodec {
             val pbr = m.obj("pbrMetallicRoughness")
             val bc = (pbr?.arr("baseColorFactor") as? List<Number>)?.map { it.toFloat() }
             val em = (m.arr("emissiveFactor") as? List<Number>)?.map { it.toFloat() }
+            val mExt = m.obj("extensions")
+            val ccExt = mExt?.obj("KHR_materials_clearcoat")
+            val iorExt = mExt?.obj("KHR_materials_ior")
+            val transExt = mExt?.obj("KHR_materials_transmission")
+            val sheenExt = mExt?.obj("KHR_materials_sheen")
+            val sheenCol = (sheenExt?.arr("sheenColorFactor") as? List<Number>)?.map { it.toFloat() }
+            val sheenStrength = sheenCol?.maxOrNull() ?: 0f
             UniversalMaterial(
                 id = "gltf_mat_$idx",
                 name = m.str("name") ?: "Material_$idx",
@@ -239,7 +246,22 @@ object GltfGlbCodec {
                 opacity = bc?.getOrNull(3) ?: 1f,
                 doubleSided = m.boolVal("doubleSided", false),
                 baseColorTextureId = texIdFromInfo(pbr?.obj("baseColorTexture")),
-                normalTextureId = texIdFromInfo(m.obj("normalTexture"))
+                normalTextureId = texIdFromInfo(m.obj("normalTexture")),
+                metallicRoughnessTextureId = texIdFromInfo(pbr?.obj("metallicRoughnessTexture")),
+                aoTextureId = texIdFromInfo(m.obj("occlusionTexture")),
+                emissiveTextureId = texIdFromInfo(m.obj("emissiveTexture")),
+                clearcoat = ccExt?.num("clearcoatFactor")?.toFloat() ?: 0f,
+                clearcoatRoughness = ccExt?.num("clearcoatRoughnessFactor")?.toFloat() ?: 0.1f,
+                transmission = transExt?.num("transmissionFactor")?.toFloat() ?: 0f,
+                ior = iorExt?.num("ior")?.toFloat() ?: 1.5f,
+                sheen = sheenStrength.coerceIn(0f, 1f),
+                sheenTintRgb = floatArrayOf(
+                    sheenCol?.getOrNull(0) ?: 1f,
+                    sheenCol?.getOrNull(1) ?: 1f,
+                    sheenCol?.getOrNull(2) ?: 1f
+                ),
+                alphaMode = m.str("alphaMode") ?: "OPAQUE",
+                alphaCutoff = m.num("alphaCutoff")?.toFloat() ?: 0.5f
             )
         }
 
@@ -498,17 +520,101 @@ object GltfGlbCodec {
             gltfMeshes += mapOf("name" to mesh.name.ifBlank { "Mesh_$idx" }, "primitives" to listOf(prim))
         }
 
+        // Export Images, Samplers, and Textures when present
+        val gltfImages = ArrayList<Map<String, Any?>>()
+        val gltfTextures = ArrayList<Map<String, Any?>>()
+        val gltfSamplers = ArrayList<Map<String, Any?>>()
+        val companionImages = LinkedHashMap<String, ByteArray>()
+        val texIdToGltfTexIdx = HashMap<String, Int>()
+        if (options.includeTextures && scene.textures.isNotEmpty()) {
+            val usedTexBytes = scene.textures.filter { it.encodedBytes != null }
+            if (usedTexBytes.isNotEmpty()) {
+                gltfSamplers += mapOf("magFilter" to 9729, "minFilter" to 9987, "wrapS" to 10497, "wrapT" to 10497)
+            }
+            usedTexBytes.forEachIndexed { tIdx, tex ->
+                val rawBytes = tex.encodedBytes ?: return@forEachIndexed
+                val imgIdx = gltfImages.size
+                if (targetFormat == FileFormatId.GLTF) {
+                    val safeName = tex.name.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        .let { if (it.endsWith(".png", true) || it.endsWith(".jpg", true)) it else "$it.png" }
+                    val uniqueName = if (companionImages.containsKey(safeName)) "${tIdx}_$safeName" else safeName
+                    companionImages[uniqueName] = rawBytes
+                    gltfImages += mapOf("name" to tex.name, "uri" to uniqueName, "mimeType" to tex.mimeType)
+                } else {
+                    val bv = appendBytes(rawBytes)
+                    gltfImages += mapOf("name" to tex.name, "bufferView" to bv, "mimeType" to tex.mimeType)
+                }
+                val gltfTexIdx = gltfTextures.size
+                gltfTextures += mapOf("sampler" to 0, "source" to imgIdx)
+                texIdToGltfTexIdx[tex.id] = gltfTexIdx
+            }
+        }
+
+        val usedMatExtensions = LinkedHashSet<String>()
         val gltfMaterials = if (options.includeMaterials) {
             scene.materials.map { m ->
-                mapOf(
-                    "name" to m.name,
-                    "doubleSided" to m.doubleSided,
-                    "pbrMetallicRoughness" to mapOf(
-                        "baseColorFactor" to m.baseColorRgba.toList(),
-                        "metallicFactor" to m.metallic,
-                        "roughnessFactor" to m.roughness
+                val pbr = LinkedHashMap<String, Any?>()
+                pbr["baseColorFactor"] = m.baseColorRgba.toList()
+                pbr["metallicFactor"] = m.metallic
+                pbr["roughnessFactor"] = m.roughness
+                texIdToGltfTexIdx[m.baseColorTextureId]?.let { tIdx ->
+                    pbr["baseColorTexture"] = mapOf("index" to tIdx)
+                }
+                val mrTexId = m.metallicRoughnessTextureId ?: m.roughnessTextureId ?: m.metallicTextureId
+                texIdToGltfTexIdx[mrTexId]?.let { tIdx ->
+                    pbr["metallicRoughnessTexture"] = mapOf("index" to tIdx)
+                }
+
+                val matMap = LinkedHashMap<String, Any?>()
+                matMap["name"] = m.name
+                matMap["doubleSided"] = m.doubleSided
+                matMap["pbrMetallicRoughness"] = pbr
+                if (m.alphaMode != "OPAQUE") {
+                    matMap["alphaMode"] = m.alphaMode
+                    if (m.alphaMode == "MASK") matMap["alphaCutoff"] = m.alphaCutoff
+                }
+                if (m.emissionRgb.any { it > 0.001f }) {
+                    matMap["emissiveFactor"] = m.emissionRgb.map { it.coerceIn(0f, 1f) }
+                }
+                texIdToGltfTexIdx[m.normalTextureId]?.let { tIdx ->
+                    matMap["normalTexture"] = mapOf("index" to tIdx)
+                }
+                texIdToGltfTexIdx[m.aoTextureId]?.let { tIdx ->
+                    matMap["occlusionTexture"] = mapOf("index" to tIdx)
+                }
+                texIdToGltfTexIdx[m.emissiveTextureId]?.let { tIdx ->
+                    matMap["emissiveTexture"] = mapOf("index" to tIdx)
+                }
+
+                val matExts = LinkedHashMap<String, Any?>()
+                if (m.clearcoat > 0.001f) {
+                    usedMatExtensions += "KHR_materials_clearcoat"
+                    matExts["KHR_materials_clearcoat"] = mapOf(
+                        "clearcoatFactor" to m.clearcoat,
+                        "clearcoatRoughnessFactor" to m.clearcoatRoughness
                     )
-                )
+                }
+                if (abs(m.ior - 1.5f) > 0.01f) {
+                    usedMatExtensions += "KHR_materials_ior"
+                    matExts["KHR_materials_ior"] = mapOf("ior" to m.ior)
+                }
+                if (m.transmission > 0.001f) {
+                    usedMatExtensions += "KHR_materials_transmission"
+                    matExts["KHR_materials_transmission"] = mapOf("transmissionFactor" to m.transmission)
+                }
+                if (m.sheen > 0.001f) {
+                    usedMatExtensions += "KHR_materials_sheen"
+                    matExts["KHR_materials_sheen"] = mapOf(
+                        "sheenColorFactor" to listOf(
+                            m.sheenTintRgb.getOrElse(0) { 1f } * m.sheen,
+                            m.sheenTintRgb.getOrElse(1) { 1f } * m.sheen,
+                            m.sheenTintRgb.getOrElse(2) { 1f } * m.sheen
+                        ),
+                        "sheenRoughnessFactor" to 0.5f
+                    )
+                }
+                if (matExts.isNotEmpty()) matMap["extensions"] = matExts
+                matMap
             }
         } else emptyList()
 
@@ -592,10 +698,15 @@ object GltfGlbCodec {
         root["meshes"] = gltfMeshes
         if (gltfSkins.isNotEmpty()) root["skins"] = gltfSkins
         if (gltfMaterials.isNotEmpty()) root["materials"] = gltfMaterials
+        if (gltfTextures.isNotEmpty()) root["textures"] = gltfTextures
+        if (gltfImages.isNotEmpty()) root["images"] = gltfImages
+        if (gltfSamplers.isNotEmpty()) root["samplers"] = gltfSamplers
         root["bufferViews"] = bufferViews
         root["accessors"] = accessors
 
+        val allExtUsed = ArrayList<String>(usedMatExtensions)
         if (targetFormat == FileFormatId.VRM) {
+            allExtUsed.add("VRM")
             val humanBones = ArrayList<Map<String, Any?>>()
             scene.skins.firstOrNull()?.let { sk ->
                 sk.jointNames.forEachIndexed { ji, jName ->
@@ -606,7 +717,6 @@ object GltfGlbCodec {
                     }
                 }
             }
-            root["extensionsUsed"] = listOf("VRM")
             root["extensions"] = mapOf(
                 "VRM" to mapOf(
                     "exporterVersion" to "HEAVEN STUDIO 1.0",
@@ -615,12 +725,18 @@ object GltfGlbCodec {
                 )
             )
         }
+        if (allExtUsed.isNotEmpty()) {
+            root["extensionsUsed"] = allExtUsed.distinct()
+        }
 
         if (targetFormat == FileFormatId.GLTF) {
             val binName = "$cleanBase.bin"
             root["buffers"] = listOf(mapOf("uri" to binName, "byteLength" to binRaw.size))
             val jsonBytes = PureJsonCodec.stringify(root, pretty = true).toByteArray(Charsets.UTF_8)
-            return UniversalExportOutput(FileFormatId.GLTF, "$cleanBase.gltf", jsonBytes, mapOf(binName to binRaw))
+            val companions = LinkedHashMap<String, ByteArray>()
+            companions[binName] = binRaw
+            companions.putAll(companionImages)
+            return UniversalExportOutput(FileFormatId.GLTF, "$cleanBase.gltf", jsonBytes, companions)
         }
 
         // GLB or VRM binary container

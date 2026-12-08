@@ -5,9 +5,15 @@ import com.heaven.studio.android.engine3d.EditableMesh
 import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.PrimitiveMeshGenerator
 import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.engine3d.materials.MaterialPresetsAndWorkflows
+import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
 import com.heaven.studio.android.engine3d.rigging.BoneHierarchySolver
+import com.heaven.studio.android.engine3d.textures.PngDecoderPure
+import com.heaven.studio.android.engine3d.textures.PngEncoderPure
+import com.heaven.studio.android.engine3d.textures.TextureAssetManager
 import com.heaven.studio.android.engine3d.uv.UVImportExportAdapter
 import com.heaven.studio.android.io.*
+import com.heaven.studio.android.io.codecs2d.RasterHdrPsdCodec
 import java.util.UUID
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -90,14 +96,108 @@ object Universal3DEngine {
         val compat = inspectRigExportCompatibility(hasRig, scene.meshes.any { it.jointWeights != null }, hasConstraints, format)
         val hasAnyUv = scene.meshes.any { it.uvs != null || it.extraUvChannels.isNotEmpty() }
         val uvCompat = UVImportExportAdapter.inspectUvExportCompatibility(format, scene)
+        val matCompat = inspectMaterialExportCompatibility(format, scene)
         return rawOut.copy(
             warnings = (rawOut.warnings +
                 (if (hasRig) compat.warnings else emptyList()) +
-                (if (hasAnyUv && (!uvCompat.supportsUvs || uvCompat.warnings.isNotEmpty())) uvCompat.warnings else emptyList())
+                (if (hasAnyUv && (!uvCompat.supportsUvs || uvCompat.warnings.isNotEmpty())) uvCompat.warnings else emptyList()) +
+                matCompat.warnings
                 ).distinct(),
             rigCompatibilityReport = compat,
-            uvCompatibilityReport = uvCompat
+            uvCompatibilityReport = uvCompat,
+            materialCompatibilityReport = matCompat
         )
+    }
+
+    fun inspectMaterialExportCompatibility(
+        format: FileFormatId,
+        scene: Workspace3DDocument?
+    ): MaterialExportCompatibilityReport {
+        val hasPbr = scene?.materials?.isNotEmpty() == true
+        val hasTex = scene?.textures?.isNotEmpty() == true
+        val hasExt = scene?.materials?.any { it.clearcoat > 0f || it.transmission > 0f || it.sheen > 0f } == true
+        val hasPerFace = scene?.objects?.any { it.faceMaterialIndices != null && it.allAssignedMaterialIds().size > 1 } == true
+        return buildMaterialCompatibilityReport(format, hasPbr, hasTex, hasExt, hasPerFace)
+    }
+
+    fun inspectMaterialExportCompatibility(
+        format: FileFormatId,
+        scene: UniversalScene3D
+    ): MaterialExportCompatibilityReport {
+        val hasPbr = scene.materials.isNotEmpty()
+        val hasTex = scene.textures.isNotEmpty()
+        val hasExt = scene.materials.any { it.clearcoat > 0f || it.transmission > 0f || it.sheen > 0f }
+        val hasPerFace = scene.meshes.groupBy { it.name.substringBeforeLast("_mat_") }.values.any { it.size > 1 }
+        return buildMaterialCompatibilityReport(format, hasPbr, hasTex, hasExt, hasPerFace)
+    }
+
+    private fun buildMaterialCompatibilityReport(
+        format: FileFormatId,
+        hasPbr: Boolean,
+        hasTex: Boolean,
+        hasExt: Boolean,
+        hasPerFace: Boolean
+    ): MaterialExportCompatibilityReport {
+        return when (format) {
+            FileFormatId.HSTUDIO -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = true,
+                supportsEmbeddedTextures = true,
+                supportsCompanionTextures = false,
+                supportsClearcoatTransmission = true,
+                supportsPerFaceMaterials = true,
+                summary = "Native .hstudio preserves all PBR properties, shader node graphs, layered textures, and per-face materials losslessly."
+            )
+            FileFormatId.GLB, FileFormatId.VRM -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = true,
+                supportsEmbeddedTextures = true,
+                supportsCompanionTextures = false,
+                supportsClearcoatTransmission = true,
+                supportsPerFaceMaterials = true,
+                summary = "${format.label} embeds Metallic-Roughness PBR maps, ORM textures, KHR clearcoat/transmission/IOR/sheen, and per-face materials."
+            )
+            FileFormatId.GLTF -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = true,
+                supportsEmbeddedTextures = false,
+                supportsCompanionTextures = true,
+                supportsClearcoatTransmission = true,
+                supportsPerFaceMaterials = true,
+                warnings = if (hasTex) listOf("GLTF writes textures as companion PNG files packaged alongside .gltf and .bin.") else emptyList(),
+                summary = "glTF 2.0 preserves PBR properties, ORM textures, KHR extensions, and companion PNG maps."
+            )
+            FileFormatId.OBJ -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = true,
+                supportsEmbeddedTextures = false,
+                supportsCompanionTextures = true,
+                supportsClearcoatTransmission = false,
+                supportsPerFaceMaterials = true,
+                warnings = if (hasExt) listOf("OBJ/MTL exports PBR extensions as approximate Pr/Pm/Ni/Pc/Ps directives; procedural node graphs are baked to PNG maps.") else emptyList(),
+                summary = "OBJ + MTL preserves multi-material groups and companion PBR texture files."
+            )
+            FileFormatId.DAE, FileFormatId.USDA, FileFormatId.USDZ, FileFormatId.USD, FileFormatId.FBX -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = true,
+                supportsEmbeddedTextures = format == FileFormatId.USDZ,
+                supportsCompanionTextures = format == FileFormatId.DAE,
+                supportsClearcoatTransmission = false,
+                supportsPerFaceMaterials = true,
+                warnings = if (hasTex && format == FileFormatId.FBX) listOf("ASCII FBX preserves material slots cleanly; use GLB, GLTF, or OBJ for full embedded texture map export.") else emptyList(),
+                summary = "${format.label} preserves material definitions and core surface parameters."
+            )
+            else -> MaterialExportCompatibilityReport(
+                formatId = format.id,
+                supportsPbrMetallicRoughness = false,
+                supportsEmbeddedTextures = false,
+                supportsCompanionTextures = false,
+                supportsClearcoatTransmission = false,
+                supportsPerFaceMaterials = false,
+                warnings = if (hasPbr || hasTex || hasPerFace) listOf("${format.label} is geometry-only and does not store PBR materials or textures; export GLB, GLTF, or OBJ to keep materials.") else emptyList(),
+                summary = "${format.label} exports mesh geometry without PBR material or texture maps."
+            )
+        }
     }
 
     fun inspectRigExportCompatibility(
@@ -204,10 +304,44 @@ object Universal3DEngine {
         autoNormalize: Boolean = true
     ): ProjectDocument {
         val now = System.currentTimeMillis()
+        // Decode imported PBR textures into editable TextureAsset objects
+        val importedTextures = ArrayList<TextureAsset>()
+        val texIdMap = HashMap<String, String>()
+        val channelHintByRawTexId = HashMap<String, TextureMapChannel>()
+        scene.materials.forEach { m ->
+            m.baseColorTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.BASE_COLOR }
+            m.normalTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.NORMAL }
+            m.aoTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.AMBIENT_OCCLUSION }
+            m.emissiveTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.EMISSIVE }
+            m.opacityTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.OPACITY }
+            m.roughnessTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.ROUGHNESS }
+            m.metallicTextureId?.let { channelHintByRawTexId[it] = TextureMapChannel.METALLIC }
+            m.metallicRoughnessTextureId?.let { channelHintByRawTexId.putIfAbsent(it, TextureMapChannel.ROUGHNESS) }
+        }
+        scene.textures.forEachIndexed { tIdx, ut ->
+            val raw = ut.encodedBytes ?: return@forEachIndexed
+            val hint = channelHintByRawTexId[ut.id] ?: TextureMapChannel.BASE_COLOR
+            val decoded = decodeUniversalTextureBytes(ut, raw)
+            if (decoded != null) {
+                val (w, h, argb) = decoded
+                val newId = "tex_imp_${tIdx}_${UUID.randomUUID().toString().take(6)}"
+                texIdMap[ut.id] = newId
+                importedTextures += TextureAssetManager.createFromArgb(
+                    name = ut.name.ifBlank { "Imported_Texture_${tIdx + 1}" },
+                    width = w,
+                    height = h,
+                    argb = argb,
+                    channelHint = hint,
+                    purpose = TextureAssetPurpose.IMPORTED,
+                    idOverride = newId
+                )
+            }
+        }
+
         val materials = if (scene.materials.isEmpty()) {
             listOf(MaterialSlot3D("mat_imp_0", "Imported Surface", baseColorArgb = 0xFFC2C8D0L))
         } else {
-            scene.materials.mapIndexed { idx, m -> TextureAndMaterialSystem.toMaterialSlot3D(m, idx) }
+            scene.materials.mapIndexed { idx, m -> TextureAndMaterialSystem.toMaterialSlot3D(m, idx, texIdMap) }
         }
 
         // Shared bounding box normalization so multi-mesh hierarchy stays aligned in studio viewport
@@ -403,19 +537,111 @@ object Universal3DEngine {
                 clips = clips,
                 activeClipId = clips.first().id,
                 endFrame = clips.first().endFrame,
-                camera = Camera3DState(yawDeg = 38f, pitchDeg = 24f, distance = fitDist)
+                camera = Camera3DState(yawDeg = 38f, pitchDeg = 24f, distance = fitDist),
+                textures = importedTextures
             )
         )
+    }
+
+    private fun decodeUniversalTextureBytes(ut: UniversalTexture, raw: ByteArray): Triple<Int, Int, IntArray>? {
+        PngDecoderPure.decode(raw)?.let { return Triple(it.width, it.height, it.argbPixels) }
+        val mime = ut.mimeType.lowercase()
+        val name = ut.name.lowercase()
+        return runCatching {
+            when {
+                mime.contains("bmp") || name.endsWith(".bmp") -> RasterHdrPsdCodec.decodeBmp(raw).let { Triple(it.width, it.height, it.argbPixels) }
+                mime.contains("tiff") || name.endsWith(".tif") || name.endsWith(".tiff") -> RasterHdrPsdCodec.decodeTiff(raw).let { Triple(it.width, it.height, it.argbPixels) }
+                name.endsWith(".hdr") -> RasterHdrPsdCodec.decodeHdr(raw).let { Triple(it.width, it.height, it.argbPixels) }
+                name.endsWith(".exr") -> RasterHdrPsdCodec.decodeExr(raw).let { Triple(it.width, it.height, it.argbPixels) }
+                else -> null
+            }
+        }.getOrNull()
     }
 
     fun fromProjectDocument(doc: ProjectDocument, options: ExportOptions3D = ExportOptions3D()): UniversalScene3D {
         val state = doc.state3D
         val targetIds = options.selectedObjectIdsOnly
-        val matById = state.materials.withIndex().associate { (idx, slot) ->
-            slot.id to (idx to TextureAndMaterialSystem.fromMaterialSlot3D(slot))
+        val texturesById = LinkedHashMap<String, TextureAsset>(state.textures.associateBy { it.id })
+        val exportedTexturesMap = LinkedHashMap<String, UniversalTexture>()
+
+        fun registerTextureForExport(asset: TextureAsset): String {
+            if (!exportedTexturesMap.containsKey(asset.id) && options.includeTextures) {
+                val pngBytes = PngEncoderPure.encodeArgbToPng(asset.width, asset.height, asset.flattenedArgb)
+                exportedTexturesMap[asset.id] = UniversalTexture(
+                    id = asset.id,
+                    name = asset.name.ifBlank { asset.id },
+                    mimeType = "image/png",
+                    encodedBytes = pngBytes,
+                    width = asset.width,
+                    height = asset.height
+                )
+            }
+            return asset.id
+        }
+
+        val resolvedSlots = state.materials.map { slot ->
+            var working = slot
+            if (options.includeMaterials && options.includeTextures) {
+                if (working.useShaderGraph && working.shaderGraph != null) {
+                    val compiled = ShaderNodeEngine.compileGraphToPbrTextures(
+                        graph = working.shaderGraph,
+                        texturesById = texturesById,
+                        resolution = 256
+                    )
+                    val extraBindings = LinkedHashMap(working.textureBindings)
+                    compiled.forEach { (ch, tex) ->
+                        texturesById[tex.id] = tex
+                        extraBindings[ch] = TextureMapSlotBinding(ch, tex.id)
+                    }
+                    working = working.copy(textureBindings = extraBindings)
+                } else if (working.materialLayers.any { it.enabled }) {
+                    val bakedLayers = MaterialPresetsAndWorkflows.bakeMaterialLayersToTextures(working, texturesById, 256, 256)
+                    if (bakedLayers != null) {
+                        val (alb, rgh, met) = bakedLayers
+                        val extraBindings = LinkedHashMap(working.textureBindings)
+                        texturesById[alb.id] = alb
+                        texturesById[rgh.id] = rgh
+                        texturesById[met.id] = met
+                        extraBindings[TextureMapChannel.BASE_COLOR] = TextureMapSlotBinding(TextureMapChannel.BASE_COLOR, alb.id)
+                        extraBindings[TextureMapChannel.ROUGHNESS] = TextureMapSlotBinding(TextureMapChannel.ROUGHNESS, rgh.id)
+                        extraBindings[TextureMapChannel.METALLIC] = TextureMapSlotBinding(TextureMapChannel.METALLIC, met.id)
+                        working = working.copy(textureBindings = extraBindings)
+                    }
+                }
+            }
+            working
+        }
+
+        val matById = resolvedSlots.withIndex().associate { (idx, slot) ->
+            var um = TextureAndMaterialSystem.fromMaterialSlot3D(slot)
+            if (options.includeMaterials && options.includeTextures) {
+                slot.textureBindings.values.forEach { b ->
+                    texturesById[b.textureId]?.let { registerTextureForExport(it) }
+                }
+                val rghTex = slot.textureIdFor(TextureMapChannel.ROUGHNESS)?.let { texturesById[it] }
+                val metTex = slot.textureIdFor(TextureMapChannel.METALLIC)?.let { texturesById[it] }
+                val aoTex = slot.textureIdFor(TextureMapChannel.AMBIENT_OCCLUSION)?.let { texturesById[it] }
+                if (rghTex != null || metTex != null) {
+                    val orm = MaterialPresetsAndWorkflows.packOrmTexture(
+                        name = "${slot.name}_ORM",
+                        aoTex = aoTex,
+                        roughTex = rghTex,
+                        metalTex = metTex,
+                        defaultAo = 1f,
+                        defaultRoughness = slot.roughness,
+                        defaultMetallic = slot.metallic,
+                        targetWidth = maxOf(rghTex?.width ?: 128, metTex?.width ?: 128).coerceAtMost(1024),
+                        targetHeight = maxOf(rghTex?.height ?: 128, metTex?.height ?: 128).coerceAtMost(1024)
+                    )
+                    texturesById[orm.id] = orm
+                    registerTextureForExport(orm)
+                    um = um.copy(metallicRoughnessTextureId = orm.id)
+                }
+            }
+            slot.id to (idx to um)
         }
         val outMaterials = if (options.includeMaterials) {
-            state.materials.map { TextureAndMaterialSystem.fromMaterialSlot3D(it) }
+            resolvedSlots.mapNotNull { matById[it.id]?.second }
         } else emptyList()
 
         val meshes = ArrayList<UniversalMesh>()
@@ -434,24 +660,31 @@ object Universal3DEngine {
             a.id to bones.withIndex().associate { (bi, b) -> b.id to bi }
         }
 
-        objectsToBake.forEachIndexed { idx, obj ->
+        objectsToBake.forEach { obj ->
             val rb = obj.rigBinding
             val jointIndexMap = rb?.armatureObjectId?.let { armJointIndexByArmId[it] }
             val meshWorld = BoneHierarchySolver.objectWorldMatrix(obj, state.objects)
+            val assignedMatIds = obj.allAssignedMaterialIds()
+            val primaryMatIdx = matById[obj.materialId ?: assignedMatIds.firstOrNull()]?.first ?: 0
             val baked = bakeObjectToUniversalMesh(
                 obj = obj,
                 applyModifiers = options.applyModifiers,
-                matIndex = matById[obj.materialId]?.first ?: 0,
+                matIndex = primaryMatIdx,
                 jointIndexByBoneId = jointIndexMap,
                 meshWorldMatrix = meshWorld
             )
-            meshes += baked
+            val splitMeshes = splitMeshByAssignedMaterialsIfNeeded(obj, baked, assignedMatIds, matById)
+            val emittedIndices = ArrayList<Int>(splitMeshes.size)
+            splitMeshes.forEach { sm ->
+                emittedIndices += meshes.size
+                meshes += sm
+            }
             val skinIdx = rb?.armatureObjectId?.let { armSkinIndexByArmId[it] }
             nodes += UniversalNode3D(
                 id = obj.id,
                 name = obj.name,
                 parentId = null,
-                meshIndices = listOf(idx),
+                meshIndices = emittedIndices,
                 translation = doubleArrayOf(0.0, 0.0, 0.0),
                 rotationEulerDeg = floatArrayOf(0f, 0f, 0f),
                 scale = doubleArrayOf(1.0, 1.0, 1.0),
@@ -561,10 +794,70 @@ object Universal3DEngine {
             name = doc.metadata.name,
             meshes = meshes,
             materials = outMaterials,
+            textures = exportedTexturesMap.values.toList(),
             nodes = nodes,
             skins = skins,
             animations = animations
         )
+    }
+
+    private fun splitMeshByAssignedMaterialsIfNeeded(
+        obj: SceneObject3D,
+        baked: UniversalMesh,
+        assignedMatIds: List<String>,
+        matById: Map<String, Pair<Int, UniversalMaterial>>
+    ): List<UniversalMesh> {
+        val fmi = obj.faceMaterialIndices
+        if (fmi == null || assignedMatIds.size <= 1) return listOf(baked)
+        val triCount = baked.triangleCount
+        if (triCount == 0) return listOf(baked)
+
+        // Map polygon face material index onto triangles proportionally when polygon counts differ
+        val baseMesh = EditableMesh.fromSceneObject(obj)
+        val polyToMatSlot = fmi
+        val polyTriStartEnd = ArrayList<Pair<Int, Int>>()
+        var runningTri = 0
+        for (fi in baseMesh.faces.indices) {
+            val fanTris = (baseMesh.faces[fi].size - 2).coerceAtLeast(1)
+            polyTriStartEnd += runningTri to (runningTri + fanTris)
+            runningTri += fanTris
+        }
+
+        val triBucket = Array(triCount) { 0 }
+        if (runningTri == triCount) {
+            for (fi in polyTriStartEnd.indices) {
+                val (s, e) = polyTriStartEnd[fi]
+                val slot = polyToMatSlot.getOrElse(fi) { 0 }.coerceIn(0, assignedMatIds.lastIndex)
+                for (ti in s until e.coerceAtMost(triCount)) triBucket[ti] = slot
+            }
+        } else {
+            for (ti in 0 until triCount) {
+                triBucket[ti] = polyToMatSlot.getOrElse(ti) { 0 }.coerceIn(0, assignedMatIds.lastIndex)
+            }
+        }
+
+        val bySlot = LinkedHashMap<Int, MutableList<Int>>()
+        for (ti in 0 until triCount) {
+            bySlot.getOrPut(triBucket[ti]) { ArrayList() }.add(ti)
+        }
+        if (bySlot.size <= 1) return listOf(baked)
+
+        return bySlot.entries.map { (slotIdx, tris) ->
+            val subIdx = IntArray(tris.size * 3)
+            for (k in tris.indices) {
+                val t = tris[k] * 3
+                subIdx[k * 3] = baked.indices[t]
+                subIdx[k * 3 + 1] = baked.indices[t + 1]
+                subIdx[k * 3 + 2] = baked.indices[t + 2]
+            }
+            val sceneMatIdx = assignedMatIds.getOrNull(slotIdx)?.let { matById[it]?.first } ?: baked.materialIndex
+            baked.copy(
+                id = "${baked.id}_mat_$slotIdx",
+                name = "${baked.name}_mat_$slotIdx",
+                indices = subIdx,
+                materialIndex = sceneMatIdx
+            )
+        }
     }
 
     private fun bakeObjectToUniversalMesh(

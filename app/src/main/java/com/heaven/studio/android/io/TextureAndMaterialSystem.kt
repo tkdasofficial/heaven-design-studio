@@ -1,6 +1,6 @@
 package com.heaven.studio.android.io
 
-import com.heaven.studio.android.domain.model.MaterialSlot3D
+import com.heaven.studio.android.domain.model.*
 import java.util.Base64
 import kotlin.math.roundToInt
 
@@ -18,8 +18,17 @@ object TextureAndMaterialSystem {
         var alpha = 1f
         var roughness = 0.55f
         var metallic = 0.1f
+        var ior = 1.5f
+        var clearcoat = 0f
+        var clearcoatRoughness = 0.1f
+        var sheen = 0f
         var mapKd: String? = null
         var mapNormal: String? = null
+        var mapRough: String? = null
+        var mapMetal: String? = null
+        var mapAo: String? = null
+        var mapEmissive: String? = null
+        var mapAlpha: String? = null
 
         fun flush() {
             val name = currentName ?: return
@@ -33,7 +42,17 @@ object TextureAndMaterialSystem {
                 emissionRgb = ke.copyOf(),
                 opacity = alpha.coerceIn(0f, 1f),
                 baseColorTextureId = mapKd,
-                normalTextureId = mapNormal
+                normalTextureId = mapNormal,
+                aoTextureId = mapAo,
+                emissiveTextureId = mapEmissive,
+                opacityTextureId = mapAlpha,
+                roughnessTextureId = mapRough,
+                metallicTextureId = mapMetal,
+                clearcoat = clearcoat,
+                clearcoatRoughness = clearcoatRoughness,
+                ior = ior,
+                sheen = sheen,
+                alphaMode = if (alpha < 0.99f || mapAlpha != null) "BLEND" else "OPAQUE"
             )
         }
 
@@ -51,8 +70,17 @@ object TextureAndMaterialSystem {
                     alpha = 1f
                     roughness = 0.55f
                     metallic = 0.1f
+                    ior = 1.5f
+                    clearcoat = 0f
+                    clearcoatRoughness = 0.1f
+                    sheen = 0f
                     mapKd = null
                     mapNormal = null
+                    mapRough = null
+                    mapMetal = null
+                    mapAo = null
+                    mapEmissive = null
+                    mapAlpha = null
                 }
                 "kd" -> if (parts.size >= 4) {
                     kd[0] = (parts[1].toFloatOrNull() ?: 0.76f).coerceIn(0f, 1f)
@@ -68,21 +96,31 @@ object TextureAndMaterialSystem {
                 "tr" -> parts.getOrNull(1)?.toFloatOrNull()?.let { alpha = (1f - it).coerceIn(0f, 1f) }
                 "pr" -> parts.getOrNull(1)?.toFloatOrNull()?.let { roughness = it.coerceIn(0.04f, 1f) }
                 "pm" -> parts.getOrNull(1)?.toFloatOrNull()?.let { metallic = it.coerceIn(0f, 1f) }
+                "ni" -> parts.getOrNull(1)?.toFloatOrNull()?.let { ior = it.coerceIn(1f, 3f) }
+                "pc" -> parts.getOrNull(1)?.toFloatOrNull()?.let { clearcoat = it.coerceIn(0f, 1f) }
+                "pcr" -> parts.getOrNull(1)?.toFloatOrNull()?.let { clearcoatRoughness = it.coerceIn(0.02f, 1f) }
+                "ps" -> parts.getOrNull(1)?.toFloatOrNull()?.let { sheen = it.coerceIn(0f, 1f) }
                 "ns" -> parts.getOrNull(1)?.toFloatOrNull()?.let { ns ->
                     roughness = (1f - (ns.coerceIn(0f, 1000f) / 1000f) * 0.85f).coerceIn(0.05f, 1f)
                 }
                 "map_kd" -> mapKd = extractTexturePathToken(line.substring(6))
                 "map_bump", "bump", "norm" -> mapNormal = extractTexturePathToken(line.substringAfter(' '))
+                "map_pr" -> mapRough = extractTexturePathToken(line.substring(6))
+                "map_pm" -> mapMetal = extractTexturePathToken(line.substring(6))
+                "map_ka", "map_ao" -> mapAo = extractTexturePathToken(line.substring(6))
+                "map_ke" -> mapEmissive = extractTexturePathToken(line.substring(6))
+                "map_d" -> mapAlpha = extractTexturePathToken(line.substring(5))
             }
         }
         flush()
         return out
     }
 
-    fun writeMtl(materials: List<UniversalMaterial>): String {
+    fun writeMtl(materials: List<UniversalMaterial>, textureFileNamesById: Map<String, String> = emptyMap()): String {
         val sb = StringBuilder()
         sb.appendLine("# Exported by HEAVEN STUDIO")
         val used = if (materials.isEmpty()) listOf(UniversalMaterial("mat_default", "DefaultMaterial")) else materials
+        fun texRef(id: String?): String? = id?.let { textureFileNamesById[it] ?: it }?.takeIf { it.isNotBlank() }
         for (mat in used) {
             val safeName = mat.name.replace(Regex("[^a-zA-Z0-9_.-]"), "_").ifBlank { mat.id }
             sb.appendLine("newmtl $safeName")
@@ -91,24 +129,53 @@ object TextureAndMaterialSystem {
             sb.appendLine("Ks 0.250 0.250 0.250")
             sb.appendLine(String.format(java.util.Locale.US, "Ke %.4f %.4f %.4f", mat.emissionRgb[0], mat.emissionRgb[1], mat.emissionRgb[2]))
             sb.appendLine(String.format(java.util.Locale.US, "d %.4f", mat.opacity))
+            sb.appendLine(String.format(java.util.Locale.US, "Ni %.4f", mat.ior))
             sb.appendLine(String.format(java.util.Locale.US, "Pr %.4f", mat.roughness))
             sb.appendLine(String.format(java.util.Locale.US, "Pm %.4f", mat.metallic))
+            if (mat.clearcoat > 0f) {
+                sb.appendLine(String.format(java.util.Locale.US, "Pc %.4f", mat.clearcoat))
+                sb.appendLine(String.format(java.util.Locale.US, "Pcr %.4f", mat.clearcoatRoughness))
+            }
+            if (mat.sheen > 0f) {
+                sb.appendLine(String.format(java.util.Locale.US, "Ps %.4f", mat.sheen))
+            }
             sb.appendLine("Ns ${((1f - mat.roughness) * 500f).roundToInt().coerceIn(8, 500)}")
-            mat.baseColorTextureId?.takeIf { it.isNotBlank() }?.let { tex ->
-                sb.appendLine("map_Kd $tex")
-            }
-            mat.normalTextureId?.takeIf { it.isNotBlank() }?.let { norm ->
-                sb.appendLine("map_Bump $norm")
-            }
+            texRef(mat.baseColorTextureId)?.let { sb.appendLine("map_Kd $it") }
+            texRef(mat.normalTextureId)?.let { sb.appendLine("map_Bump $it") }
+            texRef(mat.roughnessTextureId)?.let { sb.appendLine("map_Pr $it") }
+            texRef(mat.metallicTextureId)?.let { sb.appendLine("map_Pm $it") }
+            texRef(mat.aoTextureId)?.let { sb.appendLine("map_Ka $it") }
+            texRef(mat.emissiveTextureId)?.let { sb.appendLine("map_Ke $it") }
+            texRef(mat.opacityTextureId)?.let { sb.appendLine("map_d $it") }
             sb.appendLine()
         }
         return sb.toString()
     }
 
-    fun toMaterialSlot3D(mat: UniversalMaterial, index: Int): MaterialSlot3D {
+    fun toMaterialSlot3D(mat: UniversalMaterial, index: Int, textureIdMap: Map<String, String> = emptyMap()): MaterialSlot3D {
         val argb = rgbaFloatToArgb(mat.baseColorRgba)
         val emArgb = rgbaFloatToArgb(floatArrayOf(mat.emissionRgb[0], mat.emissionRgb[1], mat.emissionRgb[2], 1f))
         val emStrength = maxOf(mat.emissionRgb[0], mat.emissionRgb[1], mat.emissionRgb[2])
+        val bindings = LinkedHashMap<TextureMapChannel, TextureMapSlotBinding>()
+        fun bind(ch: TextureMapChannel, rawTexId: String?) {
+            val resolved = rawTexId?.let { textureIdMap[it] ?: it } ?: return
+            bindings[ch] = TextureMapSlotBinding(ch, resolved)
+        }
+        bind(TextureMapChannel.BASE_COLOR, mat.baseColorTextureId)
+        bind(TextureMapChannel.NORMAL, mat.normalTextureId)
+        bind(TextureMapChannel.AMBIENT_OCCLUSION, mat.aoTextureId)
+        bind(TextureMapChannel.EMISSIVE, mat.emissiveTextureId)
+        bind(TextureMapChannel.OPACITY, mat.opacityTextureId)
+        bind(TextureMapChannel.ROUGHNESS, mat.roughnessTextureId ?: mat.metallicRoughnessTextureId)
+        bind(TextureMapChannel.METALLIC, mat.metallicTextureId ?: mat.metallicRoughnessTextureId)
+
+        val alphaMode = when (mat.alphaMode.uppercase()) {
+            "MASK" -> MaterialAlphaMode.MASK
+            "BLEND" -> MaterialAlphaMode.BLEND
+            else -> if (mat.opacity < 0.99f || mat.transmission > 0.05f) MaterialAlphaMode.BLEND else MaterialAlphaMode.OPAQUE
+        }
+        val sheenTint = rgbaFloatToArgb(floatArrayOf(mat.sheenTintRgb.getOrElse(0) { 1f }, mat.sheenTintRgb.getOrElse(1) { 1f }, mat.sheenTintRgb.getOrElse(2) { 1f }, 1f))
+
         return MaterialSlot3D(
             id = mat.id.ifBlank { "mat_imp_$index" },
             name = mat.name.ifBlank { "Material ${index + 1}" },
@@ -121,11 +188,28 @@ object TextureAndMaterialSystem {
             emissionStrength = emStrength,
             normalMapLabel = mat.normalTextureId ?: mat.baseColorTextureId ?: "None",
             textureResolution = "1K",
-            uvChannel = 0
+            uvChannel = 0,
+            glossiness = 1f - mat.roughness.coerceIn(0.04f, 1f),
+            ior = mat.ior,
+            transmission = mat.transmission,
+            clearcoat = mat.clearcoat,
+            clearcoatRoughness = mat.clearcoatRoughness,
+            sheen = mat.sheen,
+            sheenTintArgb = sheenTint,
+            doubleSided = mat.doubleSided,
+            alphaMode = alphaMode,
+            alphaCutoff = mat.alphaCutoff,
+            textureBindings = bindings
         )
     }
 
     fun fromMaterialSlot3D(slot: MaterialSlot3D): UniversalMaterial {
+        val sheenFloat = argbToRgbaFloat(slot.sheenTintArgb, 1f)
+        val alphaModeStr = when (slot.alphaMode) {
+            MaterialAlphaMode.MASK -> "MASK"
+            MaterialAlphaMode.BLEND -> "BLEND"
+            MaterialAlphaMode.OPAQUE -> if (slot.alpha < 0.99f || slot.transmission > 0.05f) "BLEND" else "OPAQUE"
+        }
         return UniversalMaterial(
             id = slot.id,
             name = slot.name,
@@ -135,7 +219,24 @@ object TextureAndMaterialSystem {
             emissionRgb = argbToRgbaFloat(slot.emissionArgb, 1f).let {
                 floatArrayOf(it[0] * slot.emissionStrength, it[1] * slot.emissionStrength, it[2] * slot.emissionStrength)
             },
-            opacity = slot.alpha
+            opacity = slot.alpha,
+            doubleSided = slot.doubleSided,
+            baseColorTextureId = slot.textureIdFor(TextureMapChannel.BASE_COLOR),
+            normalTextureId = slot.textureIdFor(TextureMapChannel.NORMAL),
+            metallicRoughnessTextureId = null,
+            aoTextureId = slot.textureIdFor(TextureMapChannel.AMBIENT_OCCLUSION),
+            emissiveTextureId = slot.textureIdFor(TextureMapChannel.EMISSIVE),
+            opacityTextureId = slot.textureIdFor(TextureMapChannel.OPACITY),
+            roughnessTextureId = slot.textureIdFor(TextureMapChannel.ROUGHNESS),
+            metallicTextureId = slot.textureIdFor(TextureMapChannel.METALLIC),
+            clearcoat = slot.clearcoat,
+            clearcoatRoughness = slot.clearcoatRoughness,
+            transmission = slot.transmission,
+            ior = slot.ior,
+            sheen = slot.sheen,
+            sheenTintRgb = floatArrayOf(sheenFloat[0], sheenFloat[1], sheenFloat[2]),
+            alphaMode = alphaModeStr,
+            alphaCutoff = slot.alphaCutoff
         )
     }
 

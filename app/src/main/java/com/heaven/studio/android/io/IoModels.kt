@@ -1,5 +1,6 @@
 package com.heaven.studio.android.io
 
+import com.heaven.studio.android.domain.model.MaterialExportCompatibilityReport
 import com.heaven.studio.android.domain.model.ProjectDocument
 import com.heaven.studio.android.domain.model.RigExportCompatibilityReport
 import com.heaven.studio.android.domain.model.UvExportCompatibilityReport
@@ -255,7 +256,20 @@ data class UniversalMaterial(
     val doubleSided: Boolean = false,
     val baseColorTextureId: String? = null,
     val normalTextureId: String? = null,
-    val metallicRoughnessTextureId: String? = null
+    val metallicRoughnessTextureId: String? = null,
+    val aoTextureId: String? = null,
+    val emissiveTextureId: String? = null,
+    val opacityTextureId: String? = null,
+    val roughnessTextureId: String? = null,
+    val metallicTextureId: String? = null,
+    val clearcoat: Float = 0f,
+    val clearcoatRoughness: Float = 0.1f,
+    val transmission: Float = 0f,
+    val ior: Float = 1.5f,
+    val sheen: Float = 0f,
+    val sheenTintRgb: FloatArray = floatArrayOf(1f, 1f, 1f),
+    val alphaMode: String = "OPAQUE",
+    val alphaCutoff: Float = 0.5f
 )
 
 data class UniversalUvChannel(
@@ -499,7 +513,8 @@ data class UniversalExportOutput(
     val companionFiles: Map<String, ByteArray> = emptyMap(),
     val warnings: List<String> = emptyList(),
     val rigCompatibilityReport: RigExportCompatibilityReport? = null,
-    val uvCompatibilityReport: UvExportCompatibilityReport? = null
+    val uvCompatibilityReport: UvExportCompatibilityReport? = null,
+    val materialCompatibilityReport: MaterialExportCompatibilityReport? = null
 ) {
     val requiresBundleZip: Boolean get() = companionFiles.isNotEmpty()
 }

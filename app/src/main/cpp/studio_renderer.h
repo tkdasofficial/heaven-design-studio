@@ -14,15 +14,27 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace heaven {
 
+struct PendingTextureData {
+    int32_t texKey = 0;
+    int32_t width = 0;
+    int32_t height = 0;
+    int32_t wrapMode = 0;   // 0=REPEAT, 1=CLAMP_TO_EDGE, 2=MIRRORED_REPEAT
+    int32_t filterMode = 1; // 0=NEAREST, 1=LINEAR, 2=TRILINEAR
+    std::vector<uint8_t> rgbaPixels;
+};
+
 struct RenderBatchCommand {
     std::string meshSignature;
     int32_t instanceCount = 0;
     uint32_t matrixFloatOffset = 0; // offset into frame.instanceMatrices (16 floats per instance)
+    int32_t triStartIndex = 0;
+    int32_t triDrawCount = -1; // -1 = full mesh index count
 
     float baseColorR = 0.76f;
     float baseColorG = 0.78f;
@@ -34,6 +46,29 @@ struct RenderBatchCommand {
     float emissionG = 0.0f;
     float emissionB = 0.0f;
     float useVertexColor = 1.0f;
+
+    int32_t alphaMode = 0; // 0=OPAQUE, 1=MASK, 2=BLEND
+    float alphaCutoff = 0.5f;
+    float normalScale = 1.0f;
+    float aoStrength = 1.0f;
+    float clearcoat = 0.0f;
+    float clearcoatRoughness = 0.1f;
+    float sheen = 0.0f;
+    float ior = 1.5f;
+    float transmission = 0.0f;
+    float uvScaleU = 1.0f;
+    float uvScaleV = 1.0f;
+    float uvOffsetU = 0.0f;
+    float uvOffsetV = 0.0f;
+    float uvRotationRad = 0.0f;
+
+    int32_t albedoTexKey = 0;
+    int32_t normalTexKey = 0;
+    int32_t roughnessTexKey = 0;
+    int32_t metallicTexKey = 0;
+    int32_t aoTexKey = 0;
+    int32_t emissiveTexKey = 0;
+    int32_t opacityTexKey = 0;
 
     bool drawTriangles = true;
     bool isTransparent = false;
@@ -54,6 +89,7 @@ struct RenderFramePacket {
     uint64_t sequence = 0;
     int32_t qualityTier = 1; // 0 = LOW_BATTERY, 1 = BALANCED, 2 = HIGH
     int32_t displayMode = 1; // 0 = WIREFRAME, 1 = SOLID, 2 = MATERIAL, 3 = RENDERED, 4 = X_RAY
+    int32_t materialPreviewChannel = 0; // 0=Combined, 1=BaseColor, 2=Normal, 3=Rough, 4=Metal, 5=AO, 6=Emissive, 7=Alpha, 8=UV
     float resolutionScale = 1.0f;
 
     float bgR = 0.188f;
@@ -101,6 +137,7 @@ public:
 
     std::vector<bool> findMissingMeshes(const std::vector<std::string>& signatures);
     void queueMeshUpload(PendingMeshData&& mesh);
+    void queueTextureUpload(PendingTextureData&& texture);
     void submitFrame(RenderFramePacket&& packet);
 
     void shutdown();
@@ -118,6 +155,8 @@ private:
     void destroyShadowMap();
 
     void processPendingMeshes(size_t maxUploadsPerFrame, int cacheLimit);
+    void processPendingTextures(size_t maxUploadsPerFrame);
+    void bindBatchPbrUniforms(const RenderBatchCommand& batch, int32_t doubleSidedOverride);
     void renderFrameInternal(const RenderFramePacket& frame);
     void updateGridGeometry(const RenderFramePacket& frame);
     void updateAxesGeometry(const RenderFramePacket& frame);
@@ -145,6 +184,7 @@ private:
 
     std::deque<PendingMeshData> pendingMeshes_;
     std::unordered_set<std::string> knownMeshSigs_;
+    std::deque<PendingTextureData> pendingTextures_;
 
     std::atomic<bool> firstFramePresented_{false};
     std::atomic<int64_t> lastFrameRenderUs_{0};
@@ -179,6 +219,32 @@ private:
     GLint pbrEmissionLoc_ = -1;
     GLint pbrUseVcLoc_ = -1;
     GLint pbrDoubleSidedLoc_ = -1;
+    GLint pbrPreviewChannelLoc_ = -1;
+    GLint pbrAlphaModeLoc_ = -1;
+    GLint pbrAlphaCutoffLoc_ = -1;
+    GLint pbrNormalScaleLoc_ = -1;
+    GLint pbrAoStrengthLoc_ = -1;
+    GLint pbrClearcoatLoc_ = -1;
+    GLint pbrClearcoatRoughLoc_ = -1;
+    GLint pbrSheenLoc_ = -1;
+    GLint pbrIorLoc_ = -1;
+    GLint pbrTransmissionLoc_ = -1;
+    GLint pbrUvTransformLoc_ = -1;
+    GLint pbrUvRotLoc_ = -1;
+    GLint pbrHasAlbedoLoc_ = -1;
+    GLint pbrAlbedoTexLoc_ = -1;
+    GLint pbrHasNormalLoc_ = -1;
+    GLint pbrNormalTexLoc_ = -1;
+    GLint pbrHasRoughLoc_ = -1;
+    GLint pbrRoughTexLoc_ = -1;
+    GLint pbrHasMetalLoc_ = -1;
+    GLint pbrMetalTexLoc_ = -1;
+    GLint pbrHasAoLoc_ = -1;
+    GLint pbrAoTexLoc_ = -1;
+    GLint pbrHasEmissiveLoc_ = -1;
+    GLint pbrEmissiveTexLoc_ = -1;
+    GLint pbrHasOpacityLoc_ = -1;
+    GLint pbrOpacityTexLoc_ = -1;
 
     // Cached Uniform Locations - Shadow
     GLint shadowLightSpaceLoc_ = -1;
@@ -198,6 +264,7 @@ private:
     GLint resolveFxaaLoc_ = -1;
 
     MeshGpuCache meshCache_;
+    std::unordered_map<int32_t, GLuint> gpuTextures_;
     GLuint instanceVbo_ = 0;
 
     // Offscreen MSAA + Resolve FBO

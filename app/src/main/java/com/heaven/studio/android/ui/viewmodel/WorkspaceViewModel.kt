@@ -39,6 +39,8 @@ import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.Vec3d
 import com.heaven.studio.android.engine3d.WorldRenderTelemetry
 import com.heaven.studio.android.engine3d.rigging.*
+import com.heaven.studio.android.engine3d.materials.*
+import com.heaven.studio.android.engine3d.textures.*
 import com.heaven.studio.android.io.FileFormatId
 import com.heaven.studio.android.io.codecs3d.Universal3DEngine
 import kotlinx.coroutines.CancellationException
@@ -170,7 +172,24 @@ data class Workspace3DUiState(
     val uvJobActive: Boolean = false,
     val uvJobMessage: String = "",
     val uvJobProgress: Float = 0f,
-    val uvRevision: Long = 0L
+    val uvRevision: Long = 0L,
+    // Phase 5: Professional Material, PBR Shading, Shader Nodes, Texture Painting & Baking State
+    val paintSettings: TexturePaintSettings = TexturePaintSettings(),
+    val bakeSettings: TextureBakeSettings = TextureBakeSettings(),
+    val selectedNodeIds: Set<String> = emptySet(),
+    val activeNodeGraphMaterialId: String? = null,
+    val selectedTextureId: String? = null,
+    val nodeEditorOpen: Boolean = false,
+    val texture2DEditorOpen: Boolean = false,
+    val savedMaterialLibrary: List<MaterialLibraryTemplate> = emptyList(),
+    val bakeJobActive: Boolean = false,
+    val bakeJobProgress: Float = 0f,
+    val bakeJobMessage: String = "",
+    val lastBakeReport: String = "",
+    val lastPaintHitInfo: String = "",
+    val materialRevision: Long = 0L,
+    val paintStrokeCanUndo: Boolean = false,
+    val paintStrokeCanRedo: Boolean = false
 ) {
     val currentLeftPage: LeftPanelPage3D get() = leftNavStack.lastOrNull() ?: LeftPanelPage3D.MAIN_MENU
     val currentRightPage: RightPanelPage3D get() = rightNavStack.lastOrNull() ?: RightPanelPage3D.MAIN_MENU
@@ -179,7 +198,7 @@ data class Workspace3DUiState(
 class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = ProjectRepository(HeavenStudioDatabase.getInstance(application).projectDao())
-    private val settingsRepo = SettingsRepository(application)
+    internal val settingsRepo = SettingsRepository(application)
     val deviceCapabilities: DeviceCapabilities
         get() = DeviceCapabilities.getCachedOrFallback()
 
@@ -196,30 +215,39 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                settingsRepo.userMaterialTemplatesFlow.collect { matTemplates ->
+                    _ui3D.update { st ->
+                        st.copy(savedMaterialLibrary = matTemplates)
+                    }
+                }
+            }
+        }
     }
 
-    private val _shell = MutableStateFlow(WorkspaceShellState())
+    internal val _shell = MutableStateFlow(WorkspaceShellState())
     val shell: StateFlow<WorkspaceShellState> = _shell.asStateFlow()
 
     private val _ui2D = MutableStateFlow(Workspace2DUiState())
     val ui2D: StateFlow<Workspace2DUiState> = _ui2D.asStateFlow()
 
-    private val _ui3D = MutableStateFlow(Workspace3DUiState())
+    internal val _ui3D = MutableStateFlow(Workspace3DUiState())
     val ui3D: StateFlow<Workspace3DUiState> = _ui3D.asStateFlow()
 
-    private val _renderTick = MutableStateFlow(0L)
+    internal val _renderTick = MutableStateFlow(0L)
     val renderTick: StateFlow<Long> = _renderTick.asStateFlow()
 
     private val _manualRebaseNonce = MutableStateFlow(0L)
     val manualRebaseNonce: StateFlow<Long> = _manualRebaseNonce.asStateFlow()
 
-    private val _worldTelemetry = MutableStateFlow(WorldRenderTelemetry())
+    internal val _worldTelemetry = MutableStateFlow(WorldRenderTelemetry())
     val worldTelemetry: StateFlow<WorldRenderTelemetry> = _worldTelemetry.asStateFlow()
 
     private val _isInteracting3D = MutableStateFlow(false)
     val isInteracting3D: StateFlow<Boolean> = _isInteracting3D.asStateFlow()
 
-    private val _liveCamera3D = MutableStateFlow(Camera3DState())
+    internal val _liveCamera3D = MutableStateFlow(Camera3DState())
     val liveCamera3D: StateFlow<Camera3DState> = _liveCamera3D.asStateFlow()
 
     private val _aiCreate = MutableStateFlow(AiCreateUiState())
@@ -227,6 +255,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val undoStack = ArrayDeque<ProjectDocument>()
     private val redoStack = ArrayDeque<ProjectDocument>()
+    internal val paintUndoStack = TexturePaintUndoStack()
+    internal var lastPaintPointerX: Float? = null
+    internal var lastPaintPointerY: Float? = null
 
     private var autosaveJob: Job? = null
     private var playbackJob: Job? = null
@@ -236,6 +267,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     private var openProjectJob: Job? = null
     private var rigBackgroundJob: Job? = null
     private var uvBackgroundJob: Job? = null
+    internal var bakeBackgroundJob: Job? = null
     private var continuousUndoArmed = false
 
     fun updateWorldTelemetry(telemetry: WorldRenderTelemetry) {
@@ -408,6 +440,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
         // 3D workspace: Both side panels closed by default for maximum central viewport space
         val initialArmature = doc.state3D.objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE }
+        paintUndoStack.clear()
+        bakeBackgroundJob?.cancel()
+        lastPaintPointerX = null
+        lastPaintPointerY = null
+        val savedLib = _ui3D.value.savedMaterialLibrary
         _ui3D.value = Workspace3DUiState(
             activeSidePanel = SidePanel3D.NONE,
             leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU),
@@ -416,7 +453,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             mode = if (doc.metadata.type == ProjectType.ANIMATION_3D) Mode3D.ANIMATE else Mode3D.OBJECT,
             selectedObjectIds = doc.state3D.objects.firstOrNull()?.let { setOf(it.id) } ?: emptySet(),
             selectionMagnifier = settings.defaultPrecisionMode,
-            lastRigAnalysisReport = initialArmature?.armatureData?.generationReport
+            lastRigAnalysisReport = initialArmature?.armatureData?.generationReport,
+            savedMaterialLibrary = savedLib,
+            selectedTextureId = doc.state3D.textures.firstOrNull()?.id
         )
         RigRenderPoseRegistry.syncScene(
             objects = doc.state3D.objects,
@@ -455,7 +494,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _shell.value = WorkspaceShellState()
     }
 
-    private fun mutateProject(
+    internal fun mutateProject(
         recordUndo: Boolean = true,
         isContinuous: Boolean = false,
         statusMsg: String = "",
@@ -1306,6 +1345,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             val nextOp = when (mode) {
                 Mode3D.EDIT -> BottomOp3D.EXTRUDE
                 Mode3D.UV_EDIT -> BottomOp3D.SELECT
+                Mode3D.TEXTURE_PAINT -> BottomOp3D.SELECT
                 Mode3D.SKELETON -> BottomOp3D.SELECT
                 Mode3D.RIGGING -> BottomOp3D.SELECT
                 Mode3D.OBJECT -> if (it.activeBottomOp == BottomOp3D.EXTRUDE || it.activeBottomOp == BottomOp3D.INSET || it.activeBottomOp == BottomOp3D.BEVEL) BottomOp3D.SELECT else it.activeBottomOp
@@ -1322,6 +1362,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (mode == Mode3D.UV_EDIT) {
             ensureActiveMeshHasUvData()
+        }
+        if (mode == Mode3D.TEXTURE_PAINT) {
+            ensureActivePaintTextureIfMissing()
         }
         syncRigRegistryNow()
         _shell.update { it.copy(statusHint = "${mode.label} Mode") }
@@ -1479,6 +1522,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
+        if (ui.mode == Mode3D.TEXTURE_PAINT) {
+            onTexturePaintTap3D(tapX, tapY, viewW, viewH)
+            return
+        }
+
         val outcome = Workspace3DPhase2Controller.pickViewportTap(
             scene = scene,
             ui3D = ui,
@@ -1546,6 +1594,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         viewH: Float,
         phase: Int // 0=start, 1=move, 2=end
     ) {
+        if (_ui3D.value.mode == Mode3D.TEXTURE_PAINT) {
+            if (phase == 0) notifyInteraction3D(250L)
+            onTexturePaintDrag3D(pointerX, pointerY, viewW, viewH, phase)
+            if (phase == 2) finishInteractiveEdit3D()
+            return
+        }
         if (phase == 2) {
             finishInteractiveEdit3D()
             return
@@ -1605,6 +1659,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             Mode3D.UV_EDIT -> {
                 // Dragging directly on the 3D pane in UV Edit mode orbits camera cleanly; UV drag edits live in UvEditorPane
             }
+            Mode3D.TEXTURE_PAINT -> Unit
             Mode3D.OBJECT, Mode3D.ANIMATE -> {
                 if (!ui.objectMoveMode && ui.transformTool == TransformTool3D.SELECT) return
                 val tool = if (ui.transformTool == TransformTool3D.SELECT) TransformTool3D.MOVE else ui.transformTool
@@ -4736,5 +4791,6 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         aiCreateJob?.cancel()
         rigBackgroundJob?.cancel()
         uvBackgroundJob?.cancel()
+        bakeBackgroundJob?.cancel()
     }
 }

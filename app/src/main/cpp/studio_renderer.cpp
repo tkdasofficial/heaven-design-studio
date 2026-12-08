@@ -25,6 +25,7 @@ layout(location = 3) in vec4 aModelCol0;
 layout(location = 4) in vec4 aModelCol1;
 layout(location = 5) in vec4 aModelCol2;
 layout(location = 6) in vec4 aModelCol3;
+layout(location = 7) in vec2 aUv;
 
 uniform mat4 uView;
 uniform mat4 uProj;
@@ -34,6 +35,7 @@ out vec3 vWorldPos;
 out vec3 vWorldNormal;
 out vec4 vVertexColor;
 out vec4 vLightSpacePos;
+out vec2 vUv;
 
 void main() {
     mat4 model = mat4(aModelCol0, aModelCol1, aModelCol2, aModelCol3);
@@ -49,6 +51,7 @@ void main() {
 
     vVertexColor = aColor;
     vLightSpacePos = uLightSpaceMatrix * worldPos;
+    vUv = aUv;
     gl_Position = uProj * uView * worldPos;
 }
 )";
@@ -61,6 +64,7 @@ in vec3 vWorldPos;
 in vec3 vWorldNormal;
 in vec4 vVertexColor;
 in vec4 vLightSpacePos;
+in vec2 vUv;
 
 uniform vec3 uCameraPos;
 uniform vec3 uKeyLightDir;
@@ -82,9 +86,62 @@ uniform vec3 uEmissionColor;
 uniform float uUseVertexColor;
 uniform int uDoubleSided;
 
+uniform int uPreviewChannel;
+uniform int uAlphaMode;
+uniform float uAlphaCutoff;
+uniform float uNormalScale;
+uniform float uAoStrength;
+uniform float uClearcoat;
+uniform float uClearcoatRoughness;
+uniform float uSheen;
+uniform float uIor;
+uniform float uTransmission;
+uniform vec4 uUvTransform; // xy = scale, zw = offset
+uniform float uUvRotation;
+
+uniform int uHasAlbedoTex;
+uniform sampler2D uAlbedoTex;
+uniform int uHasNormalTex;
+uniform sampler2D uNormalTex;
+uniform int uHasRoughTex;
+uniform sampler2D uRoughTex;
+uniform int uHasMetalTex;
+uniform sampler2D uMetalTex;
+uniform int uHasAoTex;
+uniform sampler2D uAoTex;
+uniform int uHasEmissiveTex;
+uniform sampler2D uEmissiveTex;
+uniform int uHasOpacityTex;
+uniform sampler2D uOpacityTex;
+
 out vec4 fragColor;
 
 const float PI = 3.14159265359;
+
+vec2 transformUv(vec2 uv) {
+    vec2 centered = uv - vec2(0.5);
+    float c = cos(uUvRotation);
+    float s = sin(uUvRotation);
+    vec2 rot = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + vec2(0.5);
+    return rot * uUvTransform.xy + uUvTransform.zw;
+}
+
+vec3 perturbNormal(vec3 N, vec3 worldPos, vec2 uv, vec3 mapN, float scale) {
+    vec3 dp1 = dFdx(worldPos);
+    vec3 dp2 = dFdy(worldPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    float det = duv1.x * duv2.y - duv1.y * duv2.x;
+    if (abs(det) < 1e-6) return N;
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = inversesqrt(max(dot(T, T), max(dot(B, B), 1e-8)));
+    mat3 tbn = mat3(T * invmax, B * invmax, N);
+    vec3 tangentN = normalize(vec3((mapN.xy * 2.0 - 1.0) * scale, mapN.z * 2.0 - 1.0));
+    return normalize(tbn * tangentN);
+}
 
 float distributionGGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
@@ -111,23 +168,41 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-vec3 evalDirLight(vec3 N, vec3 V, vec3 lightDirFromLight, vec3 radiance, vec3 albedo, float metallic, float roughness, vec3 F0) {
+vec3 evalDirLight(
+    vec3 N, vec3 V, vec3 lightDirFromLight, vec3 radiance,
+    vec3 albedo, float metallic, float roughness, vec3 F0,
+    float clearcoat, float clearcoatRough, float sheen
+) {
     vec3 L = normalize(-lightDirFromLight);
     float NdotL = max(dot(N, L), 0.0);
     if (NdotL <= 0.0) return vec3(0.0);
 
     vec3 H = normalize(V + L);
+    float NdotV = max(dot(N, V), 0.0);
     float NDF = distributionGGX(N, H, roughness);
     float G = geometrySmith(N, V, L, roughness);
     vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
 
     vec3 num = NDF * G * F;
-    float denom = 4.0 * max(dot(N, V), 0.0) * NdotL + 0.0001;
+    float denom = 4.0 * NdotV * NdotL + 0.0001;
     vec3 specular = num / denom;
 
     vec3 kS = F;
     vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
-    return (kD * albedo / PI + specular) * radiance * NdotL;
+    vec3 baseBrdf = kD * albedo / PI + specular;
+
+    if (clearcoat > 0.001) {
+        float ccNdf = distributionGGX(N, H, clearcoatRough);
+        float ccG = geometrySmith(N, V, L, clearcoatRough);
+        float ccF = fresnelSchlick(max(dot(H, V), 0.0), vec3(0.04)).r;
+        float ccSpec = (ccNdf * ccG * ccF) / denom;
+        baseBrdf = baseBrdf * (1.0 - 0.25 * clearcoat * ccF) + vec3(ccSpec * clearcoat);
+    }
+    if (sheen > 0.001) {
+        float fresSheen = pow(clamp(1.0 - NdotV, 0.0, 1.0), 3.0);
+        baseBrdf += albedo * (sheen * 0.35 * fresSheen);
+    }
+    return baseBrdf * radiance * NdotL;
 }
 
 float computeShadowPCF(vec4 lightSpacePos, vec3 N, vec3 keyDirFromLight) {
@@ -160,47 +235,110 @@ vec3 acesFilmicToneMap(vec3 x) {
 }
 
 void main() {
+    vec2 uv = transformUv(vUv);
+
     vec3 N = normalize(vWorldNormal);
     if (uDoubleSided == 1 && !gl_FrontFacing) {
         N = -N;
+    }
+    if (uHasNormalTex == 1) {
+        vec3 nSample = texture(uNormalTex, uv).rgb;
+        N = perturbNormal(N, vWorldPos, uv, nSample, max(uNormalScale, 0.0));
     }
 
     vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 vcLin = pow(max(vVertexColor.rgb, vec3(0.0)), vec3(2.2));
     vec3 baseLin = pow(max(uBaseColorFactor.rgb, vec3(0.0)), vec3(2.2));
-    vec3 albedo = baseLin * mix(vec3(1.0), vcLin, clamp(uUseVertexColor, 0.0, 1.0));
+    float baseAlpha = clamp(uBaseColorFactor.a, 0.0, 1.0);
+    if (uHasAlbedoTex == 1) {
+        vec4 texAlb = texture(uAlbedoTex, uv);
+        baseLin *= pow(max(texAlb.rgb, vec3(0.0)), vec3(2.2));
+        baseAlpha *= texAlb.a;
+    }
+    if (uHasOpacityTex == 1) {
+        baseAlpha *= texture(uOpacityTex, uv).r;
+    }
+    if (uAlphaMode == 1 && baseAlpha < uAlphaCutoff) {
+        discard;
+    }
 
-    float metallic = clamp(uMetallic, 0.0, 1.0);
-    float roughness = clamp(uRoughness, 0.08, 1.0);
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 albedo = baseLin * mix(vec3(1.0), vcLin, clamp(uUseVertexColor, 0.0, 1.0));
+    float metallic = clamp(uMetallic * (uHasMetalTex == 1 ? texture(uMetalTex, uv).b : 1.0), 0.0, 1.0);
+    float roughness = clamp(uRoughness * (uHasRoughTex == 1 ? texture(uRoughTex, uv).g : 1.0), 0.06, 1.0);
+    float ao = (uHasAoTex == 1) ? mix(1.0, texture(uAoTex, uv).r, clamp(uAoStrength, 0.0, 1.0)) : 1.0;
+    vec3 emission = uEmissionColor * (uHasEmissiveTex == 1 ? pow(texture(uEmissiveTex, uv).rgb, vec3(2.2)) : vec3(1.0));
+
+    // Diagnostic preview channels
+    if (uPreviewChannel == 1) {
+        fragColor = vec4(pow(clamp(albedo, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+        return;
+    } else if (uPreviewChannel == 2) {
+        fragColor = vec4(clamp(N * 0.5 + 0.5, 0.0, 1.0), 1.0);
+        return;
+    } else if (uPreviewChannel == 3) {
+        fragColor = vec4(vec3(roughness), 1.0);
+        return;
+    } else if (uPreviewChannel == 4) {
+        fragColor = vec4(vec3(metallic), 1.0);
+        return;
+    } else if (uPreviewChannel == 5) {
+        fragColor = vec4(vec3(ao), 1.0);
+        return;
+    } else if (uPreviewChannel == 6) {
+        vec3 emMapped = pow(acesFilmicToneMap(emission), vec3(1.0 / 2.2));
+        fragColor = vec4(emMapped, 1.0);
+        return;
+    } else if (uPreviewChannel == 7) {
+        fragColor = vec4(vec3(baseAlpha), 1.0);
+        return;
+    } else if (uPreviewChannel == 8) {
+        vec2 g = floor(uv * 16.0);
+        float chk = mod(g.x + g.y, 2.0);
+        vec2 line = abs(fract(uv * 16.0) - 0.5);
+        float edge = step(0.45, max(line.x, line.y));
+        vec3 uvVis = mix(vec3(0.22 + 0.45 * fract(uv.x), 0.22 + 0.45 * fract(uv.y), 0.35), vec3(0.88, 0.90, 0.94), chk * 0.65);
+        uvVis = mix(uvVis, vec3(0.96, 0.62, 0.14), edge * 0.6);
+        fragColor = vec4(uvVis, 1.0);
+        return;
+    }
+
+    float iorTerm = (uIor - 1.0) / max(uIor + 1.0, 1.001);
+    float dielectricF0 = clamp(iorTerm * iorTerm, 0.02, 0.25);
+    vec3 F0 = mix(vec3(dielectricF0), albedo, metallic);
 
     float shadowFactor = 1.0;
     if (uShadowsEnabled == 1) {
         shadowFactor = computeShadowPCF(vLightSpacePos, N, uKeyLightDir);
     }
 
+    float ccRough = clamp(uClearcoatRoughness, 0.04, 1.0);
     vec3 Lo = vec3(0.0);
-    Lo += evalDirLight(N, V, uKeyLightDir, uKeyLightColor, albedo, metallic, roughness, F0) * shadowFactor;
-    Lo += evalDirLight(N, V, uFillLightDir, uFillLightColor, albedo, metallic, roughness, F0);
-    Lo += evalDirLight(N, V, uRimLightDir, uRimLightColor, albedo, metallic, roughness, F0);
+    Lo += evalDirLight(N, V, uKeyLightDir, uKeyLightColor, albedo, metallic, roughness, F0, uClearcoat, ccRough, uSheen) * shadowFactor;
+    Lo += evalDirLight(N, V, uFillLightDir, uFillLightColor, albedo, metallic, roughness, F0, uClearcoat, ccRough, uSheen);
+    Lo += evalDirLight(N, V, uRimLightDir, uRimLightColor, albedo, metallic, roughness, F0, uClearcoat, ccRough, uSheen);
 
-    // Studio Hemisphere IBL diffuse + subtle glossy sky/ground reflection
+    // Studio Hemisphere IBL diffuse + glossy sky/ground reflection
     float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 skyIrrad = vec3(0.58, 0.62, 0.70);
     vec3 groundIrrad = vec3(0.22, 0.22, 0.24);
-    vec3 ambientDiffuse = mix(groundIrrad, skyIrrad, hemi) * albedo * (1.0 - metallic) * uAmbientStrength;
+    vec3 ambientDiffuse = mix(groundIrrad, skyIrrad, hemi) * albedo * (1.0 - metallic) * (1.0 - uTransmission * 0.85) * uAmbientStrength * ao;
 
     vec3 R = reflect(-V, N);
     float reflHemi = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 envSpec = mix(vec3(0.16, 0.17, 0.19), vec3(0.75, 0.80, 0.90), pow(reflHemi, 1.5));
     vec3 F_env = fresnelSchlick(max(dot(N, V), 0.0), F0);
-    vec3 ambientSpecular = envSpec * F_env * (1.0 - roughness * 0.72) * (0.45 + 0.55 * uAmbientStrength);
+    vec3 ambientSpecular = envSpec * F_env * (1.0 - roughness * 0.72) * (0.45 + 0.55 * uAmbientStrength) * ao;
+    if (uClearcoat > 0.001) {
+        float ccFenv = fresnelSchlick(max(dot(N, V), 0.0), vec3(0.04)).r;
+        ambientSpecular += envSpec * ccFenv * (1.0 - ccRough * 0.8) * uClearcoat * 0.5;
+    }
 
-    vec3 color = ambientDiffuse + ambientSpecular + Lo + uEmissionColor;
+    vec3 color = ambientDiffuse + ambientSpecular + Lo + emission;
     color = acesFilmicToneMap(color);
     color = pow(color, vec3(1.0 / 2.2));
 
-    fragColor = vec4(color, clamp(uBaseColorFactor.a, 0.0, 1.0));
+    float outAlpha = baseAlpha * mix(1.0, clamp(0.18 + length(F_env) * 0.65, 0.15, 0.92), clamp(uTransmission, 0.0, 1.0));
+    fragColor = vec4(color, clamp(outAlpha, 0.0, 1.0));
 }
 )";
 
@@ -472,6 +610,21 @@ void StudioRenderer::queueMeshUpload(PendingMeshData&& mesh) {
     cv_.notify_all();
 }
 
+void StudioRenderer::queueTextureUpload(PendingTextureData&& texture) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto& existing : pendingTextures_) {
+        if (existing.texKey == texture.texKey) {
+            existing = std::move(texture);
+            framePending_ = true;
+            cv_.notify_all();
+            return;
+        }
+    }
+    pendingTextures_.push_back(std::move(texture));
+    framePending_ = true;
+    cv_.notify_all();
+}
+
 void StudioRenderer::submitFrame(RenderFramePacket&& packet) {
     std::lock_guard<std::mutex> lock(mutex_);
     latestFrame_ = std::move(packet);
@@ -569,6 +722,7 @@ void StudioRenderer::renderLoop() {
         auto t0 = std::chrono::steady_clock::now();
 
         processPendingMeshes(8, frameCopy.meshCacheLimit);
+        processPendingTextures(6);
 
         int drawW = std::max(1, targetW > 1 ? targetW : gl_.width());
         int drawH = std::max(1, targetH > 1 ? targetH : gl_.height());
@@ -620,6 +774,32 @@ bool StudioRenderer::ensureGlResources() {
     pbrEmissionLoc_ = pbrShader_.uniformLocation("uEmissionColor");
     pbrUseVcLoc_ = pbrShader_.uniformLocation("uUseVertexColor");
     pbrDoubleSidedLoc_ = pbrShader_.uniformLocation("uDoubleSided");
+    pbrPreviewChannelLoc_ = pbrShader_.uniformLocation("uPreviewChannel");
+    pbrAlphaModeLoc_ = pbrShader_.uniformLocation("uAlphaMode");
+    pbrAlphaCutoffLoc_ = pbrShader_.uniformLocation("uAlphaCutoff");
+    pbrNormalScaleLoc_ = pbrShader_.uniformLocation("uNormalScale");
+    pbrAoStrengthLoc_ = pbrShader_.uniformLocation("uAoStrength");
+    pbrClearcoatLoc_ = pbrShader_.uniformLocation("uClearcoat");
+    pbrClearcoatRoughLoc_ = pbrShader_.uniformLocation("uClearcoatRoughness");
+    pbrSheenLoc_ = pbrShader_.uniformLocation("uSheen");
+    pbrIorLoc_ = pbrShader_.uniformLocation("uIor");
+    pbrTransmissionLoc_ = pbrShader_.uniformLocation("uTransmission");
+    pbrUvTransformLoc_ = pbrShader_.uniformLocation("uUvTransform");
+    pbrUvRotLoc_ = pbrShader_.uniformLocation("uUvRotation");
+    pbrHasAlbedoLoc_ = pbrShader_.uniformLocation("uHasAlbedoTex");
+    pbrAlbedoTexLoc_ = pbrShader_.uniformLocation("uAlbedoTex");
+    pbrHasNormalLoc_ = pbrShader_.uniformLocation("uHasNormalTex");
+    pbrNormalTexLoc_ = pbrShader_.uniformLocation("uNormalTex");
+    pbrHasRoughLoc_ = pbrShader_.uniformLocation("uHasRoughTex");
+    pbrRoughTexLoc_ = pbrShader_.uniformLocation("uRoughTex");
+    pbrHasMetalLoc_ = pbrShader_.uniformLocation("uHasMetalTex");
+    pbrMetalTexLoc_ = pbrShader_.uniformLocation("uMetalTex");
+    pbrHasAoLoc_ = pbrShader_.uniformLocation("uHasAoTex");
+    pbrAoTexLoc_ = pbrShader_.uniformLocation("uAoTex");
+    pbrHasEmissiveLoc_ = pbrShader_.uniformLocation("uHasEmissiveTex");
+    pbrEmissiveTexLoc_ = pbrShader_.uniformLocation("uEmissiveTex");
+    pbrHasOpacityLoc_ = pbrShader_.uniformLocation("uHasOpacityTex");
+    pbrOpacityTexLoc_ = pbrShader_.uniformLocation("uOpacityTex");
 
     shadowLightSpaceLoc_ = shadowShader_.uniformLocation("uLightSpaceMatrix");
 
@@ -727,6 +907,10 @@ void StudioRenderer::destroyGlResources() {
     destroyFramebuffers();
     destroyShadowMap();
     meshCache_.destroyAll();
+    for (auto& kv : gpuTextures_) {
+        if (kv.second) glDeleteTextures(1, &kv.second);
+    }
+    gpuTextures_.clear();
 
     if (instanceVbo_) { glDeleteBuffers(1, &instanceVbo_); instanceVbo_ = 0; }
     if (quadVao_) { glDeleteVertexArrays(1, &quadVao_); quadVao_ = 0; }
@@ -921,6 +1105,93 @@ void StudioRenderer::processPendingMeshes(size_t maxUploadsPerFrame, int cacheLi
             framePending_ = true;
         }
     }
+}
+
+void StudioRenderer::processPendingTextures(size_t maxUploadsPerFrame) {
+    std::vector<PendingTextureData> batch;
+    bool moreRemaining = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        while (!pendingTextures_.empty() && batch.size() < maxUploadsPerFrame) {
+            batch.push_back(std::move(pendingTextures_.front()));
+            pendingTextures_.pop_front();
+        }
+        moreRemaining = !pendingTextures_.empty();
+    }
+    for (const auto& tex : batch) {
+        if (tex.texKey <= 0 || tex.width <= 0 || tex.height <= 0 || tex.rgbaPixels.empty()) continue;
+        GLuint glTex = 0;
+        auto it = gpuTextures_.find(tex.texKey);
+        if (it != gpuTextures_.end() && it->second != 0) {
+            glTex = it->second;
+        } else {
+            glGenTextures(1, &glTex);
+            gpuTextures_[tex.texKey] = glTex;
+        }
+        glBindTexture(GL_TEXTURE_2D, glTex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex.width, tex.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex.rgbaPixels.data());
+        GLenum wrap = (tex.wrapMode == 1) ? GL_CLAMP_TO_EDGE : (tex.wrapMode == 2 ? GL_MIRRORED_REPEAT : GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+        if (tex.filterMode == 0) {
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        } else if (tex.filterMode == 2) {
+            glGenerateMipmap(GL_TEXTURE_2D);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        } else {
+            glGenerateMipmap(GL_TEXTURE_2D);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if (moreRemaining) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        framePending_ = true;
+    }
+}
+
+void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32_t doubleSidedOverride) {
+    glUniform4f(pbrBaseColorLoc_, batch.baseColorR, batch.baseColorG, batch.baseColorB, batch.alpha);
+    glUniform1f(pbrMetallicLoc_, batch.metallic);
+    glUniform1f(pbrRoughnessLoc_, batch.roughness);
+    glUniform3f(pbrEmissionLoc_, batch.emissionR, batch.emissionG, batch.emissionB);
+    glUniform1f(pbrUseVcLoc_, batch.useVertexColor);
+    glUniform1i(pbrDoubleSidedLoc_, doubleSidedOverride);
+    glUniform1i(pbrAlphaModeLoc_, batch.alphaMode);
+    glUniform1f(pbrAlphaCutoffLoc_, batch.alphaCutoff);
+    glUniform1f(pbrNormalScaleLoc_, batch.normalScale);
+    glUniform1f(pbrAoStrengthLoc_, batch.aoStrength);
+    glUniform1f(pbrClearcoatLoc_, batch.clearcoat);
+    glUniform1f(pbrClearcoatRoughLoc_, batch.clearcoatRoughness);
+    glUniform1f(pbrSheenLoc_, batch.sheen);
+    glUniform1f(pbrIorLoc_, batch.ior);
+    glUniform1f(pbrTransmissionLoc_, batch.transmission);
+    glUniform4f(pbrUvTransformLoc_, batch.uvScaleU, batch.uvScaleV, batch.uvOffsetU, batch.uvOffsetV);
+    glUniform1f(pbrUvRotLoc_, batch.uvRotationRad);
+
+    auto bindSlot = [&](int unit, GLint hasLoc, GLint samplerLoc, int32_t key) {
+        auto it = (key > 0) ? gpuTextures_.find(key) : gpuTextures_.end();
+        if (it != gpuTextures_.end() && it->second != 0) {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_2D, it->second);
+            glUniform1i(samplerLoc, unit);
+            glUniform1i(hasLoc, 1);
+        } else {
+            glUniform1i(hasLoc, 0);
+        }
+    };
+    bindSlot(1, pbrHasAlbedoLoc_, pbrAlbedoTexLoc_, batch.albedoTexKey);
+    bindSlot(2, pbrHasNormalLoc_, pbrNormalTexLoc_, batch.normalTexKey);
+    bindSlot(3, pbrHasRoughLoc_, pbrRoughTexLoc_, batch.roughnessTexKey);
+    bindSlot(4, pbrHasMetalLoc_, pbrMetalTexLoc_, batch.metallicTexKey);
+    bindSlot(5, pbrHasAoLoc_, pbrAoTexLoc_, batch.aoTexKey);
+    bindSlot(6, pbrHasEmissiveLoc_, pbrEmissiveTexLoc_, batch.emissiveTexKey);
+    bindSlot(7, pbrHasOpacityLoc_, pbrOpacityTexLoc_, batch.opacityTexKey);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void StudioRenderer::uploadInstanceMatrices(const float* data, int32_t instanceCount) {
@@ -1123,7 +1394,11 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
             }
             uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
             glBindVertexArray(mesh->triVao);
-            glDrawElementsInstanced(GL_TRIANGLES, mesh->triIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+            GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
+            if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
+                const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
+                glDrawElementsInstanced(GL_TRIANGLES, drawCount, GL_UNSIGNED_SHORT, indexOffset, batch.instanceCount);
+            }
         }
 
         glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1176,6 +1451,7 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     } else {
         glUniform1i(pbrShadowsEnabledLoc_, 0);
     }
+    glUniform1i(pbrPreviewChannelLoc_, frame.materialPreviewChannel);
 
     for (const auto& batch : frame.batches) {
         if (!batch.drawTriangles || batch.isTransparent || batch.instanceCount <= 0) continue;
@@ -1190,16 +1466,15 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
             glCullFace(GL_BACK);
         }
 
-        glUniform4f(pbrBaseColorLoc_, batch.baseColorR, batch.baseColorG, batch.baseColorB, batch.alpha);
-        glUniform1f(pbrMetallicLoc_, batch.metallic);
-        glUniform1f(pbrRoughnessLoc_, batch.roughness);
-        glUniform3f(pbrEmissionLoc_, batch.emissionR, batch.emissionG, batch.emissionB);
-        glUniform1f(pbrUseVcLoc_, batch.useVertexColor);
-        glUniform1i(pbrDoubleSidedLoc_, batch.doubleSided ? 1 : 0);
+        bindBatchPbrUniforms(batch, batch.doubleSided ? 1 : 0);
 
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
         glBindVertexArray(mesh->triVao);
-        glDrawElementsInstanced(GL_TRIANGLES, mesh->triIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+        GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
+        if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
+            const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
+            glDrawElementsInstanced(GL_TRIANGLES, drawCount, GL_UNSIGNED_SHORT, indexOffset, batch.instanceCount);
+        }
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_CULL_FACE);
@@ -1236,22 +1511,22 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     // 5. Pass C: Transparent / X-Ray PBR Meshes
     pbrShader_.use();
     glUniform1i(pbrShadowsEnabledLoc_, 0);
+    glUniform1i(pbrPreviewChannelLoc_, frame.materialPreviewChannel);
     for (const auto& batch : frame.batches) {
         if (!batch.drawTriangles || !batch.isTransparent || batch.instanceCount <= 0) continue;
         GpuMesh* mesh = meshCache_.find(batch.meshSignature);
         if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
         if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
 
-        glUniform4f(pbrBaseColorLoc_, batch.baseColorR, batch.baseColorG, batch.baseColorB, batch.alpha);
-        glUniform1f(pbrMetallicLoc_, batch.metallic);
-        glUniform1f(pbrRoughnessLoc_, batch.roughness);
-        glUniform3f(pbrEmissionLoc_, batch.emissionR, batch.emissionG, batch.emissionB);
-        glUniform1f(pbrUseVcLoc_, batch.useVertexColor);
-        glUniform1i(pbrDoubleSidedLoc_, 1);
+        bindBatchPbrUniforms(batch, 1);
 
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
         glBindVertexArray(mesh->triVao);
-        glDrawElementsInstanced(GL_TRIANGLES, mesh->triIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
+        GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
+        if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
+            const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
+            glDrawElementsInstanced(GL_TRIANGLES, drawCount, GL_UNSIGNED_SHORT, indexOffset, batch.instanceCount);
+        }
     }
 
     // 6. Pass D: Wireframe / Selection Outlines & Normals Overlays

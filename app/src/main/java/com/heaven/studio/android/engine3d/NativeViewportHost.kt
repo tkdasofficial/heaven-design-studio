@@ -21,8 +21,8 @@ class NativeViewportHost(
     private val onTelemetry: (WorldRenderTelemetry) -> Unit
 ) {
     companion object {
-        private const val INT_STRIDE = 3
-        private const val FLOAT_STRIDE = 15
+        private const val INT_STRIDE = 13
+        private const val FLOAT_STRIDE = 28
         private const val FLAG_DRAW_TRIS = 1 shl 0
         private const val FLAG_TRANSPARENT = 1 shl 1
         private const val FLAG_DOUBLE_SIDED = 1 shl 2
@@ -32,6 +32,19 @@ class NativeViewportHost(
         private const val FLAG_DRAW_NORMALS = 1 shl 6
         private const val MAX_MESH_UPLOADS_PER_FRAME = 6
     }
+
+    private data class MaterialSubRange(
+        val matSlotIndex: Int,
+        val triStartIndex: Int,
+        val triDrawCount: Int
+    )
+
+    private data class UploadedTexState(
+        val texKey: Int,
+        val revision: Long,
+        val wrapCode: Int,
+        val filterCode: Int
+    )
 
     val textureView: TextureView = TextureView(context).apply {
         isOpaque = true
@@ -69,6 +82,10 @@ class NativeViewportHost(
     private val pendingSigOrder = ArrayList<String>(32)
     private val pendingBatchBySig = HashMap<String, InstancedDrawBatch>(32)
     private val materialLookupScratch = HashMap<String, MaterialSlot3D>(16)
+    private val textureLookupScratch = HashMap<String, TextureAsset>(32)
+    private val uploadedTextures = HashMap<String, UploadedTexState>(32)
+    private var nextTexKeyCounter = 1
+    private val subRangesByGpuSig = HashMap<String, List<MaterialSubRange>>(64)
 
     private val choreographer = Choreographer.getInstance()
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -279,6 +296,7 @@ class NativeViewportHost(
             val mat = effectiveScene.materials[i]
             materialLookupScratch[mat.id] = mat
         }
+        syncSceneTextures(effectiveScene.textures)
 
         val displayMode = effectiveScene.displayMode
         val displayModeInt = when (displayMode) {
@@ -288,6 +306,17 @@ class NativeViewportHost(
             ViewportDisplayMode.RENDERED_PREVIEW -> 3
             ViewportDisplayMode.X_RAY -> 4
         }
+        val previewChannelInt = when (effectiveScene.materialPreviewChannel) {
+            MaterialPreviewChannel.COMBINED_PBR -> 0
+            MaterialPreviewChannel.BASE_COLOR -> 1
+            MaterialPreviewChannel.NORMAL -> 2
+            MaterialPreviewChannel.ROUGHNESS -> 3
+            MaterialPreviewChannel.METALLIC -> 4
+            MaterialPreviewChannel.AMBIENT_OCCLUSION -> 5
+            MaterialPreviewChannel.EMISSIVE -> 6
+            MaterialPreviewChannel.ALPHA -> 7
+            MaterialPreviewChannel.UV_GRID -> 8
+        }
         val qualityTierInt = when (curState.adaptiveConfig.qualityTier) {
             ViewportQuality.LOW_BATTERY -> 0
             ViewportQuality.BALANCED -> 1
@@ -295,16 +324,22 @@ class NativeViewportHost(
         }
 
         val batches = plan.batches
-        val batchCount = batches.size
-        if (batchSigScratch.size < batchCount) {
-            val cap = maxOf(batchCount, batchSigScratch.size * 2)
+        var expandedBatchCount = 0
+        for (bIdx in batches.indices) {
+            val proto = batches[bIdx].prototypeObj
+            val sig = gpuMeshSignature(proto, curState.maxSegmentsCap, batches[bIdx].lodTier)
+            val ranges = subRangesByGpuSig[sig]
+            expandedBatchCount += if (ranges != null && ranges.size > 1) ranges.size else 1
+        }
+        if (batchSigScratch.size < expandedBatchCount) {
+            val cap = maxOf(expandedBatchCount, batchSigScratch.size * 2)
             batchSigScratch = Array(cap) { "" }
             batchIntScratch = IntArray(cap * INT_STRIDE)
             batchFloatScratch = FloatArray(cap * FLOAT_STRIDE)
         }
 
         var totalMatrixFloats = 0
-        for (bIdx in 0 until batchCount) {
+        for (bIdx in batches.indices) {
             val instCount = batches[bIdx].instances.size
             totalMatrixFloats += instCount * 16
         }
@@ -313,11 +348,11 @@ class NativeViewportHost(
         }
 
         var matWriteCursor = 0
-        for (bIdx in 0 until batchCount) {
+        var outBatchIdx = 0
+        for (bIdx in batches.indices) {
             val batch = batches[bIdx]
             val proto = batch.prototypeObj
-            val meshSig = PrimitiveMeshGenerator.meshSignature(proto, curState.maxSegmentsCap, batch.lodTier)
-            batchSigScratch[bIdx] = meshSig
+            val meshSig = gpuMeshSignature(proto, curState.maxSegmentsCap, batch.lodTier)
 
             val instances = batch.instances
             val instCount = instances.size
@@ -330,112 +365,166 @@ class NativeViewportHost(
 
             val isSelected = instances.firstOrNull()?.isSelected == true
             val isMesh = proto.kind == ObjectKind3D.MESH || proto.kind == ObjectKind3D.CURVE
-            val matSlot = proto.materialId?.let { materialLookupScratch[it] }
             val hasVertexColors = proto.customMesh?.vertexColors != null ||
                 (com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry.showWeightHeatmap && proto.rigBinding != null)
 
-            val drawTris = isMesh && displayMode != ViewportDisplayMode.WIREFRAME
-            val matAlpha = (matSlot?.alpha ?: 1.0f).coerceIn(0.05f, 1.0f)
-            val isXRay = displayMode == ViewportDisplayMode.X_RAY
-            val isTransparent = isXRay || matAlpha < 0.99f
-            val doubleSided = isXRay ||
-                proto.primitiveType == PrimitiveType.PLANE ||
-                proto.primitiveType == PrimitiveType.GRID ||
-                proto.primitiveType == PrimitiveType.CIRCLE ||
-                proto.customMesh?.doubleSided == true
-            val castShadows = drawTris && !isTransparent
-            val drawWire = !isMesh ||
-                displayMode == ViewportDisplayMode.WIREFRAME ||
-                isXRay ||
-                isSelected
-            val drawPoints = isMesh &&
-                isSelected &&
-                curState.activeMode == Mode3D.EDIT &&
-                curState.editSelectionMode == EditSelectionMode.VERTEX
-            val drawNormals = isMesh && effectiveScene.showNormals
+            val ranges = subRangesByGpuSig[meshSig]
+            val subCount = if (ranges != null && ranges.size > 1) ranges.size else 1
+            val assignedMatList = proto.allAssignedMaterialIds()
 
-            var flags = 0
-            if (drawTris) flags = flags or FLAG_DRAW_TRIS
-            if (isTransparent) flags = flags or FLAG_TRANSPARENT
-            if (doubleSided) flags = flags or FLAG_DOUBLE_SIDED
-            if (castShadows) flags = flags or FLAG_CAST_SHADOWS
-            if (drawWire) flags = flags or FLAG_DRAW_WIRE
-            if (drawPoints) flags = flags or FLAG_DRAW_POINTS
-            if (drawNormals) flags = flags or FLAG_DRAW_NORMALS
+            for (subIdx in 0 until subCount) {
+                val subRange = ranges?.getOrNull(subIdx)
+                val targetMatId = when {
+                    subRange != null && subRange.matSlotIndex in assignedMatList.indices -> assignedMatList[subRange.matSlotIndex]
+                    else -> proto.materialId ?: assignedMatList.firstOrNull()
+                }
+                val matSlot = targetMatId?.let { materialLookupScratch[it] }
 
-            val iBase = bIdx * INT_STRIDE
-            batchIntScratch[iBase] = instCount
-            batchIntScratch[iBase + 1] = matOffset
-            batchIntScratch[iBase + 2] = flags
+                val drawTris = isMesh && displayMode != ViewportDisplayMode.WIREFRAME
+                val matAlpha = (matSlot?.alpha ?: 1.0f).coerceIn(0.05f, 1.0f)
+                val alphaModeCode = when (matSlot?.alphaMode ?: MaterialAlphaMode.OPAQUE) {
+                    MaterialAlphaMode.OPAQUE -> 0
+                    MaterialAlphaMode.MASK -> 1
+                    MaterialAlphaMode.BLEND -> 2
+                }
+                val isXRay = displayMode == ViewportDisplayMode.X_RAY
+                val isTransparent = isXRay || (alphaModeCode == 2) || (alphaModeCode == 0 && matAlpha < 0.99f) || ((matSlot?.transmission ?: 0f) > 0.05f)
+                val doubleSided = isXRay ||
+                    proto.primitiveType == PrimitiveType.PLANE ||
+                    proto.primitiveType == PrimitiveType.GRID ||
+                    proto.primitiveType == PrimitiveType.CIRCLE ||
+                    proto.customMesh?.doubleSided == true ||
+                    matSlot?.doubleSided == true
+                val castShadows = drawTris && !isTransparent
+                val drawWire = (subIdx == 0) && (
+                    !isMesh ||
+                        displayMode == ViewportDisplayMode.WIREFRAME ||
+                        isXRay ||
+                        isSelected
+                    )
+                val drawPoints = (subIdx == 0) && isMesh &&
+                    isSelected &&
+                    curState.activeMode == Mode3D.EDIT &&
+                    curState.editSelectionMode == EditSelectionMode.VERTEX
+                val drawNormals = (subIdx == 0) && isMesh && effectiveScene.showNormals
 
-            val argb = when {
-                displayMode == ViewportDisplayMode.SOLID -> matSlot?.baseColorArgb ?: 0xFFC2C6CE
-                else -> matSlot?.baseColorArgb ?: 0xFFB8BEC8
+                var flags = 0
+                if (drawTris) flags = flags or FLAG_DRAW_TRIS
+                if (isTransparent) flags = flags or FLAG_TRANSPARENT
+                if (doubleSided) flags = flags or FLAG_DOUBLE_SIDED
+                if (castShadows) flags = flags or FLAG_CAST_SHADOWS
+                if (drawWire) flags = flags or FLAG_DRAW_WIRE
+                if (drawPoints) flags = flags or FLAG_DRAW_POINTS
+                if (drawNormals) flags = flags or FLAG_DRAW_NORMALS
+
+                val iBase = outBatchIdx * INT_STRIDE
+                batchSigScratch[outBatchIdx] = meshSig
+                batchIntScratch[iBase] = instCount
+                batchIntScratch[iBase + 1] = matOffset
+                batchIntScratch[iBase + 2] = flags
+                batchIntScratch[iBase + 3] = subRange?.triStartIndex ?: 0
+                batchIntScratch[iBase + 4] = subRange?.triDrawCount ?: -1
+                batchIntScratch[iBase + 5] = if (isXRay) 2 else alphaModeCode
+
+                val showMaterialTextures = displayMode == ViewportDisplayMode.MATERIAL_PREVIEW || displayMode == ViewportDisplayMode.RENDERED_PREVIEW
+                fun texKeyFor(channel: TextureMapChannel): Int {
+                    if (!showMaterialTextures || matSlot == null) return 0
+                    val binding = matSlot.textureBindings[channel] ?: return 0
+                    return uploadedTextures[binding.textureId]?.texKey ?: 0
+                }
+                batchIntScratch[iBase + 6] = texKeyFor(TextureMapChannel.BASE_COLOR)
+                batchIntScratch[iBase + 7] = texKeyFor(TextureMapChannel.NORMAL)
+                batchIntScratch[iBase + 8] = texKeyFor(TextureMapChannel.ROUGHNESS)
+                batchIntScratch[iBase + 9] = texKeyFor(TextureMapChannel.METALLIC)
+                batchIntScratch[iBase + 10] = texKeyFor(TextureMapChannel.AMBIENT_OCCLUSION)
+                batchIntScratch[iBase + 11] = texKeyFor(TextureMapChannel.EMISSIVE)
+                batchIntScratch[iBase + 12] = texKeyFor(TextureMapChannel.OPACITY)
+
+                val argb = when {
+                    displayMode == ViewportDisplayMode.SOLID -> matSlot?.baseColorArgb ?: 0xFFC2C6CE
+                    else -> matSlot?.baseColorArgb ?: 0xFFB8BEC8
+                }
+                val baseR = ((argb shr 16) and 0xFF) / 255.0f
+                val baseG = ((argb shr 8) and 0xFF) / 255.0f
+                val baseB = (argb and 0xFF) / 255.0f
+                val alphaOut = if (isXRay) 0.36f else matAlpha
+
+                val metallicOut: Float
+                val roughnessOut: Float
+                val emR: Float
+                val emG: Float
+                val emB: Float
+                if (showMaterialTextures) {
+                    metallicOut = (matSlot?.metallic ?: 0.08f).coerceIn(0f, 1f)
+                    roughnessOut = (matSlot?.roughness ?: 0.48f).coerceIn(0.06f, 1f)
+                    val eStrength = (matSlot?.emissionStrength ?: 0f).coerceAtLeast(0f)
+                    val eArgb = matSlot?.emissionArgb ?: 0xFF000000
+                    emR = (((eArgb shr 16) and 0xFF) / 255.0f) * eStrength
+                    emG = (((eArgb shr 8) and 0xFF) / 255.0f) * eStrength
+                    emB = ((eArgb and 0xFF) / 255.0f) * eStrength
+                } else {
+                    metallicOut = 0.05f
+                    roughnessOut = 0.56f
+                    emR = 0f
+                    emG = 0f
+                    emB = 0f
+                }
+
+                val wireR: Float
+                val wireG: Float
+                val wireB: Float
+                val wireA: Float
+                when {
+                    isSelected -> {
+                        wireR = 1.0f; wireG = 0.68f; wireB = 0.16f; wireA = 0.96f
+                    }
+                    proto.kind == ObjectKind3D.LIGHT -> {
+                        wireR = 1.0f; wireG = 0.88f; wireB = 0.38f; wireA = 0.95f
+                    }
+                    proto.kind == ObjectKind3D.CAMERA -> {
+                        wireR = 0.45f; wireG = 0.78f; wireB = 1.0f; wireA = 0.95f
+                    }
+                    displayMode == ViewportDisplayMode.WIREFRAME -> {
+                        wireR = 0.84f; wireG = 0.86f; wireB = 0.90f; wireA = 0.92f
+                    }
+                    else -> {
+                        wireR = 0.68f; wireG = 0.74f; wireB = 0.82f; wireA = 0.60f
+                    }
+                }
+
+                val uvTr = matSlot?.uvTransform ?: TextureUvTransform()
+                val fBase = outBatchIdx * FLOAT_STRIDE
+                batchFloatScratch[fBase + 0] = baseR
+                batchFloatScratch[fBase + 1] = baseG
+                batchFloatScratch[fBase + 2] = baseB
+                batchFloatScratch[fBase + 3] = alphaOut
+                batchFloatScratch[fBase + 4] = metallicOut
+                batchFloatScratch[fBase + 5] = roughnessOut
+                batchFloatScratch[fBase + 6] = emR
+                batchFloatScratch[fBase + 7] = emG
+                batchFloatScratch[fBase + 8] = emB
+                batchFloatScratch[fBase + 9] = if (hasVertexColors && displayMode != ViewportDisplayMode.SOLID) 1.0f else 0.0f
+                batchFloatScratch[fBase + 10] = wireR
+                batchFloatScratch[fBase + 11] = wireG
+                batchFloatScratch[fBase + 12] = wireB
+                batchFloatScratch[fBase + 13] = wireA
+                batchFloatScratch[fBase + 14] = matSlot?.alphaCutoff ?: 0.5f
+                batchFloatScratch[fBase + 15] = matSlot?.normalScale ?: 1f
+                batchFloatScratch[fBase + 16] = matSlot?.aoStrength ?: 1f
+                batchFloatScratch[fBase + 17] = if (showMaterialTextures) (matSlot?.clearcoat ?: 0f) else 0f
+                batchFloatScratch[fBase + 18] = matSlot?.clearcoatRoughness ?: 0.1f
+                batchFloatScratch[fBase + 19] = if (showMaterialTextures) (matSlot?.sheen ?: 0f) else 0f
+                batchFloatScratch[fBase + 20] = matSlot?.ior ?: 1.5f
+                batchFloatScratch[fBase + 21] = if (showMaterialTextures) (matSlot?.transmission ?: 0f) else 0f
+                batchFloatScratch[fBase + 22] = uvTr.scaleU
+                batchFloatScratch[fBase + 23] = uvTr.scaleV
+                batchFloatScratch[fBase + 24] = uvTr.offsetU
+                batchFloatScratch[fBase + 25] = uvTr.offsetV
+                batchFloatScratch[fBase + 26] = Math.toRadians(uvTr.rotationDeg.toDouble()).toFloat()
+                batchFloatScratch[fBase + 27] = 1f
+
+                outBatchIdx++
             }
-            val baseR = ((argb shr 16) and 0xFF) / 255.0f
-            val baseG = ((argb shr 8) and 0xFF) / 255.0f
-            val baseB = (argb and 0xFF) / 255.0f
-            val alphaOut = if (isXRay) 0.36f else matAlpha
-
-            val metallicOut: Float
-            val roughnessOut: Float
-            val emR: Float
-            val emG: Float
-            val emB: Float
-            if (displayMode == ViewportDisplayMode.MATERIAL_PREVIEW || displayMode == ViewportDisplayMode.RENDERED_PREVIEW) {
-                metallicOut = (matSlot?.metallic ?: 0.08f).coerceIn(0f, 1f)
-                roughnessOut = (matSlot?.roughness ?: 0.48f).coerceIn(0.08f, 1f)
-                val eStrength = (matSlot?.emissionStrength ?: 0f).coerceAtLeast(0f)
-                val eArgb = matSlot?.emissionArgb ?: 0xFF000000
-                emR = (((eArgb shr 16) and 0xFF) / 255.0f) * eStrength
-                emG = (((eArgb shr 8) and 0xFF) / 255.0f) * eStrength
-                emB = ((eArgb and 0xFF) / 255.0f) * eStrength
-            } else {
-                metallicOut = 0.05f
-                roughnessOut = 0.56f
-                emR = 0f
-                emG = 0f
-                emB = 0f
-            }
-
-            val wireR: Float
-            val wireG: Float
-            val wireB: Float
-            val wireA: Float
-            when {
-                isSelected -> {
-                    wireR = 1.0f; wireG = 0.68f; wireB = 0.16f; wireA = 0.96f
-                }
-                proto.kind == ObjectKind3D.LIGHT -> {
-                    wireR = 1.0f; wireG = 0.88f; wireB = 0.38f; wireA = 0.95f
-                }
-                proto.kind == ObjectKind3D.CAMERA -> {
-                    wireR = 0.45f; wireG = 0.78f; wireB = 1.0f; wireA = 0.95f
-                }
-                displayMode == ViewportDisplayMode.WIREFRAME -> {
-                    wireR = 0.84f; wireG = 0.86f; wireB = 0.90f; wireA = 0.92f
-                }
-                else -> {
-                    wireR = 0.68f; wireG = 0.74f; wireB = 0.82f; wireA = 0.60f
-                }
-            }
-
-            val fBase = bIdx * FLOAT_STRIDE
-            batchFloatScratch[fBase + 0] = baseR
-            batchFloatScratch[fBase + 1] = baseG
-            batchFloatScratch[fBase + 2] = baseB
-            batchFloatScratch[fBase + 3] = alphaOut
-            batchFloatScratch[fBase + 4] = metallicOut
-            batchFloatScratch[fBase + 5] = roughnessOut
-            batchFloatScratch[fBase + 6] = emR
-            batchFloatScratch[fBase + 7] = emG
-            batchFloatScratch[fBase + 8] = emB
-            batchFloatScratch[fBase + 9] = if (hasVertexColors && displayMode != ViewportDisplayMode.SOLID) 1.0f else 0.0f
-            batchFloatScratch[fBase + 10] = wireR
-            batchFloatScratch[fBase + 11] = wireG
-            batchFloatScratch[fBase + 12] = wireB
-            batchFloatScratch[fBase + 13] = wireA
-            batchFloatScratch[fBase + 14] = 0f
         }
 
         // Compute selection pivot gizmo centroid in origin-relative coordinates
@@ -471,10 +560,10 @@ class NativeViewportHost(
         val bgG = ((bgArgb shr 8) and 0xFF) / 255.0f
         val bgB = (bgArgb and 0xFF) / 255.0f
 
-        val submittedSigs = if (batchCount == batchSigScratch.size) {
+        val submittedSigs = if (outBatchIdx == batchSigScratch.size) {
             batchSigScratch
         } else {
-            Array(batchCount) { idx -> batchSigScratch[idx] }
+            Array(outBatchIdx) { idx -> batchSigScratch[idx] }
         }
 
         frameSequence++
@@ -483,6 +572,7 @@ class NativeViewportHost(
             sequence = frameSequence,
             qualityTier = qualityTierInt,
             displayMode = displayModeInt,
+            materialPreviewChannel = previewChannelInt,
             resolutionScale = curState.resolutionScale,
             bgR = bgR,
             bgG = bgG,
@@ -529,6 +619,39 @@ class NativeViewportHost(
         }
     }
 
+    private fun gpuMeshSignature(obj: SceneObject3D, maxSegmentsCap: Int, lodTier: LodTier): String {
+        val uvHash = obj.uvData?.activeMap?.let { uv ->
+            "${uv.uvCoords.size}:${uv.faceUvIndices.size}:${uv.revision}"
+        } ?: "nouv"
+        val fmHash = obj.faceMaterialIndices?.contentHashCode() ?: 0
+        return "${PrimitiveMeshGenerator.meshSignature(obj, maxSegmentsCap, lodTier)}|u:$uvHash|m:$fmHash:${obj.materialIds.size}"
+    }
+
+    private fun syncSceneTextures(textures: List<TextureAsset>) {
+        if (!nativeReady || nativeHandle == 0L || textures.isEmpty()) return
+        textureLookupScratch.clear()
+        for (tex in textures) {
+            textureLookupScratch[tex.id] = tex
+            val wrapCode = 0
+            val filterCode = 2
+            val prev = uploadedTextures[tex.id]
+            if (prev == null || prev.revision != tex.revision || prev.wrapCode != wrapCode || prev.filterCode != filterCode) {
+                val texKey = prev?.texKey ?: (nextTexKeyCounter++)
+                val pixels = if (tex.flattenedArgb.size == tex.width * tex.height) tex.flattenedArgb else IntArray(tex.width * tex.height)
+                NativeRendererBridge.nativeUploadTexture(
+                    handle = nativeHandle,
+                    texKey = texKey,
+                    width = tex.width,
+                    height = tex.height,
+                    argbPixels = pixels,
+                    wrapMode = wrapCode,
+                    filterMode = filterCode
+                )
+                uploadedTextures[tex.id] = UploadedTexState(texKey, tex.revision, wrapCode, filterCode)
+            }
+        }
+    }
+
     private fun uploadMissingMeshes(
         batches: List<InstancedDrawBatch>,
         maxSegmentsCap: Int,
@@ -539,7 +662,7 @@ class NativeViewportHost(
         pendingBatchBySig.clear()
         for (i in batches.indices) {
             val batch = batches[i]
-            val sig = PrimitiveMeshGenerator.meshSignature(batch.prototypeObj, maxSegmentsCap, batch.lodTier)
+            val sig = gpuMeshSignature(batch.prototypeObj, maxSegmentsCap, batch.lodTier)
             if (!pendingBatchBySig.containsKey(sig)) {
                 pendingSigOrder.add(sig)
                 pendingBatchBySig[sig] = batch
@@ -572,16 +695,205 @@ class NativeViewportHost(
                 lodTier = batch.lodTier,
                 sceneLookup = lookup
             )
+            val payload = prepareRenderableMesh(batch.prototypeObj, mesh)
+            if (payload.subRanges.isNotEmpty()) {
+                subRangesByGpuSig[sig] = payload.subRanges
+            } else {
+                subRangesByGpuSig.remove(sig)
+            }
             NativeRendererBridge.nativeUploadMesh(
                 handle = nativeHandle,
                 signature = sig,
-                vertices = mesh.vertices,
-                normals = mesh.normals,
-                vertexColors = mesh.vertexColors,
-                triIndices = mesh.triangleIndices,
-                wireIndices = mesh.wireIndices
+                vertices = payload.vertices,
+                normals = payload.normals,
+                vertexColors = payload.vertexColors,
+                uvs = payload.uvs,
+                triIndices = payload.triIndices,
+                wireIndices = payload.wireIndices
             )
             uploads++
         }
+    }
+
+    private class PreparedMeshPayload(
+        val vertices: FloatArray,
+        val normals: FloatArray,
+        val vertexColors: FloatArray?,
+        val uvs: FloatArray,
+        val triIndices: ShortArray,
+        val wireIndices: ShortArray,
+        val subRanges: List<MaterialSubRange>
+    )
+
+    private fun prepareRenderableMesh(obj: SceneObject3D, src: MeshBuffers): PreparedMeshPayload {
+        val uvData = obj.uvData
+        val triCount = src.triangleIndices.size / 3
+        val faceMats = obj.faceMaterialIndices
+        val multiMat = faceMats != null && obj.materialIds.size > 1 && triCount > 0
+
+        // Fast fallback planar/box UV projection per vertex when mesh has no custom uvData
+        fun fallbackUv(vIdx: Int): Pair<Float, Float> {
+            val ix = vIdx * 3
+            if (ix + 2 >= src.vertices.size) return 0f to 0f
+            val x = src.vertices[ix]
+            val y = src.vertices[ix + 1]
+            val z = src.vertices[ix + 2]
+            val nx = kotlin.math.abs(src.normals[ix])
+            val ny = kotlin.math.abs(src.normals[ix + 1])
+            val nz = kotlin.math.abs(src.normals[ix + 2])
+            return when {
+                ny >= nx && ny >= nz -> (x * 0.5f + 0.5f) to (z * 0.5f + 0.5f)
+                nx >= nz -> (z * 0.5f + 0.5f) to (y * 0.5f + 0.5f)
+                else -> (x * 0.5f + 0.5f) to (y * 0.5f + 0.5f)
+            }
+        }
+
+        // Order triangles by material index if multi-material is active
+        val orderedTris = ShortArray(src.triangleIndices.size)
+        val orderedUvLookup = IntArray(src.triangleIndices.size) { -1 }
+        val subRanges = ArrayList<MaterialSubRange>(4)
+
+        val uvMap = uvData?.activeMap
+        val triUvCornerIndices = if (uvMap != null && uvMap.uvCoords.size >= 2 && uvMap.faceUvCounts.isNotEmpty()) {
+            val out = IntArray(triCount * 3) { -1 }
+            var outTri = 0
+            var off = 0
+            for (f in uvMap.faceUvCounts.indices) {
+                val c = uvMap.faceUvCounts[f]
+                if (c >= 3 && off + c <= uvMap.faceUvIndices.size) {
+                    for (k in 1 until c - 1) {
+                        if (outTri < triCount) {
+                            val b = outTri * 3
+                            out[b] = uvMap.faceUvIndices[off]
+                            out[b + 1] = uvMap.faceUvIndices[off + k]
+                            out[b + 2] = uvMap.faceUvIndices[off + k + 1]
+                            outTri++
+                        }
+                    }
+                }
+                off += c
+            }
+            out
+        } else null
+
+        if (multiMat) {
+            val matBuckets = HashMap<Int, MutableList<Int>>(4)
+            for (t in 0 until triCount) {
+                val mIdx = if (t < faceMats!!.size) faceMats[t].coerceIn(0, obj.materialIds.lastIndex) else 0
+                matBuckets.getOrPut(mIdx) { ArrayList() }.add(t)
+            }
+            var writeIdx = 0
+            for (mIdx in matBuckets.keys.sorted()) {
+                val list = matBuckets[mIdx] ?: continue
+                val startIdx = writeIdx
+                for (t in list) {
+                    val b = t * 3
+                    orderedTris[writeIdx] = src.triangleIndices[b]
+                    orderedTris[writeIdx + 1] = src.triangleIndices[b + 1]
+                    orderedTris[writeIdx + 2] = src.triangleIndices[b + 2]
+                    if (triUvCornerIndices != null && b + 2 < triUvCornerIndices.size) {
+                        orderedUvLookup[writeIdx] = triUvCornerIndices[b]
+                        orderedUvLookup[writeIdx + 1] = triUvCornerIndices[b + 1]
+                        orderedUvLookup[writeIdx + 2] = triUvCornerIndices[b + 2]
+                    }
+                    writeIdx += 3
+                }
+                subRanges.add(MaterialSubRange(mIdx, startIdx, writeIdx - startIdx))
+            }
+        } else {
+            System.arraycopy(src.triangleIndices, 0, orderedTris, 0, src.triangleIndices.size)
+            if (triUvCornerIndices != null) {
+                System.arraycopy(triUvCornerIndices, 0, orderedUvLookup, 0, minOf(orderedUvLookup.size, triUvCornerIndices.size))
+            }
+        }
+
+        // If mesh has uvData and enough headroom in 16-bit indices, split seam corners cleanly
+        if (uvMap != null && uvMap.uvCoords.size >= 2) {
+            val cornerMap = HashMap<Long, Int>(src.vertexCount * 2)
+            val newVerts = ArrayList<Float>(src.vertices.size)
+            val newNorms = ArrayList<Float>(src.normals.size)
+            val newCols = src.vertexColors?.let { ArrayList<Float>(it.size) }
+            val newUvs = ArrayList<Float>(src.vertexCount * 2)
+            val mappedTris = ShortArray(orderedTris.size)
+            val oldToAnyNew = IntArray(src.vertexCount) { -1 }
+
+            var overflow = false
+            for (c in orderedTris.indices) {
+                val origV = orderedTris[c].toInt() and 0xFFFF
+                val uvIdx = orderedUvLookup[c]
+                val u: Float
+                val v: Float
+                if (uvIdx >= 0 && uvIdx * 2 + 1 < uvMap.uvCoords.size) {
+                    u = uvMap.uvCoords[uvIdx * 2]
+                    v = uvMap.uvCoords[uvIdx * 2 + 1]
+                } else {
+                    val p = fallbackUv(origV)
+                    u = p.first; v = p.second
+                }
+                val uq = (u * 8192f).toInt()
+                val vq = (v * 8192f).toInt()
+                val key = (origV.toLong() shl 32) xor ((uq.toLong() shl 16) xor (vq.toLong() and 0xFFFFL))
+                var newV = cornerMap[key]
+                if (newV == null) {
+                    val candidate = newVerts.size / 3
+                    if (candidate >= 65000) {
+                        overflow = true
+                        break
+                    }
+                    newV = candidate
+                    val s = origV * 3
+                    newVerts.add(src.vertices.getOrElse(s) { 0f })
+                    newVerts.add(src.vertices.getOrElse(s + 1) { 0f })
+                    newVerts.add(src.vertices.getOrElse(s + 2) { 0f })
+                    newNorms.add(src.normals.getOrElse(s) { 0f })
+                    newNorms.add(src.normals.getOrElse(s + 1) { 1f })
+                    newNorms.add(src.normals.getOrElse(s + 2) { 0f })
+                    if (newCols != null && src.vertexColors != null) {
+                        newCols.add(src.vertexColors.getOrElse(s) { 1f })
+                        newCols.add(src.vertexColors.getOrElse(s + 1) { 1f })
+                        newCols.add(src.vertexColors.getOrElse(s + 2) { 1f })
+                    }
+                    newUvs.add(u)
+                    newUvs.add(v)
+                    cornerMap[key] = newV
+                    if (oldToAnyNew[origV] == -1) oldToAnyNew[origV] = newV
+                }
+                mappedTris[c] = newV.toShort()
+            }
+
+            if (!overflow && newVerts.isNotEmpty()) {
+                val mappedWires = ShortArray(src.wireIndices.size) { i ->
+                    val ov = src.wireIndices[i].toInt() and 0xFFFF
+                    val mv = if (ov in oldToAnyNew.indices && oldToAnyNew[ov] >= 0) oldToAnyNew[ov] else 0
+                    mv.toShort()
+                }
+                return PreparedMeshPayload(
+                    vertices = newVerts.toFloatArray(),
+                    normals = newNorms.toFloatArray(),
+                    vertexColors = newCols?.toFloatArray(),
+                    uvs = newUvs.toFloatArray(),
+                    triIndices = mappedTris,
+                    wireIndices = mappedWires,
+                    subRanges = subRanges
+                )
+            }
+        }
+
+        // Direct per-vertex fallback UVs
+        val uvs = FloatArray(src.vertexCount * 2)
+        for (vi in 0 until src.vertexCount) {
+            val (u, v) = fallbackUv(vi)
+            uvs[vi * 2] = u
+            uvs[vi * 2 + 1] = v
+        }
+        return PreparedMeshPayload(
+            vertices = src.vertices,
+            normals = src.normals,
+            vertexColors = src.vertexColors,
+            uvs = uvs,
+            triIndices = orderedTris,
+            wireIndices = src.wireIndices,
+            subRanges = subRanges
+        )
     }
 }

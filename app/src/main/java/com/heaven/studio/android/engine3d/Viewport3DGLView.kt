@@ -80,7 +80,10 @@ data class Viewport3DRenderState(
     val weightBrushRadius: Float = 0.22f,
     val rigPoseRevision: Long = 0L,
     val showUvSeams: Boolean = true,
-    val uvRevision: Long = 0L
+    val uvRevision: Long = 0L,
+    val materialPreviewChannel: MaterialPreviewChannel = MaterialPreviewChannel.COMBINED_PBR,
+    val materialRevision: Long = 0L,
+    val texturePaintBrushRadiusPx: Float = 24f
 )
 
 @Composable
@@ -148,6 +151,7 @@ fun Viewport3DView(
                         boxDragEnd = firstDown.position
                     } else if (
                         (curSt.activeMode == Mode3D.SCULPT && hasSelection) ||
+                        (curSt.activeMode == Mode3D.TEXTURE_PAINT && hasSelection) ||
                         (curSt.activeMode == Mode3D.RIGGING && curSt.weightPaintMode && hasSelection) ||
                         (curSt.activeMode == Mode3D.SKELETON && curSt.transformTool != TransformTool3D.SELECT && hasActiveBone) ||
                         (curSt.activeMode == Mode3D.RIGGING && !curSt.weightPaintMode && curSt.transformTool != TransformTool3D.SELECT && hasActiveBone) ||
@@ -199,6 +203,7 @@ fun Viewport3DView(
                                             val w = viewportSize.width.toFloat().coerceAtLeast(1f)
                                             val h = viewportSize.height.toFloat().coerceAtLeast(1f)
                                             if (latestState.activeMode == Mode3D.SCULPT ||
+                                                latestState.activeMode == Mode3D.TEXTURE_PAINT ||
                                                 (latestState.activeMode == Mode3D.RIGGING && latestState.weightPaintMode)
                                             ) {
                                                 sculptCursorPos = pointerPos
@@ -376,10 +381,19 @@ private fun ViewportEditAndOverlayCanvas(
 
         if (sculptCursorPos != null) {
             val isWeightBrush = renderState.activeMode == Mode3D.RIGGING && renderState.weightPaintMode
-            val radiusWorld = if (isWeightBrush) renderState.weightBrushRadius else renderState.sculptBrushRadius
-            val pxR = (radiusWorld * 64f).coerceIn(20f, 180f)
+            val isTexPaint = renderState.activeMode == Mode3D.TEXTURE_PAINT
+            val pxR = when {
+                isTexPaint -> renderState.texturePaintBrushRadiusPx.coerceIn(10f, 160f)
+                isWeightBrush -> (renderState.weightBrushRadius * 64f).coerceIn(20f, 180f)
+                else -> (renderState.sculptBrushRadius * 64f).coerceIn(20f, 180f)
+            }
+            val reticleColor = when {
+                isTexPaint -> Color(0xFFEC4899).copy(alpha = 0.9f)
+                isWeightBrush -> Color(0xFF22D3EE).copy(alpha = 0.9f)
+                else -> Color(0xFFF97316).copy(alpha = 0.85f)
+            }
             drawCircle(
-                color = if (isWeightBrush) Color(0xFF22D3EE).copy(alpha = 0.9f) else Color(0xFFF97316).copy(alpha = 0.85f),
+                color = reticleColor,
                 radius = pxR,
                 center = sculptCursorPos,
                 style = Stroke(width = 2.6f)

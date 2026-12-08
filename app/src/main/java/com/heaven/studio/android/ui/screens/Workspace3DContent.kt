@@ -83,9 +83,7 @@ import com.heaven.studio.android.ui.theme.StudioTextPrimary
 import com.heaven.studio.android.ui.theme.StudioTextSecondaryBalanced
 import com.heaven.studio.android.ui.theme.StudioWarning
 import com.heaven.studio.android.ui.theme.StudioWorkspaceBackdrop
-import com.heaven.studio.android.ui.viewmodel.Workspace3DUiState
-import com.heaven.studio.android.ui.viewmodel.WorkspaceShellState
-import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import com.heaven.studio.android.ui.viewmodel.*
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -139,6 +137,8 @@ fun Workspace3DScreen(
 
     BackHandler {
         when {
+            ui3D.nodeEditorOpen -> viewModel.closeShaderNodeEditor()
+            ui3D.texture2DEditorOpen -> viewModel.setTexture2DEditorOpen(false)
             ui3D.activeSidePanel == SidePanel3D.LEFT && ui3D.leftNavStack.size > 1 -> viewModel.navigateLeftBack3D()
             ui3D.activeSidePanel == SidePanel3D.RIGHT && ui3D.rightNavStack.size > 1 -> viewModel.navigateRightBack3D()
             ui3D.activeSidePanel != SidePanel3D.NONE -> viewModel.close3DPanels()
@@ -146,6 +146,7 @@ fun Workspace3DScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -277,8 +278,9 @@ fun Workspace3DScreen(
 
                     val inUvMode = ui3D.mode == Mode3D.UV_EDIT
                     val uvLayout = if (inUvMode) ui3D.uvEditorLayoutMode else UvEditorLayoutMode.VIEWPORT_ONLY
+                    val show2DPaintPane = (ui3D.mode == Mode3D.TEXTURE_PAINT && ui3D.paintSettings.texturePaintLayoutSplit) || ui3D.texture2DEditorOpen
                     val show3DViewport = uvLayout != UvEditorLayoutMode.UV_ONLY
-                    val show2DUvEditor = inUvMode && uvLayout != UvEditorLayoutMode.VIEWPORT_ONLY
+                    val show2DUvEditor = !show2DPaintPane && inUvMode && uvLayout != UvEditorLayoutMode.VIEWPORT_ONLY
                     val activeUvMesh = remember(primarySelected, scene.objects, ui3D.selectedObjectIds) {
                         selectedObjects.firstOrNull { it.kind == ObjectKind3D.MESH }
                             ?: primarySelected?.takeIf { it.kind == ObjectKind3D.MESH }
@@ -338,7 +340,10 @@ fun Workspace3DScreen(
                                             weightBrushRadius = ui3D.weightPaintRadius,
                                             rigPoseRevision = ui3D.rigPoseRevision,
                                             showUvSeams = ui3D.showSeamsIn3D,
-                                            uvRevision = ui3D.uvRevision
+                                            uvRevision = ui3D.uvRevision,
+                                            materialPreviewChannel = scene.materialPreviewChannel,
+                                            materialRevision = ui3D.materialRevision,
+                                            texturePaintBrushRadiusPx = ui3D.paintSettings.sizePx
                                         ),
                                         liveCameraFlow = viewModel.liveCamera3D,
                                         onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
@@ -424,7 +429,7 @@ fun Workspace3DScreen(
                                 }
                             }
 
-                            if (show3DViewport && show2DUvEditor) {
+                            if (show3DViewport && (show2DUvEditor || show2DPaintPane)) {
                                 Box(
                                     modifier = Modifier
                                         .width(1.dp)
@@ -433,7 +438,16 @@ fun Workspace3DScreen(
                                 )
                             }
 
-                            if (show2DUvEditor) {
+                            if (show2DPaintPane) {
+                                Texture2DPaintPane(
+                                    ui3D = ui3D,
+                                    scene = scene,
+                                    viewModel = viewModel,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            } else if (show2DUvEditor) {
                                 UvEditorPane(
                                     activeObject = activeUvMesh,
                                     uvMap = activeUvMap,
@@ -541,6 +555,10 @@ fun Workspace3DScreen(
                 viewModel = viewModel
             )
         }
+    }
+    if (ui3D.nodeEditorOpen) {
+        ShaderNodeEditorOverlay(ui3D = ui3D, scene = scene, viewModel = viewModel)
+    }
     }
 
     if (showUnsavedDialog) {

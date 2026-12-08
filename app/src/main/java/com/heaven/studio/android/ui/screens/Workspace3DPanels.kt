@@ -155,6 +155,9 @@ internal fun LeftPanelContainer3D(
                         LeftPanelPage3D.UV_SEAMS_ISLANDS -> LeftUvSeamsIslandsPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.UV_PACK_DENSITY -> LeftUvPackDensityPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.UV_VALIDATION_PREP -> LeftUvValidationPrepPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.MATERIAL_STUDIO -> LeftMaterialStudioPage3D(ui3D, scene, primarySelected, viewModel)
+                        LeftPanelPage3D.TEXTURE_PAINT_STUDIO -> LeftTexturePaintStudioPage3D(ui3D, scene, viewModel)
+                        LeftPanelPage3D.TEXTURE_BAKE_STUDIO -> LeftTextureBakeStudioPage3D(ui3D, scene, viewModel)
                         LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(ui3D, selectedObjects, viewModel, onRequestDeleteConfirm)
                     }
                 }
@@ -351,6 +354,31 @@ private fun LeftMainMenu3D(
                 viewModel.set3DMode(Mode3D.UV_EDIT)
                 viewModel.navigateLeft3D(LeftPanelPage3D.UV_VALIDATION_PREP)
             }
+        )
+        HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
+        Text("MATERIALS & TEXTURING", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced, modifier = Modifier.padding(horizontal = 4.dp))
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Palette,
+            title = "Material Studio",
+            trailingCount = if (scene.materials.isNotEmpty()) "${scene.materials.size}" else null,
+            testTag = "left_cat_material_studio",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.MATERIAL_STUDIO) }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Brush,
+            title = "Texture & 3D Paint",
+            trailingCount = if (scene.textures.isNotEmpty()) "${scene.textures.size}" else null,
+            testTag = "left_cat_texture_paint_studio",
+            onClick = {
+                viewModel.set3DMode(Mode3D.TEXTURE_PAINT)
+                viewModel.navigateLeft3D(LeftPanelPage3D.TEXTURE_PAINT_STUDIO)
+            }
+        )
+        PanelCategoryRow3D(
+            icon = Icons.Outlined.Layers,
+            title = "Texture Baking & ORM",
+            testTag = "left_cat_texture_bake_studio",
+            onClick = { viewModel.navigateLeft3D(LeftPanelPage3D.TEXTURE_BAKE_STUDIO) }
         )
         HorizontalDivider(color = StudioBorderBalancedDark, modifier = Modifier.padding(vertical = 2.dp))
         PanelCategoryRow3D(
@@ -1032,7 +1060,8 @@ internal fun RightPanelContainer3D(
                         RightPanelPage3D.TRANSFORM -> RightTransformPage3D(primarySelected, viewModel)
                         RightPanelPage3D.PIVOT_SNAPPING -> RightPivotSnappingPage3D(scene, primarySelected, viewModel)
                         RightPanelPage3D.GEOMETRY -> RightGeometryPage3D(primarySelected, viewModel)
-                        RightPanelPage3D.MATERIAL -> RightMaterialPage3D(scene, primarySelected, viewModel)
+                        RightPanelPage3D.MATERIAL -> RightMaterialPage3D(ui3D, scene, primarySelected, viewModel)
+                        RightPanelPage3D.SHADER_NODES -> RightShaderNodesSummaryPage3D(ui3D, scene, viewModel)
                         RightPanelPage3D.MODIFIER_SETTINGS -> RightModifiersPage3D(primarySelected, viewModel)
                         RightPanelPage3D.BONE_RIG_PROPERTIES -> RightBoneRigPropertiesPage3D(ui3D, scene, viewModel)
                         RightPanelPage3D.UV_PROPERTIES -> RightUvPropertiesPage3D(ui3D, scene, viewModel)
@@ -1124,6 +1153,12 @@ private fun RightMainMenu3D(
                     trailingCount = if (scene.materials.isNotEmpty()) "${scene.materials.size}" else null,
                     testTag = "right_cat_material",
                     onClick = { viewModel.navigateRight3D(RightPanelPage3D.MATERIAL) }
+                )
+                PanelCategoryRow3D(
+                    icon = Icons.Outlined.Hub,
+                    title = "Shader Nodes",
+                    testTag = "right_cat_shader_nodes",
+                    onClick = { viewModel.navigateRight3D(RightPanelPage3D.SHADER_NODES) }
                 )
                 if (primarySelected.kind == ObjectKind3D.MESH) {
                     PanelCategoryRow3D(
@@ -1437,102 +1472,9 @@ private fun RightGeometryPage3D(
     }
 }
 
-@Composable
-private fun RightMaterialPage3D(
-    scene: Workspace3DDocument,
-    primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        if (scene.materials.isEmpty()) {
-            Text("No Material Slots", style = MaterialTheme.typography.titleSmall, color = StudioPureWhite)
-            Text("Create a procedural material slot.", style = MaterialTheme.typography.bodySmall, color = StudioTextSecondaryBalanced)
-            Button(
-                onClick = { viewModel.createMaterialAndAssign() },
-                colors = ButtonDefaults.buttonColors(containerColor = StudioPureWhite, contentColor = StudioSelectedOnWhite),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth().testTag("create_material_button")
-            ) {
-                Text("Create Material")
-            }
-            return
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Slots", style = MaterialTheme.typography.labelMedium, color = StudioPureWhite)
-            OutlinedButton(onClick = { viewModel.createMaterialAndAssign() }, modifier = Modifier.defaultMinSize(minHeight = 34.dp), shape = RoundedCornerShape(8.dp)) {
-                Text("+ Slot", style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        val activeMat = scene.materials.firstOrNull { it.id == primarySelected?.materialId } ?: scene.materials.first()
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            scene.materials.forEach { m ->
-                StudioSegmentedTab(
-                    label = m.name,
-                    selected = m.id == activeMat.id,
-                    onClick = {
-                        primarySelected?.let { obj -> viewModel.updateObjectById3D(obj.id, "Assigned ${m.name}") { it.copy(materialId = m.id) } }
-                    }
-                )
-            }
-        }
-        Box(modifier = Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
-            val baseC = Color(activeMat.baseColorArgb)
-            Canvas(modifier = Modifier.size(44.dp)) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.75f * activeMat.specular), baseC, Color.Black.copy(alpha = 0.65f)),
-                        center = Offset(size.width * 0.35f, size.height * 0.35f),
-                        radius = size.width * 0.75f
-                    )
-                )
-            }
-        }
-        Text("Base Shade / Color", style = MaterialTheme.typography.labelSmall, color = StudioTextSecondaryBalanced)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(0xFFFFFFFFL, 0xFFB8B8B8L, 0xFF737373L, 0xFF38BDF8L, 0xFF22C55EL, 0xFFEF4444L).forEach { argb ->
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(Color(argb))
-                        .border(if (activeMat.baseColorArgb == argb) 2.5.dp else 1.dp, StudioPureWhite, CircleShape)
-                        .clickable { viewModel.updateMaterial(activeMat.id) { it.copy(baseColorArgb = argb) } }
-                )
-            }
-        }
-        Text("Metallic: ${String.format("%.2f", activeMat.metallic)}", style = MaterialTheme.typography.labelSmall)
-        Slider(
-            value = activeMat.metallic,
-            onValueChange = { v -> viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(metallic = v) } },
-            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
-            valueRange = 0f..1f
-        )
-        Text("Roughness: ${String.format("%.2f", activeMat.roughness)}", style = MaterialTheme.typography.labelSmall)
-        Slider(
-            value = activeMat.roughness,
-            onValueChange = { v -> viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(roughness = v) } },
-            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
-            valueRange = 0f..1f
-        )
-        Text("Specular: ${String.format("%.2f", activeMat.specular)}", style = MaterialTheme.typography.labelSmall)
-        Slider(
-            value = activeMat.specular,
-            onValueChange = { v -> viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(specular = v) } },
-            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
-            valueRange = 0f..1f
-        )
-        Text("Emission: ${String.format("%.2f", activeMat.emissionStrength)}", style = MaterialTheme.typography.labelSmall)
-        Slider(
-            value = activeMat.emissionStrength,
-            onValueChange = { v -> viewModel.updateMaterial(activeMat.id, isContinuous = true) { it.copy(emissionStrength = v) } },
-            onValueChangeFinished = { viewModel.finishInteractiveEdit3D() },
-            valueRange = 0f..2f
-        )
-    }
-}
+
+// (Phase 5 RightMaterialPage3D & RightShaderNodesSummaryPage3D moved to Workspace3DPhase5RightMaterialPanel.kt)
+
 
 @Composable
 private fun RightModifiersPage3D(

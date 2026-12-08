@@ -49,6 +49,7 @@ class SettingsRepository(private val context: Context) {
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val USER_SKELETON_TEMPLATES = stringPreferencesKey("user_skeleton_templates")
+        val USER_MATERIAL_TEMPLATES = stringPreferencesKey("user_material_templates")
     }
 
     private val cachedCapabilities: DeviceCapabilities by lazy {
@@ -182,6 +183,26 @@ class SettingsRepository(private val context: Context) {
                 arr.put(ProjectJsonCodec.encodeSkeletonTemplateJson(tpl))
             }
             p[Keys.USER_SKELETON_TEMPLATES] = arr.toString()
+        }
+    }
+
+    val userMaterialTemplatesFlow: Flow<List<MaterialLibraryTemplate>> = context.studioDataStore.data.map { p ->
+        val raw = p[Keys.USER_MATERIAL_TEMPLATES] ?: return@map emptyList()
+        runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                ProjectJsonCodec.decodeMaterialTemplateJson(arr.getString(i))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveUserMaterialTemplates(templates: List<MaterialLibraryTemplate>) {
+        context.studioDataStore.edit { p ->
+            val arr = JSONArray()
+            templates.forEach { tpl ->
+                arr.put(ProjectJsonCodec.encodeMaterialTemplateJson(tpl))
+            }
+            p[Keys.USER_MATERIAL_TEMPLATES] = arr.toString()
         }
     }
 

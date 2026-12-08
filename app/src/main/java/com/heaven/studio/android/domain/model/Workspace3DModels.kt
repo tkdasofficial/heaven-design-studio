@@ -7,6 +7,7 @@ enum class Mode3D(val label: String) {
     SKELETON("Skeleton"),
     RIGGING("Rigging"),
     UV_EDIT("UV Edit"),
+    TEXTURE_PAINT("Tex Paint"),
     ANIMATE("Animate")
 }
 
@@ -62,6 +63,9 @@ enum class LeftPanelPage3D(val title: String) {
     UV_SEAMS_ISLANDS("Seams & Islands"),
     UV_PACK_DENSITY("Packing & Texel Density"),
     UV_VALIDATION_PREP("UV Validation & Prep"),
+    MATERIAL_STUDIO("Material Studio"),
+    TEXTURE_PAINT_STUDIO("Texture & Paint"),
+    TEXTURE_BAKE_STUDIO("Bake & Optimize"),
     OBJECT_ORGANIZATION("Organization")
 }
 
@@ -71,6 +75,7 @@ enum class RightPanelPage3D(val title: String) {
     PIVOT_SNAPPING("Pivot & Snapping"),
     GEOMETRY("Geometry Properties"),
     MATERIAL("Material Properties"),
+    SHADER_NODES("Shader Node Graph"),
     MODIFIER_SETTINGS("Modifier Settings"),
     BONE_RIG_PROPERTIES("Bone & Rig Properties"),
     UV_PROPERTIES("UV Properties"),
@@ -300,8 +305,36 @@ data class MaterialSlot3D(
     val emissionStrength: Float = 0f,
     val normalMapLabel: String = "PBR Micro-Normal",
     val textureResolution: String = "1K",
-    val uvChannel: Int = 0
-)
+    val uvChannel: Int = 0,
+    // Phase 5 PBR, Workflows, Texture Maps, UV Transform, Layering & Shader Node Graph
+    val workflow: PbrWorkflowMode = PbrWorkflowMode.METALLIC_ROUGHNESS,
+    val specularTintArgb: Long = 0xFFFFFFFF,
+    val glossiness: Float = 0.45f,
+    val ior: Float = 1.5f,
+    val transmission: Float = 0f,
+    val clearcoat: Float = 0f,
+    val clearcoatRoughness: Float = 0.1f,
+    val sheen: Float = 0f,
+    val sheenTintArgb: Long = 0xFFFFFFFF,
+    val sheenRoughness: Float = 0.5f,
+    val aoStrength: Float = 1.0f,
+    val normalScale: Float = 1.0f,
+    val heightScale: Float = 0.05f,
+    val displacementStrength: Float = 0f,
+    val doubleSided: Boolean = false,
+    val alphaMode: MaterialAlphaMode = MaterialAlphaMode.OPAQUE,
+    val alphaCutoff: Float = 0.5f,
+    val textureBindings: Map<TextureMapChannel, TextureMapSlotBinding> = emptyMap(),
+    val uvTransform: TextureUvTransform = TextureUvTransform(),
+    val materialLayers: List<MaterialLayerSpec> = emptyList(),
+    val shaderGraph: ShaderNodeGraph? = null,
+    val useShaderGraph: Boolean = false,
+    val presetId: String? = null,
+    val category: MaterialPresetCategory = MaterialPresetCategory.METALS
+) {
+    fun textureIdFor(channel: TextureMapChannel): String? = textureBindings[channel]?.textureId
+    fun bindingFor(channel: TextureMapChannel): TextureMapSlotBinding? = textureBindings[channel]
+}
 
 data class LightProperties3D(
     val lightType: LightType = LightType.POINT,
@@ -411,8 +444,26 @@ data class SceneObject3D(
     val joinedSourceSnapshots: List<String> = emptyList(),
     val armatureData: ArmatureData? = null,
     val rigBinding: MeshRigBinding? = null,
-    val uvData: MeshUvData? = null
-)
+    val uvData: MeshUvData? = null,
+    // Phase 5 Multi-material & per-face material assignment
+    val materialIds: List<String> = emptyList(),
+    val faceMaterialIndices: IntArray? = null
+) {
+    fun allAssignedMaterialIds(): List<String> {
+        val out = LinkedHashSet<String>()
+        materialId?.let { if (it.isNotBlank()) out.add(it) }
+        materialIds.forEach { if (it.isNotBlank()) out.add(it) }
+        return out.toList()
+    }
+
+    fun materialIdForFace(faceIndex: Int): String? {
+        val slotList = allAssignedMaterialIds()
+        if (slotList.isEmpty()) return null
+        val fmi = faceMaterialIndices
+        val slotIdx = if (fmi != null && faceIndex in fmi.indices) fmi[faceIndex].coerceIn(0, slotList.lastIndex) else 0
+        return slotList[slotIdx]
+    }
+}
 
 enum class EditSelectionMode(val label: String) {
     VERTEX("Vertex"),
@@ -571,5 +622,8 @@ data class Workspace3DDocument(
     val snapMode: SnapMode = SnapMode.NONE,
     val camera: Camera3DState = Camera3DState(),
     val environment: Environment3DState = Environment3DState(),
-    val largeWorld: LargeWorldSettings = LargeWorldSettings()
+    val largeWorld: LargeWorldSettings = LargeWorldSettings(),
+    // Phase 5 Project-level Texture Assets & Material Preview Channel
+    val textures: List<TextureAsset> = emptyList(),
+    val materialPreviewChannel: MaterialPreviewChannel = MaterialPreviewChannel.COMBINED_PBR
 )

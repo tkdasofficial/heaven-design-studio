@@ -12,8 +12,7 @@ import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.ui.components.*
 import com.heaven.studio.android.ui.screens.*
 import com.heaven.studio.android.ui.theme.HeavenStudioTheme
-import com.heaven.studio.android.ui.viewmodel.AppViewModel
-import com.heaven.studio.android.ui.viewmodel.WorkspaceViewModel
+import com.heaven.studio.android.ui.viewmodel.*
 
 object StudioRoutes {
     const val HOME = "home"
@@ -473,6 +472,41 @@ private fun buildLocalToolSearchItems(
             vm.navigateLeft3D(LeftPanelPage3D.UV_VALIDATION_PREP)
             vm.runUvValidation()
         }
+    )
+    list += ToolSearchItem(
+        id = "phase5_material_studio",
+        name = "Material Studio & PBR Presets (22)",
+        category = "3D Materials & Texturing",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.navigateLeft3D(LeftPanelPage3D.MATERIAL_STUDIO) }
+    )
+    list += ToolSearchItem(
+        id = "phase5_shader_node_graph",
+        name = "Shader & Material Node Graph (25 Nodes)",
+        category = "3D Materials & Texturing",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.openShaderNodeEditor(null) }
+    )
+    list += ToolSearchItem(
+        id = "phase5_texture_paint",
+        name = "3D/2D Texture Painting & Procedural Generators",
+        category = "3D Materials & Texturing",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = {
+            vm.set3DMode(Mode3D.TEXTURE_PAINT)
+            vm.navigateLeft3D(LeftPanelPage3D.TEXTURE_PAINT_STUDIO)
+        }
+    )
+    list += ToolSearchItem(
+        id = "phase5_texture_bake",
+        name = "Texture Baking (Normal, AO, Curvature & ORM)",
+        category = "3D Materials & Texturing",
+        availabilityLabel = "Available",
+        availableInCurrentMode = true,
+        onSelect = { vm.navigateLeft3D(LeftPanelPage3D.TEXTURE_BAKE_STUDIO) }
     )
     return list
 }

@@ -134,6 +134,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
     jfloatArray vertices,
     jfloatArray normals,
     jfloatArray vertexColors,
+    jfloatArray uvs,
     jshortArray triIndices,
     jshortArray wireIndices
 ) {
@@ -182,6 +183,14 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
         }
     }
 
+    data.uvs.resize(static_cast<size_t>(vCount) * 2, 0.0f);
+    if (uvs) {
+        jsize uvLen = env->GetArrayLength(uvs);
+        if (uvLen >= vCount * 2) {
+            env->GetFloatArrayRegion(uvs, 0, vCount * 2, data.uvs.data());
+        }
+    }
+
     if (triIndices) {
         jsize tLen = env->GetArrayLength(triIndices);
         if (tLen > 0) {
@@ -202,6 +211,44 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
 }
 
 JNIEXPORT void JNICALL
+Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadTexture(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jint texKey,
+    jint width,
+    jint height,
+    jintArray argbPixels,
+    jint wrapMode,
+    jint filterMode
+) {
+    auto* renderer = fromHandle(handle);
+    if (!renderer || texKey <= 0 || width <= 0 || height <= 0 || !argbPixels) return;
+    jsize totalPx = width * height;
+    if (env->GetArrayLength(argbPixels) < totalPx) return;
+
+    std::vector<jint> tmp(static_cast<size_t>(totalPx));
+    env->GetIntArrayRegion(argbPixels, 0, totalPx, tmp.data());
+
+    heaven::PendingTextureData tex;
+    tex.texKey = texKey;
+    tex.width = width;
+    tex.height = height;
+    tex.wrapMode = wrapMode;
+    tex.filterMode = filterMode;
+    tex.rgbaPixels.resize(static_cast<size_t>(totalPx) * 4);
+    for (jsize i = 0; i < totalPx; ++i) {
+        uint32_t c = static_cast<uint32_t>(tmp[static_cast<size_t>(i)]);
+        size_t o = static_cast<size_t>(i) * 4;
+        tex.rgbaPixels[o + 0] = static_cast<uint8_t>((c >> 16) & 0xFFu);
+        tex.rgbaPixels[o + 1] = static_cast<uint8_t>((c >> 8) & 0xFFu);
+        tex.rgbaPixels[o + 2] = static_cast<uint8_t>(c & 0xFFu);
+        tex.rgbaPixels[o + 3] = static_cast<uint8_t>((c >> 24) & 0xFFu);
+    }
+    renderer->queueTextureUpload(std::move(tex));
+}
+
+JNIEXPORT void JNICALL
 Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
     JNIEnv* env,
     jobject /*thiz*/,
@@ -209,6 +256,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
     jlong sequence,
     jint qualityTier,
     jint displayMode,
+    jint materialPreviewChannel,
     jfloat resolutionScale,
     jfloat bgR,
     jfloat bgG,
@@ -254,6 +302,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
     packet.sequence = static_cast<uint64_t>(sequence);
     packet.qualityTier = qualityTier;
     packet.displayMode = displayMode;
+    packet.materialPreviewChannel = materialPreviewChannel;
     packet.resolutionScale = resolutionScale;
     packet.bgR = bgR;
     packet.bgG = bgG;
@@ -315,6 +364,18 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
             cmd.meshSignature = std::move(sig);
             cmd.instanceCount = intBuf[iBase];
             cmd.matrixFloatOffset = static_cast<uint32_t>(intBuf[iBase + 1]);
+            if (batchIntStride >= 13) {
+                cmd.triStartIndex = intBuf[iBase + 3];
+                cmd.triDrawCount = intBuf[iBase + 4];
+                cmd.alphaMode = intBuf[iBase + 5];
+                cmd.albedoTexKey = intBuf[iBase + 6];
+                cmd.normalTexKey = intBuf[iBase + 7];
+                cmd.roughnessTexKey = intBuf[iBase + 8];
+                cmd.metallicTexKey = intBuf[iBase + 9];
+                cmd.aoTexKey = intBuf[iBase + 10];
+                cmd.emissiveTexKey = intBuf[iBase + 11];
+                cmd.opacityTexKey = intBuf[iBase + 12];
+            }
 
             cmd.baseColorR = floatBuf[fBase + 0];
             cmd.baseColorG = floatBuf[fBase + 1];
@@ -330,6 +391,21 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
             cmd.wireG = floatBuf[fBase + 11];
             cmd.wireB = floatBuf[fBase + 12];
             cmd.wireA = floatBuf[fBase + 13];
+            if (batchFloatStride >= 27) {
+                cmd.alphaCutoff = floatBuf[fBase + 14];
+                cmd.normalScale = floatBuf[fBase + 15];
+                cmd.aoStrength = floatBuf[fBase + 16];
+                cmd.clearcoat = floatBuf[fBase + 17];
+                cmd.clearcoatRoughness = floatBuf[fBase + 18];
+                cmd.sheen = floatBuf[fBase + 19];
+                cmd.ior = floatBuf[fBase + 20];
+                cmd.transmission = floatBuf[fBase + 21];
+                cmd.uvScaleU = floatBuf[fBase + 22];
+                cmd.uvScaleV = floatBuf[fBase + 23];
+                cmd.uvOffsetU = floatBuf[fBase + 24];
+                cmd.uvOffsetV = floatBuf[fBase + 25];
+                cmd.uvRotationRad = floatBuf[fBase + 26];
+            }
 
             cmd.drawTriangles = (flags & (1 << 0)) != 0;
             cmd.isTransparent = (flags & (1 << 1)) != 0;

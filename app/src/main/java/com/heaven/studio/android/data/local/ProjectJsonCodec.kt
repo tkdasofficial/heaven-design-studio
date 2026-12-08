@@ -1,12 +1,17 @@
 package com.heaven.studio.android.data.local
 
-import android.util.Base64
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
+import com.heaven.studio.android.engine3d.textures.TextureLayerEngine
 import com.heaven.studio.android.engine3d.uv.UVDataSerializer
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Base64
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 object ProjectJsonCodec {
 
@@ -431,22 +436,12 @@ object ProjectJsonCodec {
             put("transparentBackground", s.environment.transparentBackground)
         })
         put("materials", JSONArray().apply {
-            s.materials.forEach { m ->
-                put(JSONObject().apply {
-                    put("id", m.id)
-                    put("name", m.name)
-                    put("baseColorArgb", m.baseColorArgb)
-                    put("alpha", m.alpha.toDouble())
-                    put("metallic", m.metallic.toDouble())
-                    put("roughness", m.roughness.toDouble())
-                    put("specular", m.specular.toDouble())
-                    put("emissionArgb", m.emissionArgb)
-                    put("emissionStrength", m.emissionStrength.toDouble())
-                    put("textureResolution", m.textureResolution)
-                    put("uvChannel", m.uvChannel)
-                })
-            }
+            s.materials.forEach { m -> put(encodeMaterialSlot(m)) }
         })
+        if (s.textures.isNotEmpty()) {
+            put("textures", encodeTexturesArray(s.textures))
+        }
+        put("materialPreviewChannel", s.materialPreviewChannel.name)
         put("objects", JSONArray().apply {
             s.objects.forEach { o -> put(encodeSceneObject(o)) }
         })
@@ -525,21 +520,11 @@ object ProjectJsonCodec {
 
         val matArr = obj.optJSONArray("materials") ?: JSONArray()
         val materials = List(matArr.length()) { i ->
-            val m = matArr.getJSONObject(i)
-            MaterialSlot3D(
-                id = m.getString("id"),
-                name = m.optString("name", "Material ${i + 1}"),
-                baseColorArgb = m.optLong("baseColorArgb", 0xFFB8B8B8),
-                alpha = m.optDouble("alpha", 1.0).toFloat(),
-                metallic = m.optDouble("metallic", 0.1).toFloat(),
-                roughness = m.optDouble("roughness", 0.55).toFloat(),
-                specular = m.optDouble("specular", 0.5).toFloat(),
-                emissionArgb = m.optLong("emissionArgb", 0xFF000000),
-                emissionStrength = m.optDouble("emissionStrength", 0.0).toFloat(),
-                textureResolution = m.optString("textureResolution", "1K"),
-                uvChannel = m.optInt("uvChannel", 0)
-            )
+            decodeMaterialSlot(matArr.getJSONObject(i), i)
         }
+        val texArr = obj.optJSONArray("textures")
+        val textures = if (texArr != null) decodeTexturesArray(texArr) else emptyList()
+        val previewChannel = enumOrDefault(obj.optString("materialPreviewChannel"), MaterialPreviewChannel.COMBINED_PBR)
 
         val objArr = obj.optJSONArray("objects") ?: JSONArray()
         val objects = List(objArr.length()) { i -> decodeSceneObject(objArr.getJSONObject(i), i) }
@@ -594,7 +579,9 @@ object ProjectJsonCodec {
             snapMode = enumOrDefault(obj.optString("snapMode"), SnapMode.NONE),
             camera = camera,
             environment = environment,
-            largeWorld = largeWorld
+            largeWorld = largeWorld,
+            textures = textures,
+            materialPreviewChannel = previewChannel
         )
     }
 
@@ -619,6 +606,12 @@ object ProjectJsonCodec {
         put("isVisible", o.isVisible)
         put("isLocked", o.isLocked)
         put("materialId", o.materialId ?: JSONObject.NULL)
+        if (o.materialIds.isNotEmpty()) {
+            put("materialIds", JSONArray(o.materialIds))
+        }
+        o.faceMaterialIndices?.let { fmi ->
+            put("faceMaterialIndicesB64", intArrayToBase64(fmi))
+        }
         put("vertexOffsetScale", o.vertexOffsetScale.toDouble())
         put("taperFactor", o.taperFactor.toDouble())
         put("extraSubdivisions", o.extraSubdivisions)
@@ -879,7 +872,13 @@ object ProjectJsonCodec {
             joinedSourceSnapshots = joinedSnapshots,
             armatureData = armatureData,
             rigBinding = rigBinding,
-            uvData = uvData
+            uvData = uvData,
+            materialIds = run {
+                val mArr = o.optJSONArray("materialIds")
+                if (mArr != null) List(mArr.length()) { k -> mArr.optString(k) }.filter { it.isNotEmpty() }
+                else if (matStr.isNotEmpty() && matStr != "null") listOf(matStr) else emptyList()
+            },
+            faceMaterialIndices = o.optString("faceMaterialIndicesB64", "").takeIf { it.isNotEmpty() }?.let { base64ToIntArray(it) }
         )
     }
 
@@ -943,12 +942,12 @@ object ProjectJsonCodec {
     private fun floatArrayToBase64(arr: FloatArray): String {
         val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         bb.asFloatBuffer().put(arr)
-        return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(bb.array())
     }
 
     private fun base64ToFloatArray(b64: String): FloatArray {
         if (b64.isEmpty()) return FloatArray(0)
-        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        val bytes = Base64.getDecoder().decode(b64)
         val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val out = FloatArray(fb.remaining())
         fb.get(out)
@@ -958,12 +957,12 @@ object ProjectJsonCodec {
     private fun shortArrayToBase64(arr: ShortArray): String {
         val bb = ByteBuffer.allocate(arr.size * 2).order(ByteOrder.LITTLE_ENDIAN)
         bb.asShortBuffer().put(arr)
-        return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(bb.array())
     }
 
     private fun base64ToShortArray(b64: String): ShortArray {
         if (b64.isEmpty()) return ShortArray(0)
-        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        val bytes = Base64.getDecoder().decode(b64)
         val sb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val out = ShortArray(sb.remaining())
         sb.get(out)
@@ -973,12 +972,12 @@ object ProjectJsonCodec {
     private fun intArrayToBase64(arr: IntArray): String {
         val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         bb.asIntBuffer().put(arr)
-        return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(bb.array())
     }
 
     private fun base64ToIntArray(b64: String): IntArray {
         if (b64.isEmpty()) return IntArray(0)
-        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        val bytes = Base64.getDecoder().decode(b64)
         val ib = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
         val out = IntArray(ib.remaining())
         ib.get(out)
@@ -988,15 +987,59 @@ object ProjectJsonCodec {
     private fun longArrayToBase64(arr: LongArray): String {
         val bb = ByteBuffer.allocate(arr.size * 8).order(ByteOrder.LITTLE_ENDIAN)
         bb.asLongBuffer().put(arr)
-        return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
+        return Base64.getEncoder().encodeToString(bb.array())
     }
 
     private fun base64ToLongArray(b64: String): LongArray {
         if (b64.isEmpty()) return LongArray(0)
-        val bytes = Base64.decode(b64, Base64.NO_WRAP)
+        val bytes = Base64.getDecoder().decode(b64)
         val lb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer()
         val out = LongArray(lb.remaining())
         lb.get(out)
+        return out
+    }
+
+    private fun deflateBytesToBase64(raw: ByteArray): String {
+        val deflater = Deflater(Deflater.BEST_SPEED)
+        deflater.setInput(raw)
+        deflater.finish()
+        val out = ByteArrayOutputStream(raw.size / 2 + 32)
+        val buf = ByteArray(4096)
+        while (!deflater.finished()) {
+            val n = deflater.deflate(buf)
+            if (n > 0) out.write(buf, 0, n) else break
+        }
+        deflater.end()
+        return Base64.getEncoder().encodeToString(out.toByteArray())
+    }
+
+    private fun inflateBase64ToBytes(b64: String): ByteArray {
+        if (b64.isEmpty()) return ByteArray(0)
+        val compressed = Base64.getDecoder().decode(b64)
+        val inflater = Inflater()
+        inflater.setInput(compressed)
+        val out = ByteArrayOutputStream(compressed.size * 2)
+        val buf = ByteArray(4096)
+        while (!inflater.finished()) {
+            val n = inflater.inflate(buf)
+            if (n > 0) out.write(buf, 0, n) else if (inflater.needsInput() || inflater.needsDictionary()) break
+        }
+        inflater.end()
+        return out.toByteArray()
+    }
+
+    private fun deflateIntArrayToBase64(arr: IntArray): String {
+        val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+        bb.asIntBuffer().put(arr)
+        return deflateBytesToBase64(bb.array())
+    }
+
+    private fun inflateBase64ToIntArray(b64: String): IntArray {
+        if (b64.isEmpty()) return IntArray(0)
+        val raw = inflateBase64ToBytes(b64)
+        val ib = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+        val out = IntArray(ib.remaining())
+        ib.get(out)
         return out
     }
 
@@ -1320,6 +1363,373 @@ object ProjectJsonCodec {
             description = obj.optString("description", ""),
             isBuiltIn = obj.optBoolean("isBuiltIn", false),
             bones = List(bArr.length()) { decodeBone3D(bArr.getJSONObject(it)) }
+        )
+    }.getOrNull()
+
+    fun encodeMaterialSlot(m: MaterialSlot3D): JSONObject = JSONObject().apply {
+        put("id", m.id)
+        put("name", m.name)
+        put("baseColorArgb", m.baseColorArgb)
+        put("alpha", m.alpha.toDouble())
+        put("metallic", m.metallic.toDouble())
+        put("roughness", m.roughness.toDouble())
+        put("specular", m.specular.toDouble())
+        put("emissionArgb", m.emissionArgb)
+        put("emissionStrength", m.emissionStrength.toDouble())
+        put("normalMapLabel", m.normalMapLabel)
+        put("textureResolution", m.textureResolution)
+        put("uvChannel", m.uvChannel)
+        put("workflow", m.workflow.name)
+        put("specularTintArgb", m.specularTintArgb)
+        put("glossiness", m.glossiness.toDouble())
+        put("ior", m.ior.toDouble())
+        put("transmission", m.transmission.toDouble())
+        put("clearcoat", m.clearcoat.toDouble())
+        put("clearcoatRoughness", m.clearcoatRoughness.toDouble())
+        put("sheen", m.sheen.toDouble())
+        put("sheenTintArgb", m.sheenTintArgb)
+        put("sheenRoughness", m.sheenRoughness.toDouble())
+        put("aoStrength", m.aoStrength.toDouble())
+        put("normalScale", m.normalScale.toDouble())
+        put("heightScale", m.heightScale.toDouble())
+        put("displacementStrength", m.displacementStrength.toDouble())
+        put("doubleSided", m.doubleSided)
+        put("alphaMode", m.alphaMode.name)
+        put("alphaCutoff", m.alphaCutoff.toDouble())
+        put("useShaderGraph", m.useShaderGraph)
+        m.presetId?.let { put("presetId", it) }
+        put("category", m.category.name)
+        put("uvTransform", JSONObject().apply {
+            put("offsetU", m.uvTransform.offsetU.toDouble())
+            put("offsetV", m.uvTransform.offsetV.toDouble())
+            put("scaleU", m.uvTransform.scaleU.toDouble())
+            put("scaleV", m.uvTransform.scaleV.toDouble())
+            put("rotationDeg", m.uvTransform.rotationDeg.toDouble())
+            put("tilingEnabled", m.uvTransform.tilingEnabled)
+            put("wrapMode", m.uvTransform.wrapMode.name)
+            put("filterMode", m.uvTransform.filterMode.name)
+            put("uvChannelIndex", m.uvTransform.uvChannelIndex)
+        })
+        if (m.textureBindings.isNotEmpty()) {
+            put("textureBindings", JSONArray().apply {
+                m.textureBindings.values.forEach { b ->
+                    put(JSONObject().apply {
+                        put("channel", b.channel.name)
+                        put("textureId", b.textureId)
+                        put("strength", b.strength.toDouble())
+                        put("uvChannelIndex", b.uvChannelIndex)
+                        put("colorSpace", b.colorSpace.name)
+                    })
+                }
+            })
+        }
+        if (m.materialLayers.isNotEmpty()) {
+            put("materialLayers", JSONArray().apply {
+                m.materialLayers.forEach { l ->
+                    put(JSONObject().apply {
+                        put("id", l.id)
+                        put("name", l.name)
+                        put("enabled", l.enabled)
+                        put("blendMode", l.blendMode.name)
+                        put("opacity", l.opacity.toDouble())
+                        put("baseColorArgb", l.baseColorArgb)
+                        put("metallic", l.metallic.toDouble())
+                        put("roughness", l.roughness.toDouble())
+                        put("normalStrength", l.normalStrength.toDouble())
+                        l.maskTextureId?.let { put("maskTextureId", it) }
+                        put("heightThreshold", l.heightThreshold.toDouble())
+                        put("heightContrast", l.heightContrast.toDouble())
+                        put("proceduralMaskSeed", l.proceduralMaskSeed)
+                    })
+                }
+            })
+        }
+        m.shaderGraph?.let { graph ->
+            put("shaderGraphJson", ShaderNodeEngine.encodeGraphJson(graph))
+        }
+    }
+
+    fun decodeMaterialSlot(m: JSONObject, index: Int): MaterialSlot3D {
+        val uvtObj = m.optJSONObject("uvTransform")
+        val uvTransform = if (uvtObj != null) {
+            TextureUvTransform(
+                offsetU = uvtObj.optDouble("offsetU", 0.0).toFloat(),
+                offsetV = uvtObj.optDouble("offsetV", 0.0).toFloat(),
+                scaleU = uvtObj.optDouble("scaleU", 1.0).toFloat(),
+                scaleV = uvtObj.optDouble("scaleV", 1.0).toFloat(),
+                rotationDeg = uvtObj.optDouble("rotationDeg", 0.0).toFloat(),
+                tilingEnabled = uvtObj.optBoolean("tilingEnabled", true),
+                wrapMode = enumOrDefault(uvtObj.optString("wrapMode"), TextureWrapMode.REPEAT),
+                filterMode = enumOrDefault(uvtObj.optString("filterMode"), TextureFilterMode.TRILINEAR),
+                uvChannelIndex = uvtObj.optInt("uvChannelIndex", 0)
+            )
+        } else TextureUvTransform()
+
+        val bindingsMap = LinkedHashMap<TextureMapChannel, TextureMapSlotBinding>()
+        val bindArr = m.optJSONArray("textureBindings")
+        if (bindArr != null) {
+            for (i in 0 until bindArr.length()) {
+                val bObj = bindArr.getJSONObject(i)
+                val ch = enumOrDefault(bObj.optString("channel"), TextureMapChannel.BASE_COLOR)
+                val texId = bObj.optString("textureId", "")
+                if (texId.isNotEmpty()) {
+                    bindingsMap[ch] = TextureMapSlotBinding(
+                        channel = ch,
+                        textureId = texId,
+                        strength = bObj.optDouble("strength", 1.0).toFloat(),
+                        uvChannelIndex = bObj.optInt("uvChannelIndex", 0),
+                        colorSpace = enumOrDefault(
+                            bObj.optString("colorSpace"),
+                            if (ch.isLinear) TextureColorSpace.LINEAR else TextureColorSpace.SRGB
+                        )
+                    )
+                }
+            }
+        }
+
+        val layers = mutableListOf<MaterialLayerSpec>()
+        val lArr = m.optJSONArray("materialLayers")
+        if (lArr != null) {
+            for (i in 0 until lArr.length()) {
+                val lo = lArr.getJSONObject(i)
+                val maskStr = lo.optString("maskTextureId", "")
+                layers += MaterialLayerSpec(
+                    id = lo.optString("id", "mlay_$i"),
+                    name = lo.optString("name", "Layer ${i + 1}"),
+                    enabled = lo.optBoolean("enabled", true),
+                    blendMode = enumOrDefault(lo.optString("blendMode"), MaterialLayerBlendMode.NORMAL),
+                    opacity = lo.optDouble("opacity", 0.75).toFloat(),
+                    baseColorArgb = lo.optLong("baseColorArgb", 0xFF94A3B8),
+                    metallic = lo.optDouble("metallic", 0.2).toFloat(),
+                    roughness = lo.optDouble("roughness", 0.65).toFloat(),
+                    normalStrength = lo.optDouble("normalStrength", 1.0).toFloat(),
+                    maskTextureId = if (maskStr.isNotEmpty() && maskStr != "null") maskStr else null,
+                    heightThreshold = lo.optDouble("heightThreshold", 0.5).toFloat(),
+                    heightContrast = lo.optDouble("heightContrast", 0.3).toFloat(),
+                    proceduralMaskSeed = lo.optInt("proceduralMaskSeed", 42)
+                )
+            }
+        }
+
+        val graphJson = m.optString("shaderGraphJson", "")
+        val shaderGraph = if (graphJson.isNotEmpty()) {
+            runCatching { ShaderNodeEngine.decodeGraphJson(org.json.JSONObject(graphJson)) }.getOrNull()
+        } else null
+        val presetStr = m.optString("presetId", "")
+
+        return MaterialSlot3D(
+            id = m.getString("id"),
+            name = m.optString("name", "Material ${index + 1}"),
+            baseColorArgb = m.optLong("baseColorArgb", 0xFFB8B8B8),
+            alpha = m.optDouble("alpha", 1.0).toFloat(),
+            metallic = m.optDouble("metallic", 0.1).toFloat(),
+            roughness = m.optDouble("roughness", 0.55).toFloat(),
+            specular = m.optDouble("specular", 0.5).toFloat(),
+            emissionArgb = m.optLong("emissionArgb", 0xFF000000),
+            emissionStrength = m.optDouble("emissionStrength", 0.0).toFloat(),
+            normalMapLabel = m.optString("normalMapLabel", "PBR Micro-Normal"),
+            textureResolution = m.optString("textureResolution", "1K"),
+            uvChannel = m.optInt("uvChannel", 0),
+            workflow = enumOrDefault(m.optString("workflow"), PbrWorkflowMode.METALLIC_ROUGHNESS),
+            specularTintArgb = m.optLong("specularTintArgb", 0xFFFFFFFF),
+            glossiness = m.optDouble("glossiness", 0.45).toFloat(),
+            ior = m.optDouble("ior", 1.5).toFloat(),
+            transmission = m.optDouble("transmission", 0.0).toFloat(),
+            clearcoat = m.optDouble("clearcoat", 0.0).toFloat(),
+            clearcoatRoughness = m.optDouble("clearcoatRoughness", 0.1).toFloat(),
+            sheen = m.optDouble("sheen", 0.0).toFloat(),
+            sheenTintArgb = m.optLong("sheenTintArgb", 0xFFFFFFFF),
+            sheenRoughness = m.optDouble("sheenRoughness", 0.5).toFloat(),
+            aoStrength = m.optDouble("aoStrength", 1.0).toFloat(),
+            normalScale = m.optDouble("normalScale", 1.0).toFloat(),
+            heightScale = m.optDouble("heightScale", 0.05).toFloat(),
+            displacementStrength = m.optDouble("displacementStrength", 0.0).toFloat(),
+            doubleSided = m.optBoolean("doubleSided", false),
+            alphaMode = enumOrDefault(m.optString("alphaMode"), MaterialAlphaMode.OPAQUE),
+            alphaCutoff = m.optDouble("alphaCutoff", 0.5).toFloat(),
+            textureBindings = bindingsMap,
+            uvTransform = uvTransform,
+            materialLayers = layers,
+            shaderGraph = shaderGraph,
+            useShaderGraph = m.optBoolean("useShaderGraph", false),
+            presetId = if (presetStr.isNotEmpty() && presetStr != "null") presetStr else null,
+            category = enumOrDefault(m.optString("category"), MaterialPresetCategory.METALS)
+        )
+    }
+
+    private fun encodeTexturesArray(textures: List<TextureAsset>): JSONArray = JSONArray().apply {
+        textures.forEach { t ->
+            put(JSONObject().apply {
+                put("id", t.id)
+                put("name", t.name)
+                put("width", t.width)
+                put("height", t.height)
+                put("channelHint", t.channelHint.name)
+                put("colorSpace", t.colorSpace.name)
+                put("purpose", t.purpose.name)
+                put("activeLayerId", t.activeLayerId ?: JSONObject.NULL)
+                put("revision", t.revision)
+                put("sourceFormat", t.sourceFormat.name)
+                t.proceduralRecipe?.let { r ->
+                    put("proceduralRecipe", JSONObject().apply {
+                        put("patternType", r.patternType.name)
+                        put("seed", r.seed)
+                        put("scale", r.scale.toDouble())
+                        put("detailOctaves", r.detailOctaves)
+                        put("roughness", r.roughness.toDouble())
+                        put("distortion", r.distortion.toDouble())
+                        put("angleDeg", r.angleDeg.toDouble())
+                        put("colorAArgb", r.colorAArgb)
+                        put("colorBArgb", r.colorBArgb)
+                        put("seamless", r.seamless)
+                        put("contrast", r.contrast.toDouble())
+                        put("balance", r.balance.toDouble())
+                        put("normalStrength", r.normalStrength.toDouble())
+                    })
+                }
+                if (t.groups.isNotEmpty()) {
+                    put("groups", JSONArray().apply {
+                        t.groups.forEach { g ->
+                            put(JSONObject().apply {
+                                put("id", g.id)
+                                put("name", g.name)
+                                put("isVisible", g.isVisible)
+                                put("isExpanded", g.isExpanded)
+                                put("opacity", g.opacity.toDouble())
+                            })
+                        }
+                    })
+                }
+                put("layers", JSONArray().apply {
+                    t.layers.forEach { l ->
+                        put(JSONObject().apply {
+                            put("id", l.id)
+                            put("name", l.name)
+                            put("width", l.width)
+                            put("height", l.height)
+                            put("isVisible", l.isVisible)
+                            put("opacity", l.opacity.toDouble())
+                            put("blendMode", l.blendMode.name)
+                            put("isLocked", l.isLocked)
+                            l.groupId?.let { put("groupId", it) }
+                            put("clipToBelow", l.clipToBelow)
+                            put("pixelsZlibB64", deflateIntArrayToBase64(l.pixelsArgb))
+                            l.maskAlpha?.let { put("maskZlibB64", deflateBytesToBase64(it)) }
+                        })
+                    }
+                })
+                if (t.layers.isEmpty() && t.flattenedArgb.isNotEmpty()) {
+                    put("flattenedZlibB64", deflateIntArrayToBase64(t.flattenedArgb))
+                }
+            })
+        }
+    }
+
+    private fun decodeTexturesArray(arr: JSONArray): List<TextureAsset> {
+        val out = ArrayList<TextureAsset>(arr.length())
+        for (i in 0 until arr.length()) {
+            val t = arr.getJSONObject(i)
+            val w = t.optInt("width", 512).coerceIn(16, 8192)
+            val h = t.optInt("height", 512).coerceIn(16, 8192)
+            val recObj = t.optJSONObject("proceduralRecipe")
+            val recipe = recObj?.let { r ->
+                ProceduralTextureRecipe(
+                    patternType = enumOrDefault(r.optString("patternType"), ProceduralPatternType.PERLIN_FBM),
+                    seed = r.optInt("seed", 101),
+                    scale = r.optDouble("scale", 6.0).toFloat(),
+                    detailOctaves = r.optInt("detailOctaves", 4),
+                    roughness = r.optDouble("roughness", 0.55).toFloat(),
+                    distortion = r.optDouble("distortion", 0.25).toFloat(),
+                    angleDeg = r.optDouble("angleDeg", 0.0).toFloat(),
+                    colorAArgb = r.optLong("colorAArgb", 0xFF1F2937),
+                    colorBArgb = r.optLong("colorBArgb", 0xFFE5E7EB),
+                    seamless = r.optBoolean("seamless", true),
+                    contrast = r.optDouble("contrast", 1.0).toFloat(),
+                    balance = r.optDouble("balance", 0.5).toFloat(),
+                    normalStrength = r.optDouble("normalStrength", 2.0).toFloat()
+                )
+            }
+            val grpArr = t.optJSONArray("groups")
+            val groups = if (grpArr != null) List(grpArr.length()) { gIdx ->
+                val g = grpArr.getJSONObject(gIdx)
+                TextureLayerGroup(
+                    id = g.optString("id", "grp_$gIdx"),
+                    name = g.optString("name", "Group ${gIdx + 1}"),
+                    isVisible = g.optBoolean("isVisible", true),
+                    isExpanded = g.optBoolean("isExpanded", true),
+                    opacity = g.optDouble("opacity", 1.0).toFloat()
+                )
+            } else emptyList()
+
+            val lArr = t.optJSONArray("layers") ?: JSONArray()
+            val layers = List(lArr.length()) { lIdx ->
+                val lo = lArr.getJSONObject(lIdx)
+                val lw = lo.optInt("width", w).coerceIn(16, 8192)
+                val lh = lo.optInt("height", h).coerceIn(16, 8192)
+                val px = lo.optString("pixelsZlibB64", "").takeIf { it.isNotEmpty() }?.let {
+                    runCatching { inflateBase64ToIntArray(it) }.getOrNull()
+                } ?: IntArray(lw * lh) { 0xFFFFFFFF.toInt() }
+                val mask = lo.optString("maskZlibB64", "").takeIf { it.isNotEmpty() }?.let {
+                    runCatching { inflateBase64ToBytes(it) }.getOrNull()
+                }
+                val grpStr = lo.optString("groupId", "")
+                TextureLayer(
+                    id = lo.optString("id", "tlay_$lIdx"),
+                    name = lo.optString("name", "Layer ${lIdx + 1}"),
+                    width = lw,
+                    height = lh,
+                    pixelsArgb = if (px.size == lw * lh) px else IntArray(lw * lh) { 0xFFFFFFFF.toInt() },
+                    isVisible = lo.optBoolean("isVisible", true),
+                    opacity = lo.optDouble("opacity", 1.0).toFloat(),
+                    blendMode = enumOrDefault(lo.optString("blendMode"), TextureBlendMode.NORMAL),
+                    isLocked = lo.optBoolean("isLocked", false),
+                    groupId = if (grpStr.isNotEmpty() && grpStr != "null") grpStr else null,
+                    maskAlpha = mask,
+                    clipToBelow = lo.optBoolean("clipToBelow", false)
+                )
+            }
+            val flatB64 = t.optString("flattenedZlibB64", "")
+            val activeStr = t.optString("activeLayerId", "")
+            val rawAsset = TextureAsset(
+                id = t.getString("id"),
+                name = t.optString("name", "Texture ${i + 1}"),
+                width = w,
+                height = h,
+                channelHint = enumOrDefault(t.optString("channelHint"), TextureMapChannel.BASE_COLOR),
+                colorSpace = enumOrDefault(t.optString("colorSpace"), TextureColorSpace.SRGB),
+                purpose = enumOrDefault(t.optString("purpose"), TextureAssetPurpose.PAINTED),
+                layers = layers,
+                groups = groups,
+                activeLayerId = if (activeStr.isNotEmpty() && activeStr != "null") activeStr else layers.firstOrNull()?.id,
+                flattenedArgb = if (flatB64.isNotEmpty()) {
+                    runCatching { inflateBase64ToIntArray(flatB64) }.getOrDefault(IntArray(w * h) { 0xFFFFFFFF.toInt() })
+                } else IntArray(w * h),
+                revision = t.optLong("revision", 1L),
+                proceduralRecipe = recipe,
+                sourceFormat = enumOrDefault(t.optString("sourceFormat"), TextureFormatKind.PNG)
+            )
+            out += if (layers.isNotEmpty()) TextureLayerEngine.recomposite(rawAsset) else rawAsset
+        }
+        return out
+    }
+
+    fun encodeMaterialTemplateJson(template: MaterialLibraryTemplate): String = JSONObject().apply {
+        put("id", template.id)
+        put("name", template.name)
+        put("category", template.category.name)
+        put("createdAt", template.createdAt)
+        put("material", encodeMaterialSlot(template.material))
+    }.toString()
+
+    fun decodeMaterialTemplateJson(json: String): MaterialLibraryTemplate? = runCatching {
+        val obj = JSONObject(json)
+        val matObj = obj.getJSONObject("material")
+        MaterialLibraryTemplate(
+            id = obj.getString("id"),
+            name = obj.optString("name", "Custom Material"),
+            category = enumOrDefault(obj.optString("category"), MaterialPresetCategory.CUSTOM),
+            material = decodeMaterialSlot(matObj, 0),
+            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
         )
     }.getOrNull()
 }
