@@ -81,12 +81,16 @@ class NativeViewportHost(
     private var missingQueryScratch = Array(32) { "" }
     private val pendingSigOrder = ArrayList<String>(32)
     private val pendingBatchBySig = HashMap<String, InstancedDrawBatch>(32)
+    private val batchGpuSigsScratch = ArrayList<String>(64)
     private val materialLookupScratch = HashMap<String, MaterialSlot3D>(16)
     private val textureLookupScratch = HashMap<String, TextureAsset>(32)
     private val objectLookupScratch = HashMap<String, SceneObject3D>(64)
     private val uploadedTextures = HashMap<String, UploadedTexState>(32)
     private var nextTexKeyCounter = 1
     private val subRangesByGpuSig = HashMap<String, List<MaterialSubRange>>(64)
+    private val resolveTexKeyFn: (String) -> Int = { textureId -> uploadedTextures[textureId]?.texKey ?: 0 }
+    private val sceneObjectLookupFn: (String) -> SceneObject3D? = { targetId -> objectLookupScratch[targetId] }
+    private var lastDispatchedTelemetry: WorldRenderTelemetry? = null
     private var lastSyncedTexturesRef: List<TextureAsset>? = null
     private var lastSyncedMaterialsRef: List<MaterialSlot3D>? = null
     private var lastIsolatedInputObjects: List<SceneObject3D>? = null
@@ -268,7 +272,10 @@ class NativeViewportHost(
             aspect = aspect,
             adaptive = curState.adaptiveConfig
         )
-        onTelemetry(plan.telemetry)
+        if (plan.telemetry != lastDispatchedTelemetry) {
+            lastDispatchedTelemetry = plan.telemetry
+            onTelemetry(plan.telemetry)
+        }
 
         uploadMissingMeshes(plan.batches, curState.maxSegmentsCap, effectiveScene.objects)
 
@@ -337,8 +344,7 @@ class NativeViewportHost(
         val batches = plan.batches
         var expandedBatchCount = 0
         for (bIdx in batches.indices) {
-            val proto = batches[bIdx].prototypeObj
-            val sig = gpuMeshSignature(proto, curState.maxSegmentsCap, batches[bIdx].lodTier)
+            val sig = batchGpuSigsScratch[bIdx]
             val ranges = subRangesByGpuSig[sig]
             expandedBatchCount += if (ranges != null && ranges.size > 1) ranges.size else 1
         }
@@ -363,7 +369,7 @@ class NativeViewportHost(
         for (bIdx in batches.indices) {
             val batch = batches[bIdx]
             val proto = batch.prototypeObj
-            val meshSig = gpuMeshSignature(proto, curState.maxSegmentsCap, batch.lodTier)
+            val meshSig = batchGpuSigsScratch[bIdx]
 
             val instances = batch.instances
             val instCount = instances.size
@@ -479,7 +485,7 @@ class NativeViewportHost(
                     wireG = wireG,
                     wireB = wireB,
                     wireA = wireA,
-                    resolveTexKey = { textureId -> uploadedTextures[textureId]?.texKey ?: 0 }
+                    resolveTexKey = resolveTexKeyFn
                 )
 
                 outBatchIdx++
@@ -519,12 +525,6 @@ class NativeViewportHost(
         val bgG = ((bgArgb shr 8) and 0xFF) / 255.0f
         val bgB = (bgArgb and 0xFF) / 255.0f
 
-        val submittedSigs = if (outBatchIdx == batchSigScratch.size) {
-            batchSigScratch
-        } else {
-            Array(outBatchIdx) { idx -> batchSigScratch[idx] }
-        }
-
         frameSequence++
         NativeRendererBridge.nativeSubmitFrame(
             handle = nativeHandle,
@@ -562,7 +562,8 @@ class NativeViewportHost(
             gizmoZ = gizmoZ,
             gizmoScale = gizmoScale,
             meshCacheLimit = curState.adaptiveConfig.meshCacheLimit,
-            batchMeshSigs = submittedSigs,
+            batchMeshSigs = batchSigScratch,
+            batchCount = outBatchIdx,
             batchIntParams = batchIntScratch,
             batchIntStride = INT_STRIDE,
             batchFloatParams = batchFloatScratch,
@@ -636,12 +637,14 @@ class NativeViewportHost(
         maxSegmentsCap: Int,
         sceneObjects: List<SceneObject3D>
     ) {
+        batchGpuSigsScratch.clear()
         if (batches.isEmpty() || !nativeReady || nativeHandle == 0L) return
         pendingSigOrder.clear()
         pendingBatchBySig.clear()
         for (i in batches.indices) {
             val batch = batches[i]
             val sig = gpuMeshSignature(batch.prototypeObj, maxSegmentsCap, batch.lodTier)
+            batchGpuSigsScratch.add(sig)
             if (!pendingBatchBySig.containsKey(sig)) {
                 pendingSigOrder.add(sig)
                 pendingBatchBySig[sig] = batch
@@ -650,20 +653,15 @@ class NativeViewportHost(
         val queryCount = pendingSigOrder.size
         if (queryCount == 0) return
 
-        val queryArr = if (missingQueryScratch.size == queryCount) {
-            for (i in 0 until queryCount) missingQueryScratch[i] = pendingSigOrder[i]
-            missingQueryScratch
-        } else {
-            Array(queryCount) { idx -> pendingSigOrder[idx] }
+        if (missingQueryScratch.size < queryCount) {
+            missingQueryScratch = Array(maxOf(queryCount, missingQueryScratch.size * 2)) { "" }
+        }
+        for (i in 0 until queryCount) {
+            missingQueryScratch[i] = pendingSigOrder[i]
         }
 
-        val missingFlags = NativeRendererBridge.nativeFindMissingMeshes(nativeHandle, queryArr)
-        objectLookupScratch.clear()
-        for (i in sceneObjects.indices) {
-            val o = sceneObjects[i]
-            objectLookupScratch[o.id] = o
-        }
-        val lookup: (String) -> SceneObject3D? = { targetId -> objectLookupScratch[targetId] }
+        val missingFlags = NativeRendererBridge.nativeFindMissingMeshes(nativeHandle, missingQueryScratch, queryCount)
+        var builtObjLookup = false
         var uploads = 0
         for (i in 0 until minOf(queryCount, missingFlags.size)) {
             if (!missingFlags[i]) continue
@@ -671,13 +669,21 @@ class NativeViewportHost(
                 needsRender = true
                 break
             }
+            if (!builtObjLookup) {
+                builtObjLookup = true
+                objectLookupScratch.clear()
+                for (oi in sceneObjects.indices) {
+                    val o = sceneObjects[oi]
+                    objectLookupScratch[o.id] = o
+                }
+            }
             val sig = pendingSigOrder[i]
             val batch = pendingBatchBySig[sig] ?: continue
             val mesh = PrimitiveMeshGenerator.generateForObject(
                 obj = batch.prototypeObj,
                 maxSegmentsCap = maxSegmentsCap,
                 lodTier = batch.lodTier,
-                sceneLookup = lookup
+                sceneLookup = sceneObjectLookupFn
             )
             val payload = prepareRenderableMesh(batch.prototypeObj, mesh)
             if (payload.subRanges.isNotEmpty()) {

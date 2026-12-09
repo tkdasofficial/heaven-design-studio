@@ -1226,20 +1226,32 @@ private fun Canvas2DViewport(
                                     2 -> {
                                         val selId = latestUi2D.selectedElementId
                                         val curFrame = latestDoc.state2D.frames.getOrNull(latestDoc.state2D.currentFrameIndex)
-                                        val sh = curFrame?.layers?.asSequence()?.flatMap { it.shapes.asSequence() }?.firstOrNull { it.id == selId }
-                                        val im = curFrame?.layers?.asSequence()?.flatMap { it.images.asSequence() }?.firstOrNull { it.id == selId }
-                                        val tx = curFrame?.layers?.asSequence()?.flatMap { it.texts.asSequence() }?.firstOrNull { it.id == selId }
-                                        val cx = when {
-                                            sh != null -> sh.x + sh.width * 0.5f
-                                            im != null -> im.x + im.width * 0.5f
-                                            tx != null -> tx.x
-                                            else -> cp.x
-                                        }
-                                        val cy = when {
-                                            sh != null -> sh.y + sh.height * 0.5f
-                                            im != null -> im.y + im.height * 0.5f
-                                            tx != null -> tx.y
-                                            else -> cp.y
+                                        var cx = cp.x
+                                        var cy = cp.y
+                                        if (curFrame != null && selId != null) {
+                                            outer@ for (l in curFrame.layers) {
+                                                for (sh in l.shapes) {
+                                                    if (sh.id == selId) {
+                                                        cx = sh.x + sh.width * 0.5f
+                                                        cy = sh.y + sh.height * 0.5f
+                                                        break@outer
+                                                    }
+                                                }
+                                                for (im in l.images) {
+                                                    if (im.id == selId) {
+                                                        cx = im.x + im.width * 0.5f
+                                                        cy = im.y + im.height * 0.5f
+                                                        break@outer
+                                                    }
+                                                }
+                                                for (tx in l.texts) {
+                                                    if (tx.id == selId) {
+                                                        cx = tx.x
+                                                        cy = tx.y
+                                                        break@outer
+                                                    }
+                                                }
+                                            }
                                         }
                                         val ang = Math.toDegrees(kotlin.math.atan2((cp.y - cy).toDouble(), (cp.x - cx).toDouble())).toFloat() + 90f
                                         viewModel.setSelected2DRotation(ang)
@@ -1541,15 +1553,14 @@ private fun Canvas2DViewport(
                 val crH = cr.height * baseScale
                 drawRect(sc.selectionContrast.copy(alpha = 0.78f), Offset(cx, cy), Size(crW, crH), style = Stroke(4.2f))
                 drawRect(sc.selectionPrimary, Offset(cx, cy), Size(crW, crH), style = Stroke(2.4f))
-                listOf(
-                    Offset(cx, cy),
-                    Offset(cx + crW, cy),
-                    Offset(cx, cy + crH),
-                    Offset(cx + crW, cy + crH)
-                ).forEach { corner ->
-                    drawCircle(sc.selectionContrast, 6.5f, corner)
-                    drawCircle(sc.selectionPrimary, 6.5f, corner, style = Stroke(2.2f))
-                }
+                drawCircle(sc.selectionContrast, 6.5f, Offset(cx, cy))
+                drawCircle(sc.selectionPrimary, 6.5f, Offset(cx, cy), style = Stroke(2.2f))
+                drawCircle(sc.selectionContrast, 6.5f, Offset(cx + crW, cy))
+                drawCircle(sc.selectionPrimary, 6.5f, Offset(cx + crW, cy), style = Stroke(2.2f))
+                drawCircle(sc.selectionContrast, 6.5f, Offset(cx, cy + crH))
+                drawCircle(sc.selectionPrimary, 6.5f, Offset(cx, cy + crH), style = Stroke(2.2f))
+                drawCircle(sc.selectionContrast, 6.5f, Offset(cx + crW, cy + crH))
+                drawCircle(sc.selectionPrimary, 6.5f, Offset(cx + crW, cy + crH), style = Stroke(2.2f))
             }
 
             val ds = dragStartCanvas
@@ -1780,17 +1791,16 @@ private fun DrawScope.draw2DSelectionHandles(
         }) {
             drawRect(contrastHalo, Offset(rx, ry), Size(rw, rh), style = Stroke(if (isPrimary) 3.8f else 3.2f))
             drawRect(accent, Offset(rx, ry), Size(rw, rh), style = Stroke(if (isPrimary) 2.2f else 1.7f))
-            val corners = listOf(
-                Offset(rx, ry),
-                Offset(rx + rw, ry),
-                Offset(rx, ry + rh),
-                Offset(rx + rw, ry + rh)
-            )
             val r = if (isPrimary) 6.2f else 5.0f
-            corners.forEach { h ->
-                drawCircle(contrastColor, r, h)
-                drawCircle(accent, r, h, style = Stroke(2.2f))
-            }
+            val hStroke = Stroke(2.2f)
+            val cTL = Offset(rx, ry)
+            val cTR = Offset(rx + rw, ry)
+            val cBL = Offset(rx, ry + rh)
+            val cBR = Offset(rx + rw, ry + rh)
+            drawCircle(contrastColor, r, cTL); drawCircle(accent, r, cTL, style = hStroke)
+            drawCircle(contrastColor, r, cTR); drawCircle(accent, r, cTR, style = hStroke)
+            drawCircle(contrastColor, r, cBL); drawCircle(accent, r, cBL, style = hStroke)
+            drawCircle(contrastColor, r, cBR); drawCircle(accent, r, cBR, style = hStroke)
             if (drawRotate && isPrimary) {
                 val topMid = Offset(rx + rw * 0.5f, ry)
                 val knob = Offset(rx + rw * 0.5f, ry - 32f)
@@ -1814,10 +1824,10 @@ private fun DrawScope.draw2DSelectionHandles(
                     val p1 = Offset(left + (sh.x + sh.width) * scale, top + (sh.y + sh.height) * scale)
                     drawLine(contrastHalo, p0, p1, strokeWidth = 3.6f, cap = StrokeCap.Round)
                     drawLine(accent, p0, p1, strokeWidth = 2.0f, cap = StrokeCap.Round)
-                    listOf(p0, p1).forEach { endPt ->
-                        drawCircle(contrastColor, 6.0f, endPt)
-                        drawCircle(accent, 6.0f, endPt, style = Stroke(2.2f))
-                    }
+                    drawCircle(contrastColor, 6.0f, p0)
+                    drawCircle(accent, 6.0f, p0, style = Stroke(2.2f))
+                    drawCircle(contrastColor, 6.0f, p1)
+                    drawCircle(accent, 6.0f, p1, style = Stroke(2.2f))
                 } else {
                     val sx = left + minOf(sh.x, sh.x + sh.width) * scale
                     val sy = top + minOf(sh.y, sh.y + sh.height) * scale
@@ -1852,15 +1862,15 @@ private fun DrawScope.draw2DSelectionHandles(
                     drawRect(contrastHalo, Offset(rx, ry), Size(rw, rh), style = Stroke(3.6f))
                     drawRect(accent, Offset(rx, ry), Size(rw, rh), style = Stroke(2.0f))
                     if (isPrimary) {
-                        listOf(
-                            Offset(rx, ry),
-                            Offset(rx + rw, ry),
-                            Offset(rx, ry + rh),
-                            Offset(rx + rw, ry + rh)
-                        ).forEach { c ->
-                            drawCircle(contrastColor, 5.2f, c)
-                            drawCircle(accent, 5.2f, c, style = Stroke(2.0f))
-                        }
+                        val hStroke = Stroke(2.0f)
+                        val cTL = Offset(rx, ry)
+                        val cTR = Offset(rx + rw, ry)
+                        val cBL = Offset(rx, ry + rh)
+                        val cBR = Offset(rx + rw, ry + rh)
+                        drawCircle(contrastColor, 5.2f, cTL); drawCircle(accent, 5.2f, cTL, style = hStroke)
+                        drawCircle(contrastColor, 5.2f, cTR); drawCircle(accent, 5.2f, cTR, style = hStroke)
+                        drawCircle(contrastColor, 5.2f, cBL); drawCircle(accent, 5.2f, cBL, style = hStroke)
+                        drawCircle(contrastColor, 5.2f, cBR); drawCircle(accent, 5.2f, cBR, style = hStroke)
                     }
                 }
             }

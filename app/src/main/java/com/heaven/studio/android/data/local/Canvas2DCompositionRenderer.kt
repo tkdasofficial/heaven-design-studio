@@ -37,6 +37,33 @@ data class MagicWandResult2D(
  */
 object Canvas2DCompositionRenderer {
 
+    private class SampleCacheEntry(
+        val frameRef: Frame2D?,
+        val bgMode: CanvasBackgroundMode,
+        val cw: Int,
+        val ch: Int,
+        val bw: Int,
+        val bh: Int,
+        val filesDirPath: String?,
+        val pixels: IntArray
+    )
+
+    private data class ImageCacheKey(
+        val path: String,
+        val lastModified: Long,
+        val length: Long
+    )
+
+    private val sampleCacheLock = Any()
+    @Volatile
+    private var lastSampleEntry: SampleCacheEntry? = null
+    private const val MAX_DECODED_IMAGE_CACHE = 32
+    private val decodedImageCache = object : LinkedHashMap<ImageCacheKey, Bitmap>(MAX_DECODED_IMAGE_CACHE, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImageCacheKey, Bitmap>?): Boolean {
+            return size > MAX_DECODED_IMAGE_CACHE
+        }
+    }
+
     fun renderToUniversalImage(
         doc: ProjectDocument,
         options: ExportOptions2D = ExportOptions2D(),
@@ -97,12 +124,49 @@ object Canvas2DCompositionRenderer {
 
         var activeClipBaseBmp: Bitmap? = null
         try {
-            for (layer in orderedLayers) {
+            for (idx in orderedLayers.indices) {
+                val layer = orderedLayers[idx]
                 if (!layer.isVisible) continue
 
                 if (!layer.isClippingMask) {
                     activeClipBaseBmp?.let { if (!it.isRecycled) it.recycle() }
                     activeClipBaseBmp = null
+                }
+
+                // Check if a following visible layer clips against this base layer
+                var nextVisibleIsClipMask = false
+                if (!layer.isClippingMask) {
+                    for (j in (idx + 1) until orderedLayers.size) {
+                        val nextL = orderedLayers[j]
+                        if (nextL.isVisible) {
+                            nextVisibleIsClipMask = nextL.isClippingMask
+                            break
+                        }
+                    }
+                }
+
+                // Direct draw fast path: NORMAL blend, full opacity, no clipping mask chain, and no eraser strokes
+                val canDrawDirectly = !layer.isClippingMask &&
+                    !nextVisibleIsClipMask &&
+                    layer.blendMode == BlendMode2D.NORMAL &&
+                    layer.opacity >= 0.999f &&
+                    !layer.strokes.any { it.isEraser }
+
+                if (canDrawDirectly) {
+                    mainCanvas.save()
+                    mainCanvas.scale(sx, sy)
+                    drawLayerContents(
+                        canvas = mainCanvas,
+                        layer = layer,
+                        filesDir = filesDir,
+                        imageLoader = imageLoader,
+                        paint = drawPaint,
+                        scratchPath = scratchPath,
+                        scratchRectF = scratchRectF,
+                        passBitmapCache = passBitmapCache
+                    )
+                    mainCanvas.restore()
+                    continue
                 }
 
                 val layerBmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -124,7 +188,7 @@ object Canvas2DCompositionRenderer {
 
                     if (layer.isClippingMask && activeClipBaseBmp != null) {
                         layerCanvas.drawBitmap(activeClipBaseBmp, 0f, 0f, clipXferPaint)
-                    } else if (!layer.isClippingMask) {
+                    } else if (!layer.isClippingMask && nextVisibleIsClipMask) {
                         activeClipBaseBmp = layerBmp
                     }
 
@@ -142,9 +206,6 @@ object Canvas2DCompositionRenderer {
             }
         } finally {
             activeClipBaseBmp?.let { if (!it.isRecycled) it.recycle() }
-            passBitmapCache?.values?.forEach { bmp ->
-                if (bmp != null && !bmp.isRecycled) bmp.recycle()
-            }
         }
         return outBmp
     }
@@ -160,28 +221,70 @@ object Canvas2DCompositionRenderer {
         val scale = (512f / max(cw, ch).toFloat()).coerceAtMost(1f)
         val bw = (cw * scale).roundToInt().coerceIn(16, 512)
         val bh = (ch * scale).roundToInt().coerceIn(16, 512)
-        val bmp = renderToBitmap(
-            doc = doc,
-            options = ExportOptions2D(transparentBackground = true),
-            filesDir = filesDir,
-            targetWidthPx = bw,
-            targetHeightPx = bh
-        )
-        return try {
-            val px = ((canvasX / cw) * bw).roundToInt().coerceIn(0, bw - 1)
-            val py = ((canvasY / ch) * bh).roundToInt().coerceIn(0, bh - 1)
-            val argb = bmp.getPixel(px, py)
-            if ((argb ushr 24) and 0xFF == 0) {
-                when (doc.canvas2D.backgroundMode) {
-                    CanvasBackgroundMode.SOLID_WHITE -> 0xFFFFFFFFL
-                    CanvasBackgroundMode.SOLID_DARK -> 0xFF1A1A1EL
-                    else -> 0x00000000L
+        val curFrame = doc.state2D.frames.getOrNull(doc.state2D.currentFrameIndex)
+            ?: doc.state2D.frames.firstOrNull()
+        val filesPath = filesDir?.absolutePath
+
+        val bgMode = doc.canvas2D.backgroundMode
+        var cached = lastSampleEntry
+        val pixels = if (cached != null &&
+            (cached.frameRef === curFrame || cached.frameRef == curFrame) &&
+            cached.bgMode == bgMode &&
+            cached.cw == cw && cached.ch == ch && cached.bw == bw && cached.bh == bh &&
+            cached.filesDirPath == filesPath
+        ) {
+            cached.pixels
+        } else {
+            val renderedPixels = synchronized(sampleCacheLock) {
+                val recheck = lastSampleEntry
+                if (recheck != null &&
+                    (recheck.frameRef === curFrame || recheck.frameRef == curFrame) &&
+                    recheck.bgMode == bgMode &&
+                    recheck.cw == cw && recheck.ch == ch && recheck.bw == bw && recheck.bh == bh &&
+                    recheck.filesDirPath == filesPath
+                ) {
+                    recheck.pixels
+                } else {
+                    val bmp = renderToBitmap(
+                        doc = doc,
+                        options = ExportOptions2D(transparentBackground = true),
+                        filesDir = filesDir,
+                        targetWidthPx = bw,
+                        targetHeightPx = bh
+                    )
+                    val arr = IntArray(bw * bh)
+                    try {
+                        bmp.getPixels(arr, 0, bw, 0, 0, bw, bh)
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                    lastSampleEntry = SampleCacheEntry(
+                        frameRef = curFrame,
+                        bgMode = bgMode,
+                        cw = cw,
+                        ch = ch,
+                        bw = bw,
+                        bh = bh,
+                        filesDirPath = filesPath,
+                        pixels = arr
+                    )
+                    arr
                 }
-            } else {
-                argb.toLong() and 0xFFFFFFFFL
             }
-        } finally {
-            if (!bmp.isRecycled) bmp.recycle()
+            renderedPixels
+        }
+
+        val px = ((canvasX / cw) * bw).roundToInt().coerceIn(0, bw - 1)
+        val py = ((canvasY / ch) * bh).roundToInt().coerceIn(0, bh - 1)
+        val argb = pixels[py * bw + px]
+        return if ((argb ushr 24) and 0xFF == 0) {
+            when (doc.canvas2D.backgroundMode) {
+                CanvasBackgroundMode.SOLID_WHITE -> 0xFFFFFFFFL
+                CanvasBackgroundMode.SOLID_DARK -> 0xFF1A1A1EL
+                else -> 0x00000000L
+            }
+        } else {
+            argb.toLong() and 0xFFFFFFFFL
         }
     }
 
@@ -290,29 +393,37 @@ object Canvas2DCompositionRenderer {
                 val f = if (filesDir != null) File(filesDir, imgElem.filePath) else null
                 if (f != null && f.exists()) {
                     val key = f.absolutePath
-                    if (passBitmapCache != null) {
-                        passBitmapCache.getOrPut(key) { BitmapFactory.decodeFile(key) }
+                    val localHit = passBitmapCache?.get(key)
+                    if (localHit != null && !localHit.isRecycled) {
+                        localHit
                     } else {
-                        BitmapFactory.decodeFile(key)
+                        val cacheKey = ImageCacheKey(key, f.lastModified(), f.length())
+                        val cached = synchronized(decodedImageCache) {
+                            decodedImageCache[cacheKey]?.takeIf { !it.isRecycled }
+                        } ?: BitmapFactory.decodeFile(key)?.also { decoded ->
+                            synchronized(decodedImageCache) {
+                                decodedImageCache[cacheKey] = decoded
+                            }
+                        }
+                        if (passBitmapCache != null && cached != null) {
+                            passBitmapCache[key] = cached
+                        }
+                        cached
                     }
                 } else null
             }
-            if (assetBmp != null) {
-                try {
-                    paint.reset()
-                    paint.isAntiAlias = true
-                    paint.isFilterBitmap = true
-                    paint.alpha = (imgElem.opacity * 255f).roundToInt().coerceIn(0, 255)
-                    scratchRectF.set(imgElem.x, imgElem.y, imgElem.x + imgElem.width, imgElem.y + imgElem.height)
-                    canvas.save()
-                    if (imgElem.rotationDeg != 0f) {
-                        canvas.rotate(imgElem.rotationDeg, scratchRectF.centerX(), scratchRectF.centerY())
-                    }
-                    canvas.drawBitmap(assetBmp, null, scratchRectF, paint)
-                    canvas.restore()
-                } finally {
-                    if (imageLoader == null && passBitmapCache == null && !assetBmp.isRecycled) assetBmp.recycle()
+            if (assetBmp != null && !assetBmp.isRecycled) {
+                paint.reset()
+                paint.isAntiAlias = true
+                paint.isFilterBitmap = true
+                paint.alpha = (imgElem.opacity * 255f).roundToInt().coerceIn(0, 255)
+                scratchRectF.set(imgElem.x, imgElem.y, imgElem.x + imgElem.width, imgElem.y + imgElem.height)
+                canvas.save()
+                if (imgElem.rotationDeg != 0f) {
+                    canvas.rotate(imgElem.rotationDeg, scratchRectF.centerX(), scratchRectF.centerY())
                 }
+                canvas.drawBitmap(assetBmp, null, scratchRectF, paint)
+                canvas.restore()
             }
         }
 

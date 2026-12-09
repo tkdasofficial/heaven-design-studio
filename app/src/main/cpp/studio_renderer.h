@@ -194,6 +194,8 @@ private:
     bool framePending_ = false;
     RenderFramePacket latestFrame_;
     bool hasLatestFrame_ = false;
+    RenderFramePacket activeFrame_;
+    bool hasActiveFrame_ = false;
 
     std::deque<PendingMeshData> pendingMeshes_;
     std::unordered_set<std::string> knownMeshSigs_;
@@ -294,6 +296,10 @@ private:
     MeshGpuCache meshCache_;
     std::unordered_map<int32_t, GLuint> gpuTextures_;
     GLuint instanceVbo_ = 0;
+    size_t instanceVboCapacityFloats_ = 0;
+    const float* lastInstanceDataPtr_ = nullptr;
+    int32_t lastInstanceCount_ = 0;
+    GLint cachedMaxSamples_ = 0;
 
     // Offscreen MSAA + Resolve FBO
     GLuint msaaFbo_ = 0;

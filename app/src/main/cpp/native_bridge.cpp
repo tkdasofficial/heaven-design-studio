@@ -101,14 +101,17 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeFindMissingMe
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
-    jobjectArray signatures
+    jobjectArray signatures,
+    jint signatureCount
 ) {
     auto* renderer = fromHandle(handle);
-    jsize count = signatures ? env->GetArrayLength(signatures) : 0;
+    jsize arrLen = signatures ? env->GetArrayLength(signatures) : 0;
+    jsize count = (signatureCount >= 0 && signatureCount < arrLen) ? signatureCount : arrLen;
     jbooleanArray result = env->NewBooleanArray(count);
     if (!renderer || count <= 0) return result;
 
-    std::vector<std::string> sigVec;
+    thread_local std::vector<std::string> sigVec;
+    sigVec.clear();
     sigVec.reserve(static_cast<size_t>(count));
     for (jsize i = 0; i < count; ++i) {
         auto jstr = static_cast<jstring>(env->GetObjectArrayElement(signatures, i));
@@ -117,7 +120,8 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeFindMissingMe
     }
 
     std::vector<bool> missing = renderer->findMissingMeshes(sigVec);
-    std::vector<jboolean> jbools(static_cast<size_t>(count), JNI_FALSE);
+    thread_local std::vector<jboolean> jbools;
+    jbools.assign(static_cast<size_t>(count), JNI_FALSE);
     for (jsize i = 0; i < count; ++i) {
         jbools[static_cast<size_t>(i)] = missing[static_cast<size_t>(i)] ? JNI_TRUE : JNI_FALSE;
     }
@@ -165,7 +169,8 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
     if (vertexColors) {
         jsize cLen = env->GetArrayLength(vertexColors);
         if (cLen >= vCount * 3) {
-            std::vector<float> vcTmp(static_cast<size_t>(vCount) * 3);
+            thread_local std::vector<float> vcTmp;
+            vcTmp.resize(static_cast<size_t>(vCount) * 3);
             env->GetFloatArrayRegion(vertexColors, 0, vCount * 3, vcTmp.data());
             for (jsize i = 0; i < vCount; ++i) {
                 size_t s = static_cast<size_t>(i) * 3;
@@ -227,7 +232,8 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadTexture
     jsize totalPx = width * height;
     if (env->GetArrayLength(argbPixels) < totalPx) return;
 
-    std::vector<jint> tmp(static_cast<size_t>(totalPx));
+    thread_local std::vector<jint> tmp;
+    tmp.resize(static_cast<size_t>(totalPx));
     env->GetIntArrayRegion(argbPixels, 0, totalPx, tmp.data());
 
     heaven::PendingTextureData tex;
@@ -288,6 +294,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
     jfloat gizmoScale,
     jint meshCacheLimit,
     jobjectArray batchMeshSigs,
+    jint batchCountArg,
     jintArray batchIntParams,
     jint batchIntStride,
     jfloatArray batchFloatParams,
@@ -343,10 +350,13 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
         env->GetFloatArrayRegion(instanceMatrices, 0, instanceMatricesFloatCount, packet.instanceMatrices.data());
     }
 
-    jsize batchCount = batchMeshSigs ? env->GetArrayLength(batchMeshSigs) : 0;
+    jsize sigArrLen = batchMeshSigs ? env->GetArrayLength(batchMeshSigs) : 0;
+    jsize batchCount = (batchCountArg >= 0 && batchCountArg < sigArrLen) ? batchCountArg : sigArrLen;
     if (batchCount > 0 && batchIntParams && batchFloatParams && batchIntStride >= 3 && batchFloatStride >= 15) {
-        std::vector<jint> intBuf(static_cast<size_t>(batchCount) * batchIntStride);
-        std::vector<jfloat> floatBuf(static_cast<size_t>(batchCount) * batchFloatStride);
+        thread_local std::vector<jint> intBuf;
+        thread_local std::vector<jfloat> floatBuf;
+        intBuf.resize(static_cast<size_t>(batchCount) * batchIntStride);
+        floatBuf.resize(static_cast<size_t>(batchCount) * batchFloatStride);
         env->GetIntArrayRegion(batchIntParams, 0, batchCount * batchIntStride, intBuf.data());
         env->GetFloatArrayRegion(batchFloatParams, 0, batchCount * batchFloatStride, floatBuf.data());
 

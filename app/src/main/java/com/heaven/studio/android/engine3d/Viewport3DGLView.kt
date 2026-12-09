@@ -329,7 +329,6 @@ private fun ViewportEditAndOverlayCanvas(
     sculptCursorPos: Offset?,
     modifier: Modifier = Modifier
 ) {
-    val liveCam = liveCameraFlow?.collectAsState()?.value ?: renderState.scene.camera
     val armatures = remember(renderState.scene.objects) {
         renderState.scene.objects.filter { it.kind == ObjectKind3D.ARMATURE && it.isVisible && it.armatureData != null }
     }
@@ -338,8 +337,6 @@ private fun ViewportEditAndOverlayCanvas(
             renderState.activeMode == Mode3D.RIGGING ||
             armatures.any { it.id in renderState.selectedObjectIds || it.armatureData?.xRayBones == true }
         )
-    val sc = LocalStudioColors.current
-    val primarySelectedId = renderState.primarySelectedObjectId ?: renderState.selectedObjectIds.firstOrNull()
     val showObjectBrackets = renderState.activeMode == Mode3D.OBJECT && renderState.selectedObjectIds.isNotEmpty()
     val showEditOverlay = (renderState.activeMode == Mode3D.EDIT || renderState.activeMode == Mode3D.UV_EDIT) &&
         (renderState.selectedVertices.isNotEmpty() || renderState.selectedEdges.isNotEmpty() || renderState.selectedFaces.isNotEmpty() ||
@@ -353,6 +350,58 @@ private fun ViewportEditAndOverlayCanvas(
 
     if (!needsOverlay) return
 
+    ViewportEditAndOverlayCanvasContent(
+        renderState = renderState,
+        liveCameraFlow = liveCameraFlow,
+        armatures = armatures,
+        showArmatureOverlay = showArmatureOverlay,
+        showObjectBrackets = showObjectBrackets,
+        showEditOverlay = showEditOverlay,
+        activeUvSeamObj = activeUvSeamObj,
+        boxDragStart = boxDragStart,
+        boxDragEnd = boxDragEnd,
+        sculptCursorPos = sculptCursorPos,
+        modifier = modifier
+    )
+}
+
+private inline fun projectPointXY(
+    px: Float,
+    py: Float,
+    pz: Float,
+    mvp: FloatArray,
+    viewW: Float,
+    viewH: Float,
+    outXY: FloatArray
+): Boolean {
+    val clipX = mvp[0] * px + mvp[4] * py + mvp[8] * pz + mvp[12]
+    val clipY = mvp[1] * px + mvp[5] * py + mvp[9] * pz + mvp[13]
+    val clipW = mvp[3] * px + mvp[7] * py + mvp[11] * pz + mvp[15]
+    if (clipW <= 1e-4f) return false
+    val invW = 1f / clipW
+    outXY[0] = (clipX * invW * 0.5f + 0.5f) * viewW
+    outXY[1] = (1f - (clipY * invW * 0.5f + 0.5f)) * viewH
+    return true
+}
+
+@Composable
+private fun ViewportEditAndOverlayCanvasContent(
+    renderState: Viewport3DRenderState,
+    liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>?,
+    armatures: List<SceneObject3D>,
+    showArmatureOverlay: Boolean,
+    showObjectBrackets: Boolean,
+    showEditOverlay: Boolean,
+    activeUvSeamObj: SceneObject3D?,
+    boxDragStart: Offset?,
+    boxDragEnd: Offset?,
+    sculptCursorPos: Offset?,
+    modifier: Modifier = Modifier
+) {
+    // Hold State without reading .value in composition so Canvas DrawScope reads camera without recomposing
+    val liveCamState = liveCameraFlow?.collectAsState()
+    val sc = LocalStudioColors.current
+    val primarySelectedId = renderState.primarySelectedObjectId ?: renderState.selectedObjectIds.firstOrNull()
     val textMeasurer = rememberTextMeasurer()
     val worldMap = remember(renderState.scene.objects, renderState.rigPoseRevision) {
         HierarchyTransformResolver.resolveAll(renderState.scene.objects)
@@ -362,7 +411,7 @@ private fun ViewportEditAndOverlayCanvas(
             ?: renderState.scene.objects.firstOrNull { it.id in renderState.selectedObjectIds }
             ?: activeUvSeamObj
     }
-    val activeEditableMesh = remember(activeObj, renderState.uvRevision, renderState.renderTick) {
+    val activeEditableMesh = remember(activeObj, renderState.uvRevision) {
         activeObj?.let { EditableMesh.fromSceneObject(it) }
     }
     val armDataMap = remember(armatures) {
@@ -375,6 +424,8 @@ private fun ViewportEditAndOverlayCanvas(
     val scratchVpM = remember { FloatArray(16) }
     val scratchModelM = remember { FloatArray(16) }
     val scratchMvpM = remember { FloatArray(16) }
+    val scratchProjA = remember { FloatArray(2) }
+    val scratchProjB = remember { FloatArray(2) }
     val boneHighlightStyle = remember(sc) {
         StudioMonoTextStyle.copy(fontWeight = FontWeight.Bold, color = sc.selectionPrimary)
     }
@@ -393,6 +444,7 @@ private fun ViewportEditAndOverlayCanvas(
     }
 
     Canvas(modifier = modifier) {
+        val liveCam = liveCamState?.value ?: renderState.scene.camera
         val w = size.width
         val h = size.height
         val aspect = (w / h.coerceAtLeast(1f)).coerceAtLeast(0.1f)
@@ -502,13 +554,12 @@ private fun ViewportEditAndOverlayCanvas(
                 for (sxSign in -1..1 step 2) {
                     for (sySign in -1..1 step 2) {
                         for (szSign in -1..1 step 2) {
-                            val pt = Math3D.projectPoint(Vec3(hx * sxSign, hy * sySign, hz * szSign), scratchMvpM, w, h)
-                            if (pt != null) {
+                            if (projectPointXY(hx * sxSign, hy * sySign, hz * szSign, scratchMvpM, w, h, scratchProjA)) {
                                 projCount++
-                                if (pt.first < minX) minX = pt.first
-                                if (pt.second < minY) minY = pt.second
-                                if (pt.first > maxX) maxX = pt.first
-                                if (pt.second > maxY) maxY = pt.second
+                                if (scratchProjA[0] < minX) minX = scratchProjA[0]
+                                if (scratchProjA[1] < minY) minY = scratchProjA[1]
+                                if (scratchProjA[0] > maxX) maxX = scratchProjA[0]
+                                if (scratchProjA[1] > maxY) maxY = scratchProjA[1]
                             }
                         }
                     }
@@ -533,9 +584,9 @@ private fun ViewportEditAndOverlayCanvas(
                         accentWidth = strokeW
                     )
                     if (isPrimary) {
-                        Math3D.projectPoint(Vec3(0f, 0f, 0f), scratchMvpM, w, h)?.let { pivotScr ->
-                            if (pivotScr.first in 0f..w && pivotScr.second in 0f..h) {
-                                val pOff = Offset(pivotScr.first, pivotScr.second)
+                        if (projectPointXY(0f, 0f, 0f, scratchMvpM, w, h, scratchProjA)) {
+                            if (scratchProjA[0] in 0f..w && scratchProjA[1] in 0f..h) {
+                                val pOff = Offset(scratchProjA[0], scratchProjA[1])
                                 drawCircle(sc.selectionContrast.copy(alpha = 0.85f), radius = 5.2f, center = pOff)
                                 drawCircle(accent, radius = 3.2f, center = pOff)
                             }
@@ -567,11 +618,12 @@ private fun ViewportEditAndOverlayCanvas(
                     val ek = seams[si]
                     val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
                     if (a in editable.vertices.indices && b in editable.vertices.indices) {
-                        val pa = Math3D.projectPoint(editable.vertices[a], scratchMvpM, w, h)
-                        val pb = Math3D.projectPoint(editable.vertices[b], scratchMvpM, w, h)
-                        if (pa != null && pb != null) {
-                            val pStart = Offset(pa.first, pa.second)
-                            val pEnd = Offset(pb.first, pb.second)
+                        val va = editable.vertices[a]; val vb = editable.vertices[b]
+                        if (projectPointXY(va.x, va.y, va.z, scratchMvpM, w, h, scratchProjA) &&
+                            projectPointXY(vb.x, vb.y, vb.z, scratchMvpM, w, h, scratchProjB)
+                        ) {
+                            val pStart = Offset(scratchProjA[0], scratchProjA[1])
+                            val pEnd = Offset(scratchProjB[0], scratchProjB[1])
                             drawLine(sc.selectionContrast.copy(alpha = 0.65f), pStart, pEnd, 5.2f)
                             drawLine(sc.danger, pStart, pEnd, 3.2f)
                         }
@@ -581,11 +633,12 @@ private fun ViewportEditAndOverlayCanvas(
             for (ek in renderState.selectedEdges) {
                 val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
                 if (a in editable.vertices.indices && b in editable.vertices.indices) {
-                    val pa = Math3D.projectPoint(editable.vertices[a], scratchMvpM, w, h)
-                    val pb = Math3D.projectPoint(editable.vertices[b], scratchMvpM, w, h)
-                    if (pa != null && pb != null) {
-                        val pStart = Offset(pa.first, pa.second)
-                        val pEnd = Offset(pb.first, pb.second)
+                    val va = editable.vertices[a]; val vb = editable.vertices[b]
+                    if (projectPointXY(va.x, va.y, va.z, scratchMvpM, w, h, scratchProjA) &&
+                        projectPointXY(vb.x, vb.y, vb.z, scratchMvpM, w, h, scratchProjB)
+                    ) {
+                        val pStart = Offset(scratchProjA[0], scratchProjA[1])
+                        val pEnd = Offset(scratchProjB[0], scratchProjB[1])
                         drawLine(sc.selectionContrast.copy(alpha = 0.78f), pStart, pEnd, 6.2f, cap = StrokeCap.Round)
                         drawLine(sc.selectionPrimary, pStart, pEnd, 3.8f, cap = StrokeCap.Round)
                     }
@@ -593,9 +646,9 @@ private fun ViewportEditAndOverlayCanvas(
             }
             for (fi in renderState.selectedFaces) {
                 if (fi in editable.faces.indices) {
-                    val pc = Math3D.projectPoint(editable.faceCentroid(fi), scratchMvpM, w, h)
-                    if (pc != null) {
-                        val c = Offset(pc.first, pc.second)
+                    val fc = editable.faceCentroid(fi)
+                    if (projectPointXY(fc.x, fc.y, fc.z, scratchMvpM, w, h, scratchProjA)) {
+                        val c = Offset(scratchProjA[0], scratchProjA[1])
                         drawCircle(sc.selectionContrast.copy(alpha = 0.85f), radius = 8.0f, center = c)
                         drawCircle(sc.selectionPrimary, radius = 5.6f, center = c)
                         drawCircle(Color.White, radius = 2.0f, center = c)
@@ -604,9 +657,9 @@ private fun ViewportEditAndOverlayCanvas(
             }
             for (vi in renderState.selectedVertices) {
                 if (vi in editable.vertices.indices) {
-                    val pv = Math3D.projectPoint(editable.vertices[vi], scratchMvpM, w, h)
-                    if (pv != null) {
-                        val c = Offset(pv.first, pv.second)
+                    val vv = editable.vertices[vi]
+                    if (projectPointXY(vv.x, vv.y, vv.z, scratchMvpM, w, h, scratchProjA)) {
+                        val c = Offset(scratchProjA[0], scratchProjA[1])
                         drawCircle(sc.selectionContrast.copy(alpha = 0.88f), radius = 8.2f, center = c)
                         drawCircle(sc.selectionPrimary, radius = 5.8f, center = c)
                         drawCircle(Color.White, radius = 2.4f, center = c)
@@ -616,10 +669,9 @@ private fun ViewportEditAndOverlayCanvas(
             val cData = activeObj.curveData
             if (activeObj.kind == ObjectKind3D.CURVE && cData != null) {
                 cData.points.forEachIndexed { idx, cp ->
-                    val pScreen = Math3D.projectPoint(Vec3(cp.x, cp.y, cp.z), scratchMvpM, w, h)
-                    if (pScreen != null) {
+                    if (projectPointXY(cp.x, cp.y, cp.z, scratchMvpM, w, h, scratchProjA)) {
                         val isActivePt = idx == renderState.selectedCurvePointIndex
-                        val center = Offset(pScreen.first, pScreen.second)
+                        val center = Offset(scratchProjA[0], scratchProjA[1])
                         drawCircle(
                             color = sc.selectionContrast.copy(alpha = 0.88f),
                             radius = if (isActivePt) 10.5f else 8.0f,
@@ -1033,24 +1085,30 @@ private fun Fallback3DViewportCanvas(
     val sc = LocalStudioColors.current
     val primarySelectedId = renderState.primarySelectedObjectId ?: renderState.selectedObjectIds.firstOrNull()
     val engine = remember { LargeWorldEngine() }
-    val liveCam = liveCameraFlow?.collectAsState()?.value ?: renderState.scene.camera
-    val baseScene = remember(renderState.scene, liveCam, renderState.isolatedObjectIds) {
-        val camPatched = if (renderState.scene.camera == liveCam) renderState.scene else renderState.scene.copy(camera = liveCam)
+    val liveCamState = liveCameraFlow?.collectAsState()
+    val isolatedScene = remember(renderState.scene, renderState.isolatedObjectIds) {
         if (renderState.isolatedObjectIds.isNotEmpty()) {
-            camPatched.copy(objects = camPatched.objects.filter { it.id in renderState.isolatedObjectIds })
-        } else camPatched
+            renderState.scene.copy(objects = renderState.scene.objects.filter { it.id in renderState.isolatedObjectIds })
+        } else renderState.scene
     }
     var lastNonce by remember { mutableStateOf(0L) }
     LaunchedEffect(renderState.manualOriginRebaseNonce) {
         if (renderState.manualOriginRebaseNonce != lastNonce) {
             lastNonce = renderState.manualOriginRebaseNonce
-            engine.manualRebase(Vec3d(liveCam.targetX, liveCam.targetY, liveCam.targetZ))
+            val cam = liveCameraFlow?.value ?: renderState.scene.camera
+            engine.manualRebase(Vec3d(cam.targetX, cam.targetY, cam.targetZ))
         }
     }
+    val scratchMvp = remember { FloatArray(16) }
+    val scratchXY1 = remember { FloatArray(2) }
+    val scratchXY2 = remember { FloatArray(2) }
+    var lastTelemetry by remember { mutableStateOf<WorldRenderTelemetry?>(null) }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        val liveCam = liveCamState?.value ?: isolatedScene.camera
+        val baseScene = if (isolatedScene.camera == liveCam) isolatedScene else isolatedScene.copy(camera = liveCam)
         val bg = Color(baseScene.environment.backgroundArgb)
         drawRect(color = bg)
 
@@ -1061,7 +1119,10 @@ private fun Fallback3DViewportCanvas(
             aspect = aspect,
             adaptive = renderState.adaptiveConfig
         )
-        onTelemetryUpdate(plan.telemetry)
+        if (plan.telemetry != lastTelemetry) {
+            lastTelemetry = plan.telemetry
+            onTelemetryUpdate(plan.telemetry)
+        }
 
         val vp = plan.vpMatrix
         val origin = plan.originState.origin
@@ -1104,12 +1165,13 @@ private fun Fallback3DViewportCanvas(
             if (pz1 != null && pz2 != null) drawLine(Color(0xFF3B82F6).copy(alpha = 0.7f), Offset(pz1.first, pz1.second), Offset(pz2.first, pz2.second), 2f)
         }
 
-        val mvpScratch = FloatArray(16)
         val lookup: (String) -> SceneObject3D? = { tid -> renderState.scene.objects.firstOrNull { it.id == tid } }
         for (batch in plan.batches) {
             val mesh = PrimitiveMeshGenerator.generateForObject(batch.prototypeObj, renderState.maxSegmentsCap, batch.lodTier, sceneLookup = lookup)
+            val verts = mesh.vertices
+            val wire = mesh.wireIndices
             for (inst in batch.instances) {
-                Math3D.multiplyInto(mvpScratch, vp, inst.modelMatrix)
+                Math3D.multiplyInto(scratchMvp, vp, inst.modelMatrix)
                 val isPrimary = inst.isSelected && inst.objectId == primarySelectedId
                 val strokeColor = when {
                     isPrimary -> sc.selectionPrimary
@@ -1122,14 +1184,14 @@ private fun Fallback3DViewportCanvas(
                     else -> 1.2f
                 }
                 var i = 0
-                while (i + 1 < mesh.wireIndices.size) {
-                    val ia = mesh.wireIndices[i].toInt() * 3
-                    val ib = mesh.wireIndices[i + 1].toInt() * 3
-                    if (ia + 2 < mesh.vertices.size && ib + 2 < mesh.vertices.size) {
-                        val pa = Math3D.projectPoint(Vec3(mesh.vertices[ia], mesh.vertices[ia + 1], mesh.vertices[ia + 2]), mvpScratch, w, h)
-                        val pb = Math3D.projectPoint(Vec3(mesh.vertices[ib], mesh.vertices[ib + 1], mesh.vertices[ib + 2]), mvpScratch, w, h)
-                        if (pa != null && pb != null) {
-                            drawLine(strokeColor, Offset(pa.first, pa.second), Offset(pb.first, pb.second), strokeWidth)
+                while (i + 1 < wire.size) {
+                    val ia = wire[i].toInt() * 3
+                    val ib = wire[i + 1].toInt() * 3
+                    if (ia + 2 < verts.size && ib + 2 < verts.size) {
+                        if (projectPointXY(verts[ia], verts[ia + 1], verts[ia + 2], scratchMvp, w, h, scratchXY1) &&
+                            projectPointXY(verts[ib], verts[ib + 1], verts[ib + 2], scratchMvp, w, h, scratchXY2)
+                        ) {
+                            drawLine(strokeColor, Offset(scratchXY1[0], scratchXY1[1]), Offset(scratchXY2[0], scratchXY2[1]), strokeWidth)
                         }
                     }
                     i += 2

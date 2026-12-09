@@ -29,17 +29,31 @@ object AnimationEvaluator {
         previousFrame: Float? = null,
         syncPoseRegistry: Boolean = true
     ): AnimationEvaluationResult {
+        val hasClipWork = clip != null && (
+            clip.tracks.isNotEmpty() ||
+                clip.layers.isNotEmpty() ||
+                clip.visemeTracks.isNotEmpty() ||
+                clip.events.isNotEmpty() ||
+                clip.rootMotionSettings.enabled
+            )
+        if (!hasClipWork && legacyKeyframes.isEmpty() && drivers.isEmpty()) {
+            if (syncPoseRegistry) {
+                RigRenderPoseRegistry.syncScene(objects)
+            }
+            return AnimationEvaluationResult(objects = objects, materials = materials)
+        }
+
         var workingObjs = objects
         var workingMats = materials
-        val eventsOut = ArrayList<AnimationEvent>()
+        var eventsOut: ArrayList<AnimationEvent>? = null
         var rootDisp = Triple(0.0, 0.0, 0.0)
 
         // 1. Legacy simple Keyframe3D support when clip tracks don't cover an object
-        val trackedObjectTargets = clip?.tracks
-            ?.filter { it.targetKind == AnimationTargetKind.OBJECT }
-            ?.map { it.targetObjectId }?.toSet().orEmpty()
-
         if (legacyKeyframes.isNotEmpty()) {
+            val trackedObjectTargets = clip?.tracks
+                ?.filter { it.targetKind == AnimationTargetKind.OBJECT }
+                ?.mapTo(HashSet()) { it.targetObjectId }
+                ?: emptySet()
             val byObj = legacyKeyframes.groupBy { it.objectId }
             workingObjs = workingObjs.map { obj ->
                 if (obj.id in trackedObjectTargets) obj
@@ -52,39 +66,53 @@ object AnimationEvaluator {
         }
 
         // 2. Evaluate base clip tracks
-        val driverOverrides = HashMap<String, Float>()
+        var driverOverrides: HashMap<String, Float>? = null
+        fun ensureDriverOverrides(): MutableMap<String, Float> {
+            return driverOverrides ?: HashMap<String, Float>().also { driverOverrides = it }
+        }
         if (clip != null) {
-            val baseResult = applyTrackSet(
-                tracks = clip.tracks,
-                objects = workingObjs,
-                materials = workingMats,
-                frame = frame,
-                blendMode = AnimationBlendMode.OVERRIDE,
-                layerWeight = 1.0f,
-                boneMask = null,
-                driverOverridesOut = driverOverrides
-            )
-            workingObjs = baseResult.first
-            workingMats = baseResult.second
-
-            // 3. Evaluate stacked layers (respecting solo / mute / weight / OVERRIDE vs ADDITIVE / bone masks)
-            val anySolo = clip.layers.any { it.solo }
-            for (layer in clip.layers) {
-                if (layer.tracks.isEmpty()) continue
-                if (layer.muted || (anySolo && !layer.solo)) continue
-                if (layer.weight <= 1e-4f) continue
-                val res = applyTrackSet(
-                    tracks = layer.tracks,
+            if (clip.tracks.isNotEmpty()) {
+                val baseResult = applyTrackSet(
+                    tracks = clip.tracks,
                     objects = workingObjs,
                     materials = workingMats,
                     frame = frame,
-                    blendMode = layer.blendMode,
-                    layerWeight = layer.weight.coerceIn(0f, 1f),
-                    boneMask = layer.boneMask,
-                    driverOverridesOut = driverOverrides
+                    blendMode = AnimationBlendMode.OVERRIDE,
+                    layerWeight = 1.0f,
+                    boneMask = null,
+                    driverOverridesOut = ::ensureDriverOverrides
                 )
-                workingObjs = res.first
-                workingMats = res.second
+                workingObjs = baseResult.first
+                workingMats = baseResult.second
+            }
+
+            // 3. Evaluate stacked layers (respecting solo / mute / weight / OVERRIDE vs ADDITIVE / bone masks)
+            if (clip.layers.isNotEmpty()) {
+                var anySolo = false
+                for (i in clip.layers.indices) {
+                    if (clip.layers[i].solo) {
+                        anySolo = true
+                        break
+                    }
+                }
+                for (i in clip.layers.indices) {
+                    val layer = clip.layers[i]
+                    if (layer.tracks.isEmpty()) continue
+                    if (layer.muted || (anySolo && !layer.solo)) continue
+                    if (layer.weight <= 1e-4f) continue
+                    val res = applyTrackSet(
+                        tracks = layer.tracks,
+                        objects = workingObjs,
+                        materials = workingMats,
+                        frame = frame,
+                        blendMode = layer.blendMode,
+                        layerWeight = layer.weight.coerceIn(0f, 1f),
+                        boneMask = layer.boneMask,
+                        driverOverridesOut = ::ensureDriverOverrides
+                    )
+                    workingObjs = res.first
+                    workingMats = res.second
+                }
             }
 
             // 4. Lip-sync Viseme tracks
@@ -100,13 +128,18 @@ object AnimationEvaluator {
             }
 
             // 6. Animation Events in window
-            clip.events.forEach { ev ->
-                val hit = if (previousFrame != null && previousFrame <= frame) {
-                    ev.frame > previousFrame && ev.frame <= frame
-                } else {
-                    abs(ev.frame - frame) < 0.5f
+            if (clip.events.isNotEmpty()) {
+                for (i in clip.events.indices) {
+                    val ev = clip.events[i]
+                    val hit = if (previousFrame != null && previousFrame <= frame) {
+                        ev.frame > previousFrame && ev.frame <= frame
+                    } else {
+                        abs(ev.frame - frame) < 0.5f
+                    }
+                    if (hit) {
+                        (eventsOut ?: ArrayList<AnimationEvent>().also { eventsOut = it }).add(ev)
+                    }
                 }
-                if (hit) eventsOut += ev
             }
         }
 
@@ -120,7 +153,7 @@ object AnimationEvaluator {
                 frame = frame,
                 startFrame = startF,
                 fps = fps,
-                driverChannelOverrides = driverOverrides
+                driverChannelOverrides = driverOverrides ?: emptyMap()
             )
         }
 
@@ -131,7 +164,7 @@ object AnimationEvaluator {
         return AnimationEvaluationResult(
             objects = workingObjs,
             materials = workingMats,
-            triggeredEvents = eventsOut,
+            triggeredEvents = eventsOut ?: emptyList(),
             rootMotionDisplacement = rootDisp
         )
     }
@@ -144,13 +177,33 @@ object AnimationEvaluator {
         blendMode: AnimationBlendMode,
         layerWeight: Float,
         boneMask: BoneMask?,
-        driverOverridesOut: MutableMap<String, Float>
+        driverOverridesOut: () -> MutableMap<String, Float>
     ): Pair<List<SceneObject3D>, List<MaterialSlot3D>> {
         if (tracks.isEmpty()) return objects to materials
 
-        val objMap = objects.associateBy { it.id }.toMutableMap()
-        val matMap = materials.associateBy { it.id }.toMutableMap()
-        val anyChannelSolo = tracks.any { t -> t.channels.any { it.solo } }
+        var anyChannelSolo = false
+        var hasAnyActiveTrack = false
+        for (ti in tracks.indices) {
+            val t = tracks[ti]
+            if (t.muted) continue
+            if (t.quatRotationKeys.isNotEmpty()) hasAnyActiveTrack = true
+            val chs = t.channels
+            for (ci in chs.indices) {
+                val ch = chs[ci]
+                if (ch.solo) anyChannelSolo = true
+                if (!ch.muted) hasAnyActiveTrack = true
+            }
+        }
+        if (!hasAnyActiveTrack) return objects to materials
+
+        val objMap = HashMap<String, SceneObject3D>(objects.size * 2)
+        for (i in objects.indices) {
+            val o = objects[i]
+            objMap[o.id] = o
+        }
+        var matMap: HashMap<String, MaterialSlot3D>? = null
+        var objsDirty = false
+        var matsDirty = false
 
         fun combineF(baseVal: Float, trackVal: Float, additiveNeutral: Float = 0f): Float {
             return when (blendMode) {
@@ -166,12 +219,19 @@ object AnimationEvaluator {
             }
         }
 
-        for (track in tracks) {
+        for (ti in tracks.indices) {
+            val track = tracks[ti]
             if (track.muted) continue
-            val activeChannels = track.channels.filter { ch ->
-                !ch.muted && (!anyChannelSolo || ch.solo)
+            val chs = track.channels
+            var hasActiveCh = false
+            for (ci in chs.indices) {
+                val ch = chs[ci]
+                if (!ch.muted && (!anyChannelSolo || ch.solo)) {
+                    hasActiveCh = true
+                    break
+                }
             }
-            if (activeChannels.isEmpty() && track.quatRotationKeys.isEmpty()) continue
+            if (!hasActiveCh && track.quatRotationKeys.isEmpty()) continue
 
             when (track.targetKind) {
                 AnimationTargetKind.OBJECT,
@@ -197,7 +257,9 @@ object AnimationEvaluator {
                         }
                     }
 
-                    for (ch in activeChannels) {
+                    for (ci in chs.indices) {
+                        val ch = chs[ci]
+                        if (ch.muted || (anyChannelSolo && !ch.solo)) continue
                         val curDefault = currentObjPropValue(obj, ch.property)
                         val v = InterpolationEngine.evaluateChannel(ch, frame, curDefault)
                         when (ch.property) {
@@ -220,6 +282,7 @@ object AnimationEvaluator {
                         }
                     }
                     objMap[obj.id] = obj.copy(transform = tr, lightProps = lp, cameraProps = cp)
+                    objsDirty = true
                 }
 
                 AnimationTargetKind.BONE -> {
@@ -230,63 +293,76 @@ object AnimationEvaluator {
                         val allowed = PoseAndCharacterEngine.resolveBonesForMask(arm, boneMask)
                         if (boneId !in allowed) continue
                     }
-                    val updatedBones = arm.bones.map { b ->
-                        if (b.id != boneId) b
-                        else {
-                            var nb = b
-                            if (track.useQuaternionRotation && track.quatRotationKeys.isNotEmpty()) {
-                                val q = InterpolationEngine.evaluateQuaternionKeys(track.quatRotationKeys, frame)
-                                if (q != null) {
-                                    val baseQ = InterpolationEngine.eulerDegToQuat(nb.poseRotX, nb.poseRotY, nb.poseRotZ)
-                                    val finalQ = InterpolationEngine.slerpShortestPath(baseQ, q, layerWeight)
-                                    val (rx, ry, rz) = InterpolationEngine.quatToEulerDeg(finalQ)
-                                    nb = nb.copy(poseRotX = rx, poseRotY = ry, poseRotZ = rz)
-                                }
-                            }
-                            for (ch in activeChannels) {
-                                val defVal = currentBonePropValue(nb, ch.property)
-                                val v = InterpolationEngine.evaluateChannel(ch, frame, defVal)
-                                nb = when (ch.property) {
-                                    AnimationProperty.LOC_X -> nb.copy(poseLocX = combineF(nb.poseLocX, v))
-                                    AnimationProperty.LOC_Y -> nb.copy(poseLocY = combineF(nb.poseLocY, v))
-                                    AnimationProperty.LOC_Z -> nb.copy(poseLocZ = combineF(nb.poseLocZ, v))
-                                    AnimationProperty.ROT_X -> nb.copy(poseRotX = combineF(nb.poseRotX, v))
-                                    AnimationProperty.ROT_Y -> nb.copy(poseRotY = combineF(nb.poseRotY, v))
-                                    AnimationProperty.ROT_Z -> nb.copy(poseRotZ = combineF(nb.poseRotZ, v))
-                                    AnimationProperty.SCALE_X -> nb.copy(poseScaleX = combineF(nb.poseScaleX, v, 1f))
-                                    AnimationProperty.SCALE_Y -> nb.copy(poseScaleY = combineF(nb.poseScaleY, v, 1f))
-                                    AnimationProperty.SCALE_Z -> nb.copy(poseScaleZ = combineF(nb.poseScaleZ, v, 1f))
-                                    AnimationProperty.IK_FK_BLEND -> nb.copy(ikFkBlend = combineF(nb.ikFkBlend, v).coerceIn(0f, 1f))
-                                    else -> nb
-                                }
-                            }
-                            nb
+                    val targetIdx = arm.bones.indexOfFirst { it.id == boneId }
+                    if (targetIdx < 0) continue
+                    var nb = arm.bones[targetIdx]
+                    if (track.useQuaternionRotation && track.quatRotationKeys.isNotEmpty()) {
+                        val q = InterpolationEngine.evaluateQuaternionKeys(track.quatRotationKeys, frame)
+                        if (q != null) {
+                            val baseQ = InterpolationEngine.eulerDegToQuat(nb.poseRotX, nb.poseRotY, nb.poseRotZ)
+                            val finalQ = InterpolationEngine.slerpShortestPath(baseQ, q, layerWeight)
+                            val (rx, ry, rz) = InterpolationEngine.quatToEulerDeg(finalQ)
+                            nb = nb.copy(poseRotX = rx, poseRotY = ry, poseRotZ = rz)
                         }
                     }
+                    for (ci in chs.indices) {
+                        val ch = chs[ci]
+                        if (ch.muted || (anyChannelSolo && !ch.solo)) continue
+                        val defVal = currentBonePropValue(nb, ch.property)
+                        val v = InterpolationEngine.evaluateChannel(ch, frame, defVal)
+                        nb = when (ch.property) {
+                            AnimationProperty.LOC_X -> nb.copy(poseLocX = combineF(nb.poseLocX, v))
+                            AnimationProperty.LOC_Y -> nb.copy(poseLocY = combineF(nb.poseLocY, v))
+                            AnimationProperty.LOC_Z -> nb.copy(poseLocZ = combineF(nb.poseLocZ, v))
+                            AnimationProperty.ROT_X -> nb.copy(poseRotX = combineF(nb.poseRotX, v))
+                            AnimationProperty.ROT_Y -> nb.copy(poseRotY = combineF(nb.poseRotY, v))
+                            AnimationProperty.ROT_Z -> nb.copy(poseRotZ = combineF(nb.poseRotZ, v))
+                            AnimationProperty.SCALE_X -> nb.copy(poseScaleX = combineF(nb.poseScaleX, v, 1f))
+                            AnimationProperty.SCALE_Y -> nb.copy(poseScaleY = combineF(nb.poseScaleY, v, 1f))
+                            AnimationProperty.SCALE_Z -> nb.copy(poseScaleZ = combineF(nb.poseScaleZ, v, 1f))
+                            AnimationProperty.IK_FK_BLEND -> nb.copy(ikFkBlend = combineF(nb.ikFkBlend, v).coerceIn(0f, 1f))
+                            else -> nb
+                        }
+                    }
+                    val updatedBones = ArrayList<Bone3D>(arm.bones).apply { set(targetIdx, nb) }
                     objMap[armObj.id] = armObj.copy(armatureData = arm.copy(bones = updatedBones, isPoseTesting = true))
+                    objsDirty = true
                 }
 
                 AnimationTargetKind.SHAPE_KEY -> {
                     val meshObj = objMap[track.targetObjectId] ?: continue
                     if (meshObj.shapeKeys.isEmpty()) continue
                     val nextKeys = meshObj.shapeKeys.map { sk ->
-                        val ch = activeChannels.firstOrNull {
-                            it.property == AnimationProperty.SHAPE_KEY_WEIGHT &&
-                                (it.subTargetId == sk.id || it.subTargetId == sk.name)
+                        var matched: AnimationChannel? = null
+                        for (ci in chs.indices) {
+                            val c = chs[ci]
+                            if (!c.muted && (!anyChannelSolo || c.solo) &&
+                                c.property == AnimationProperty.SHAPE_KEY_WEIGHT &&
+                                (c.subTargetId == sk.id || c.subTargetId == sk.name)
+                            ) {
+                                matched = c
+                                break
+                            }
                         }
-                        if (ch == null) sk
+                        if (matched == null) sk
                         else {
-                            val v = InterpolationEngine.evaluateChannel(ch, frame, sk.weight)
+                            val v = InterpolationEngine.evaluateChannel(matched, frame, sk.weight)
                             sk.copy(weight = combineF(sk.weight, v).coerceIn(sk.minWeight, sk.maxWeight))
                         }
                     }
                     objMap[meshObj.id] = meshObj.copy(shapeKeys = nextKeys)
+                    objsDirty = true
                 }
 
                 AnimationTargetKind.MATERIAL -> {
-                    val mat = matMap[track.targetObjectId] ?: continue
+                    val mm = matMap ?: HashMap<String, MaterialSlot3D>(materials.size * 2).apply {
+                        for (i in materials.indices) put(materials[i].id, materials[i])
+                    }.also { matMap = it }
+                    val mat = mm[track.targetObjectId] ?: continue
                     var nextMat = mat
-                    for (ch in activeChannels) {
+                    for (ci in chs.indices) {
+                        val ch = chs[ci]
+                        if (ch.muted || (anyChannelSolo && !ch.solo)) continue
                         val v = InterpolationEngine.evaluateChannel(ch, frame, currentMatPropValue(nextMat, ch.property))
                         nextMat = when (ch.property) {
                             AnimationProperty.MATERIAL_METALLIC -> nextMat.copy(metallic = combineF(nextMat.metallic, v).coerceIn(0f, 1f))
@@ -296,20 +372,26 @@ object AnimationEvaluator {
                             else -> nextMat
                         }
                     }
-                    matMap[mat.id] = nextMat
+                    mm[mat.id] = nextMat
+                    matsDirty = true
                 }
 
                 AnimationTargetKind.MECHANICAL -> {
-                    for (ch in activeChannels) {
+                    val out = driverOverridesOut()
+                    for (ci in chs.indices) {
+                        val ch = chs[ci]
+                        if (ch.muted || (anyChannelSolo && !ch.solo)) continue
                         val key = ch.subTargetId ?: track.targetObjectId
                         val v = InterpolationEngine.evaluateChannel(ch, frame, 0f)
-                        driverOverridesOut[key] = v
+                        out[key] = v
                     }
                 }
             }
         }
 
-        return objects.map { objMap[it.id] ?: it } to materials.map { matMap[it.id] ?: it }
+        val outObjs = if (objsDirty) objects.map { objMap[it.id] ?: it } else objects
+        val outMats = if (matsDirty && matMap != null) materials.map { matMap!![it.id] ?: it } else materials
+        return outObjs to outMats
     }
 
     private fun applyVisemeTracks(

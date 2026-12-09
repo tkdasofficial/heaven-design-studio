@@ -782,12 +782,11 @@ void StudioRenderer::renderLoop() {
         int targetW = 1;
         int targetH = 1;
         bool shouldRender = false;
-        RenderFramePacket frameCopy;
 
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this]() {
-                return !running_ || surfaceChanged_ || (!paused_ && framePending_ && hasLatestFrame_ && activeWindow_ != nullptr);
+                return !running_ || surfaceChanged_ || (!paused_ && framePending_ && (hasLatestFrame_ || hasActiveFrame_) && activeWindow_ != nullptr);
             });
 
             if (!running_) {
@@ -808,9 +807,13 @@ void StudioRenderer::renderLoop() {
             targetW = pendingWidth_;
             targetH = pendingHeight_;
 
-            if (!needSurfaceClear && !paused_ && framePending_ && hasLatestFrame_ &&
+            if (!needSurfaceClear && !paused_ && framePending_ && (hasLatestFrame_ || hasActiveFrame_) &&
                 (activeWindow_ != nullptr || newWindow != nullptr)) {
-                frameCopy = latestFrame_;
+                if (hasLatestFrame_) {
+                    activeFrame_ = std::move(latestFrame_);
+                    hasLatestFrame_ = false;
+                    hasActiveFrame_ = true;
+                }
                 framePending_ = false;
                 shouldRender = true;
             }
@@ -862,14 +865,14 @@ void StudioRenderer::renderLoop() {
 
         auto t0 = std::chrono::steady_clock::now();
 
-        processPendingMeshes(8, frameCopy.meshCacheLimit);
+        processPendingMeshes(8, activeFrame_.meshCacheLimit);
         processPendingTextures(6);
 
         int drawW = std::max(1, targetW > 1 ? targetW : gl_.width());
         int drawH = std::max(1, targetH > 1 ? targetH : gl_.height());
-        ensureFramebuffers(drawW, drawH, frameCopy.resolutionScale, frameCopy.qualityTier);
+        ensureFramebuffers(drawW, drawH, activeFrame_.resolutionScale, activeFrame_.qualityTier);
 
-        renderFrameInternal(frameCopy);
+        renderFrameInternal(activeFrame_);
 
         if (gl_.swapBuffers()) {
             firstFramePresented_.store(true, std::memory_order_release);
@@ -887,6 +890,7 @@ void StudioRenderer::renderLoop() {
 bool StudioRenderer::ensureGlResources() {
     if (glResourcesReady_) return true;
 
+    glGetIntegerv(GL_MAX_SAMPLES, &cachedMaxSamples_);
     glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &maxVertTexUnits_);
     bool pbrCompiled = false;
     if (maxVertTexUnits_ > 0) {
@@ -983,7 +987,23 @@ bool StudioRenderer::ensureGlResources() {
     resolveTexelLoc_ = resolveShader_.uniformLocation("uTexelSize");
     resolveFxaaLoc_ = resolveShader_.uniformLocation("uEnableFxaa");
 
+    // Bind fixed sampler units once per program lifetime
+    pbrShader_.use();
+    if (pbrShadowMapLoc_ >= 0) glUniform1i(pbrShadowMapLoc_, 0);
+    if (pbrAlbedoTexLoc_ >= 0) glUniform1i(pbrAlbedoTexLoc_, 1);
+    if (pbrNormalTexLoc_ >= 0) glUniform1i(pbrNormalTexLoc_, 2);
+    if (pbrRoughTexLoc_ >= 0) glUniform1i(pbrRoughTexLoc_, 3);
+    if (pbrMetalTexLoc_ >= 0) glUniform1i(pbrMetalTexLoc_, 4);
+    if (pbrAoTexLoc_ >= 0) glUniform1i(pbrAoTexLoc_, 5);
+    if (pbrEmissiveTexLoc_ >= 0) glUniform1i(pbrEmissiveTexLoc_, 6);
+    if (pbrOpacityTexLoc_ >= 0) glUniform1i(pbrOpacityTexLoc_, 7);
+    if (pbrHeightTexLoc_ >= 0) glUniform1i(pbrHeightTexLoc_, 8);
+    if (pbrDispTexLoc_ >= 0) glUniform1i(pbrDispTexLoc_, 9);
+    if (pbrSpecularTexLoc_ >= 0) glUniform1i(pbrSpecularTexLoc_, 10);
+    if (pbrClearcoatTexLoc_ >= 0) glUniform1i(pbrClearcoatTexLoc_, 11);
+
     glGenBuffers(1, &instanceVbo_);
+    instanceVboCapacityFloats_ = 0;
 
     // Fullscreen quad VAO for resolve/FXAA
     const float quadVerts[] = {
@@ -1081,6 +1101,10 @@ void StudioRenderer::destroyGlResources() {
     gpuTextures_.clear();
 
     if (instanceVbo_) { glDeleteBuffers(1, &instanceVbo_); instanceVbo_ = 0; }
+    instanceVboCapacityFloats_ = 0;
+    lastInstanceDataPtr_ = nullptr;
+    lastInstanceCount_ = 0;
+    cachedMaxSamples_ = 0;
     if (quadVao_) { glDeleteVertexArrays(1, &quadVao_); quadVao_ = 0; }
     if (quadVbo_) { glDeleteBuffers(1, &quadVbo_); quadVbo_ = 0; }
 
@@ -1109,8 +1133,7 @@ void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, i
     int scaledW = std::max(1, static_cast<int>(std::round(width * clampedScale)));
     int scaledH = std::max(1, static_cast<int>(std::round(height * clampedScale)));
 
-    GLint maxSamples = 0;
-    glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+    GLint maxSamples = cachedMaxSamples_;
     int desiredSamples = (qualityTier == 2) ? 4 : (qualityTier == 1 ? 2 : 0);
     int targetSamples = (maxSamples >= 2 && desiredSamples >= 2) ? std::min(desiredSamples, maxSamples) : 0;
 
@@ -1351,11 +1374,14 @@ void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32
 
     auto bindSlot = [&](int unit, GLint hasLoc, GLint samplerLoc, int32_t key) {
         if (hasLoc < 0 || samplerLoc < 0) return;
-        auto it = (key > 0) ? gpuTextures_.find(key) : gpuTextures_.end();
+        if (key <= 0) {
+            glUniform1i(hasLoc, 0);
+            return;
+        }
+        auto it = gpuTextures_.find(key);
         if (it != gpuTextures_.end() && it->second != 0) {
             glActiveTexture(GL_TEXTURE0 + unit);
             glBindTexture(GL_TEXTURE_2D, it->second);
-            glUniform1i(samplerLoc, unit);
             glUniform1i(hasLoc, 1);
         } else {
             glUniform1i(hasLoc, 0);
@@ -1380,12 +1406,28 @@ void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32
 }
 
 void StudioRenderer::uploadInstanceMatrices(const float* data, int32_t instanceCount) {
+    if (!data || instanceCount <= 0) return;
+    if (data == lastInstanceDataPtr_ && instanceCount == lastInstanceCount_) return;
+    lastInstanceDataPtr_ = data;
+    lastInstanceCount_ = instanceCount;
+
+    const size_t neededFloats = static_cast<size_t>(instanceCount) * 16;
     glBindBuffer(GL_ARRAY_BUFFER, instanceVbo_);
-    glBufferData(
+    if (neededFloats > instanceVboCapacityFloats_) {
+        const size_t grown = std::max(neededFloats, instanceVboCapacityFloats_ * 2);
+        glBufferData(
+            GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(grown * sizeof(float)),
+            nullptr,
+            GL_STREAM_DRAW
+        );
+        instanceVboCapacityFloats_ = grown;
+    }
+    glBufferSubData(
         GL_ARRAY_BUFFER,
-        static_cast<GLsizeiptr>(instanceCount) * 16 * sizeof(float),
-        data,
-        GL_STREAM_DRAW
+        0,
+        static_cast<GLsizeiptr>(neededFloats * sizeof(float)),
+        data
     );
 }
 
@@ -1529,6 +1571,9 @@ void StudioRenderer::updateAxesGeometry(const RenderFramePacket& frame) {
 }
 
 void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
+    lastInstanceDataPtr_ = nullptr;
+    lastInstanceCount_ = 0;
+
     // 1. Determine shadow pass eligibility (RENDERED_PREVIEW or HIGH quality non-wireframe/xray)
     bool wantShadows = (frame.displayMode == 3) ||
         (frame.qualityTier == 2 && frame.displayMode != 0 && frame.displayMode != 4);
@@ -1539,6 +1584,9 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         ensureShadowMap(desiredShadowRes);
     }
     bool shadowsActive = wantShadows && shadowAvailable_;
+
+    int cullModeState = -1; // 0=disabled, 1=front, 2=back
+    GLuint lastBoundVao = 0;
 
     if (shadowsActive) {
         Vec3 keyDir = Vec3(frame.keyLightDir[0], frame.keyLightDir[1], frame.keyLightDir[2]).normalized();
@@ -1559,6 +1607,7 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
 
         glEnable(GL_CULL_FACE);
         glCullFace(GL_FRONT);
+        cullModeState = 1;
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(2.0f, 4.0f);
 
@@ -1571,14 +1620,21 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
             if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
             if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
 
-            if (batch.doubleSided) {
-                glDisable(GL_CULL_FACE);
-            } else {
-                glEnable(GL_CULL_FACE);
-                glCullFace(GL_FRONT);
+            int desiredCull = batch.doubleSided ? 0 : 1;
+            if (desiredCull != cullModeState) {
+                if (desiredCull == 0) {
+                    glDisable(GL_CULL_FACE);
+                } else {
+                    if (cullModeState == 0) glEnable(GL_CULL_FACE);
+                    glCullFace(GL_FRONT);
+                }
+                cullModeState = desiredCull;
             }
             uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-            glBindVertexArray(mesh->triVao);
+            if (lastBoundVao != mesh->triVao) {
+                glBindVertexArray(mesh->triVao);
+                lastBoundVao = mesh->triVao;
+            }
             GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
             if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
                 const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
@@ -1589,6 +1645,8 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         glDisable(GL_POLYGON_OFFSET_FILL);
         glCullFace(GL_BACK);
         glBindVertexArray(0);
+        lastBoundVao = 0;
+        cullModeState = -1;
     }
 
     // 2. Bind target scene framebuffer (MSAA FBO -> Resolve FBO -> Default Swapchain)
@@ -1629,7 +1687,6 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     if (shadowsActive) {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, shadowTex_);
-        glUniform1i(pbrShadowMapLoc_, 0);
         glUniform1i(pbrShadowsEnabledLoc_, 1);
         float texel = 1.0f / static_cast<float>(std::max(1, shadowSize_));
         glUniform2f(pbrShadowTexelLoc_, texel, texel);
@@ -1638,23 +1695,32 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     }
     glUniform1i(pbrPreviewChannelLoc_, frame.materialPreviewChannel);
 
+    cullModeState = -1;
+    lastBoundVao = 0;
     for (const auto& batch : frame.batches) {
         if (!batch.drawTriangles || batch.isTransparent || batch.instanceCount <= 0) continue;
         GpuMesh* mesh = meshCache_.find(batch.meshSignature);
         if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
         if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
 
-        if (batch.doubleSided) {
-            glDisable(GL_CULL_FACE);
-        } else {
-            glEnable(GL_CULL_FACE);
-            glCullFace(GL_BACK);
+        int desiredCull = batch.doubleSided ? 0 : 2;
+        if (desiredCull != cullModeState) {
+            if (desiredCull == 0) {
+                glDisable(GL_CULL_FACE);
+            } else {
+                if (cullModeState == 0 || cullModeState == -1) glEnable(GL_CULL_FACE);
+                glCullFace(GL_BACK);
+            }
+            cullModeState = desiredCull;
         }
 
         bindBatchPbrUniforms(batch, batch.doubleSided ? 1 : 0);
 
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-        glBindVertexArray(mesh->triVao);
+        if (lastBoundVao != mesh->triVao) {
+            glBindVertexArray(mesh->triVao);
+            lastBoundVao = mesh->triVao;
+        }
         GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
         if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
             const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
@@ -1662,7 +1728,8 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         }
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
-    glDisable(GL_CULL_FACE);
+    if (cullModeState != 0) glDisable(GL_CULL_FACE);
+    lastBoundVao = 0;
 
     // 4. Pass B: Dynamic Floor Grid & World Ground Axes (depth-tested, depth-write off, alpha blended)
     glEnable(GL_BLEND);

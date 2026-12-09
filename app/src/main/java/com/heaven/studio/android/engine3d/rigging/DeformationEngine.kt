@@ -26,31 +26,93 @@ object RigRenderPoseRegistry {
     var activeWeightBoneId: String? = null
         private set
 
+    private var lastArmatureEntries: List<Pair<SceneObject3D, ArmatureData>> = emptyList()
+
     fun syncScene(
         objects: List<SceneObject3D>,
         showWeightHeatmap: Boolean = this.showWeightHeatmap,
         activeWeightBoneId: String? = this.activeWeightBoneId
     ) {
-        val armatures = objects.filter { it.kind == ObjectKind3D.ARMATURE && it.armatureData != null }
-        val armMap = armatures.associate { it.id to it.armatureData!! }
-        val solved = LinkedHashMap<String, SolvedArmaturePose>(armatures.size)
-        val hashes = LinkedHashMap<String, Int>(armatures.size)
-        for (armObj in armatures) {
-            val data = armObj.armatureData ?: continue
+        if (objects === sceneObjectsSnapshot &&
+            showWeightHeatmap == this.showWeightHeatmap &&
+            activeWeightBoneId == this.activeWeightBoneId
+        ) {
+            return
+        }
+
+        var armCount = 0
+        for (i in objects.indices) {
+            val o = objects[i]
+            if (o.kind == ObjectKind3D.ARMATURE && o.armatureData != null) {
+                armCount++
+            }
+        }
+        if (armCount == 0) {
+            if (solvedPosesByArmatureId.isNotEmpty()) {
+                solvedPosesByArmatureId = emptyMap()
+                poseHashesByArmatureId = emptyMap()
+                lastArmatureEntries = emptyList()
+            }
+            sceneObjectsSnapshot = objects
+            this.showWeightHeatmap = showWeightHeatmap
+            this.activeWeightBoneId = activeWeightBoneId
+            return
+        }
+
+        // Fast check: if exact same armature objects/data/transforms exist, skip re-solving & re-hashing
+        if (armCount == lastArmatureEntries.size && solvedPosesByArmatureId.size == armCount) {
+            var idx = 0
+            var allSame = true
+            for (i in objects.indices) {
+                val o = objects[i]
+                val data = o.armatureData
+                if (o.kind == ObjectKind3D.ARMATURE && data != null) {
+                    val prev = lastArmatureEntries[idx++]
+                    if (prev.first.id != o.id || prev.second !== data || prev.first.transform != o.transform) {
+                        allSame = false
+                        break
+                    }
+                }
+            }
+            if (allSame) {
+                sceneObjectsSnapshot = objects
+                this.showWeightHeatmap = showWeightHeatmap
+                this.activeWeightBoneId = activeWeightBoneId
+                return
+            }
+        }
+
+        val armatures = ArrayList<Pair<SceneObject3D, ArmatureData>>(armCount)
+        val armMap = HashMap<String, ArmatureData>(armCount)
+        for (i in objects.indices) {
+            val o = objects[i]
+            val data = o.armatureData
+            if (o.kind == ObjectKind3D.ARMATURE && data != null) {
+                armatures.add(o to data)
+                armMap[o.id] = data
+            }
+        }
+
+        val solved = LinkedHashMap<String, SolvedArmaturePose>(armCount)
+        val hashes = LinkedHashMap<String, Int>(armCount)
+        for (i in armatures.indices) {
+            val armObj = armatures[i].first
+            val data = armatures[i].second
             solved[armObj.id] = BoneHierarchySolver.solveArmature(data, armMap, useRestPoseOnly = false)
             var h = armObj.transform.hashCode()
-            h = 31 * h + data.bones.fold(0) { acc, b ->
-                var bh = acc
-                bh = 31 * bh + b.headX.toBits() + b.headY.toBits() + b.headZ.toBits()
-                bh = 31 * bh + b.tailX.toBits() + b.tailY.toBits() + b.tailZ.toBits()
-                bh = 31 * bh + b.poseLocX.toBits() + b.poseLocY.toBits() + b.poseLocZ.toBits()
-                bh = 31 * bh + b.poseRotX.toBits() + b.poseRotY.toBits() + b.poseRotZ.toBits()
-                bh = 31 * bh + b.poseScaleX.toBits() + b.poseScaleY.toBits() + b.poseScaleZ.toBits()
-                bh = 31 * bh + b.ikFkBlend.toBits() + b.useIk.hashCode()
-                bh
+            val bones = data.bones
+            for (bi in bones.indices) {
+                val b = bones[bi]
+                h = 31 * h + b.headX.toBits() + b.headY.toBits() + b.headZ.toBits()
+                h = 31 * h + b.tailX.toBits() + b.tailY.toBits() + b.tailZ.toBits()
+                h = 31 * h + b.poseLocX.toBits() + b.poseLocY.toBits() + b.poseLocZ.toBits()
+                h = 31 * h + b.poseRotX.toBits() + b.poseRotY.toBits() + b.poseRotZ.toBits()
+                h = 31 * h + b.poseScaleX.toBits() + b.poseScaleY.toBits() + b.poseScaleZ.toBits()
+                h = 31 * h + b.ikFkBlend.toBits() + b.useIk.hashCode()
             }
             hashes[armObj.id] = h
         }
+        lastArmatureEntries = armatures
         sceneObjectsSnapshot = objects
         solvedPosesByArmatureId = solved
         poseHashesByArmatureId = hashes

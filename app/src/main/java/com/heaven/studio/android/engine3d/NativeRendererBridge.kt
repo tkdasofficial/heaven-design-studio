@@ -55,7 +55,7 @@ object NativeRendererBridge {
 
     external fun nativeSetPaused(handle: Long, paused: Boolean)
 
-    external fun nativeFindMissingMeshes(handle: Long, signatures: Array<String>): BooleanArray
+    external fun nativeFindMissingMeshes(handle: Long, signatures: Array<String>, signatureCount: Int): BooleanArray
 
     external fun nativeUploadMesh(
         handle: Long,
@@ -115,6 +115,7 @@ object NativeRendererBridge {
         gizmoScale: Float,
         meshCacheLimit: Int,
         batchMeshSigs: Array<String>,
+        batchCount: Int,
         batchIntParams: IntArray,
         batchIntStride: Int,
         batchFloatParams: FloatArray,

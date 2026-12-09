@@ -364,37 +364,42 @@ class LargeWorldEngine {
     private val vpMatScratch = FloatArray(16)
     private val frustumScratch = FrustumPlanesArray()
 
-    private data class Candidate(
-        val obj: SceneObject3D,
-        val instanceIdx: Int,
-        val worldX: Double,
-        val worldY: Double,
-        val worldZ: Double,
-        val worldTransform: HierarchyTransformResolver.WorldTransform,
-        val relX: Float,
-        val relY: Float,
-        val relZ: Float,
-        val radius: Float,
-        val camDist: Double,
-        val lod: LodTier,
-        val isSelected: Boolean
-    )
+    private class Candidate {
+        lateinit var obj: SceneObject3D
+        var instanceIdx: Int = 0
+        var worldX: Double = 0.0
+        var worldY: Double = 0.0
+        var worldZ: Double = 0.0
+        lateinit var worldTransform: HierarchyTransformResolver.WorldTransform
+        var relX: Float = 0f
+        var relY: Float = 0f
+        var relZ: Float = 0f
+        var radius: Float = 0f
+        var camDist: Double = 0.0
+        var lod: LodTier = LodTier.LOD0_HIGH
+        var isSelected: Boolean = false
+    }
 
-    private data class Occluder(
-        val dx: Float,
-        val dy: Float,
-        val dz: Float,
-        val dist: Double,
-        val halfSin: Double
-    )
+    private class Occluder {
+        var dx: Float = 0f
+        var dy: Float = 0f
+        var dz: Float = 0f
+        var dist: Double = 0.0
+        var halfSin: Double = 0.0
+    }
 
+    private val candidatePool = ArrayList<Candidate>(512)
+    private val occluderPool = Array(16) { Occluder() }
+    private var occluderCount = 0
+    private val candidateDistComparator = Comparator<Candidate> { a, b -> a.camDist.compareTo(b.camDist) }
     private val candidatesScratch = ArrayList<Candidate>(256)
     private val survivingScratch = ArrayList<Candidate>(256)
-    private val occludersScratch = ArrayList<Occluder>(16)
     private val loadedThisFrameScratch = HashSet<ChunkCoord>(64)
     private val visibleObjIdsScratch = HashSet<String>(128)
     private val batchMapScratch = LinkedHashMap<String, MutableList<InstanceTransformEntry>>(64)
     private val batchProtoScratch = HashMap<String, Pair<SceneObject3D, LodTier>>(64)
+    private val batchKeyCache = java.util.IdentityHashMap<SceneObject3D, Array<String?>>(256)
+    private var lastBatchKeySegmentsCap = -1
 
     fun currentOrigin(): WorldOriginState = originState
 
@@ -502,6 +507,7 @@ class LargeWorldEngine {
 
             // Chunk frustum reject when bucket sphere itself is outside frustum (when chunk size << maxRenderDistance)
             val entries = bucket.entries
+            var bucketLoadedThisFrame = false
             for (eIdx in entries.indices) {
                 val entry = entries[eIdx]
                 val obj = entry.obj
@@ -529,8 +535,11 @@ class LargeWorldEngine {
                     continue
                 }
 
-                loadedChunks[bucket.coord] = frameCounter
-                loadedThisFrameScratch.add(bucket.coord)
+                if (!bucketLoadedThisFrame) {
+                    bucketLoadedThisFrame = true
+                    loadedChunks[bucket.coord] = frameCounter
+                    loadedThisFrameScratch.add(bucket.coord)
+                }
 
                 val relX = (entry.worldX - origin.x).toFloat()
                 val relY = (entry.worldY - origin.y).toFloat()
@@ -544,23 +553,26 @@ class LargeWorldEngine {
                 }
 
                 val lod = selectLodTier(camDist, radiusD, obj.lodBias, adaptive, lw.lodEnabled)
-                candidatesScratch.add(
-                    Candidate(
-                        obj = obj,
-                        instanceIdx = entry.instanceIndex,
-                        worldX = entry.worldX,
-                        worldY = entry.worldY,
-                        worldZ = entry.worldZ,
-                        worldTransform = entry.worldTransform,
-                        relX = relX,
-                        relY = relY,
-                        relZ = relZ,
-                        radius = radiusF,
-                        camDist = camDist,
-                        lod = lod,
-                        isSelected = isSelected
-                    )
-                )
+                val poolIdx = candidatesScratch.size
+                val cand = if (poolIdx < candidatePool.size) {
+                    candidatePool[poolIdx]
+                } else {
+                    Candidate().also { candidatePool.add(it) }
+                }
+                cand.obj = obj
+                cand.instanceIdx = entry.instanceIndex
+                cand.worldX = entry.worldX
+                cand.worldY = entry.worldY
+                cand.worldZ = entry.worldZ
+                cand.worldTransform = entry.worldTransform
+                cand.relX = relX
+                cand.relY = relY
+                cand.relZ = relZ
+                cand.radius = radiusF
+                cand.camDist = camDist
+                cand.lod = lod
+                cand.isSelected = isSelected
+                candidatesScratch.add(cand)
             }
         }
 
@@ -572,9 +584,9 @@ class LargeWorldEngine {
 
         // Conservative front-to-back Occlusion Culling
         if (candidatesScratch.size > 1) {
-            candidatesScratch.sortBy { it.camDist }
+            candidatesScratch.sortWith(candidateDistComparator)
         }
-        occludersScratch.clear()
+        occluderCount = 0
         survivingScratch.clear()
 
         val doOcclusion = lw.occlusionCullingEnabled &&
@@ -593,10 +605,10 @@ class LargeWorldEngine {
             val dirY = toY * invLen
             val dirZ = toZ * invLen
 
-            if (doOcclusion && !c.isSelected && occludersScratch.isNotEmpty()) {
+            if (doOcclusion && !c.isSelected && occluderCount > 0) {
                 val cAngSin = (c.radius / cDist).coerceAtMost(0.95)
-                for (oIdx in occludersScratch.indices) {
-                    val occ = occludersScratch[oIdx]
+                for (oIdx in 0 until occluderCount) {
+                    val occ = occluderPool[oIdx]
                     if (cDist > occ.dist + c.radius) {
                         val dot = (dirX * occ.dx + dirY * occ.dy + dirZ * occ.dz).toDouble().coerceIn(-1.0, 1.0)
                         if (dot > 0.0) {
@@ -615,14 +627,19 @@ class LargeWorldEngine {
             }
             survivingScratch.add(c)
             if (doOcclusion &&
-                occludersScratch.size < 16 &&
+                occluderCount < 16 &&
                 c.obj.kind == ObjectKind3D.MESH &&
                 c.obj.primitiveType != PrimitiveType.CIRCLE &&
                 c.obj.primitiveType != PrimitiveType.PLANE
             ) {
                 val ang = c.radius / c.camDist.coerceAtLeast(0.1)
                 if (ang > 0.08) {
-                    occludersScratch.add(Occluder(dirX, dirY, dirZ, c.camDist, ang.coerceAtMost(0.9)))
+                    val occ = occluderPool[occluderCount++]
+                    occ.dx = dirX
+                    occ.dy = dirY
+                    occ.dz = dirZ
+                    occ.dist = c.camDist
+                    occ.halfSin = ang.coerceAtMost(0.9)
                 }
             }
         }
@@ -630,6 +647,11 @@ class LargeWorldEngine {
         batchMapScratch.clear()
         batchProtoScratch.clear()
         visibleObjIdsScratch.clear()
+        val segCap = adaptive.qualityTier.maxSegments
+        if (lastBatchKeySegmentsCap != segCap || batchKeyCache.size > 4096) {
+            batchKeyCache.clear()
+            lastBatchKeySegmentsCap = segCap
+        }
         var lod0 = 0; var lod1 = 0; var lod2 = 0; var lod3 = 0
 
         for (i in survivingScratch.indices) {
@@ -641,8 +663,18 @@ class LargeWorldEngine {
                 LodTier.LOD2_LOW -> lod2++
                 LodTier.LOD3_PROXY_BOX -> lod3++
             }
-            val meshKey = PrimitiveMeshGenerator.meshSignature(c.obj, adaptive.qualityTier.maxSegments, c.lod)
-            val batchKey = "$meshKey|${c.obj.materialId}|${c.obj.kind}|${c.isSelected}"
+            var slots = batchKeyCache[c.obj]
+            if (slots == null) {
+                slots = arrayOfNulls(8) // 4 LOD tiers * 2 selection states
+                batchKeyCache[c.obj] = slots
+            }
+            val slotIdx = (c.lod.ordinal shl 1) or (if (c.isSelected) 1 else 0)
+            var batchKey = slots[slotIdx]
+            if (batchKey == null) {
+                val meshKey = PrimitiveMeshGenerator.meshSignature(c.obj, segCap, c.lod)
+                batchKey = "$meshKey|${c.obj.materialId}|${c.obj.kind}|${c.isSelected}"
+                slots[slotIdx] = batchKey
+            }
             val model = FloatArray(16)
             c.worldTransform.writeRelativeMatrix(
                 model,
@@ -654,7 +686,12 @@ class LargeWorldEngine {
             if (!batchProtoScratch.containsKey(batchKey)) {
                 batchProtoScratch[batchKey] = c.obj to c.lod
             }
-            batchMapScratch.getOrPut(batchKey) { ArrayList(4) }.add(
+            var bucketList = batchMapScratch[batchKey]
+            if (bucketList == null) {
+                bucketList = ArrayList(8)
+                batchMapScratch[batchKey] = bucketList
+            }
+            bucketList.add(
                 InstanceTransformEntry(
                     objectId = c.obj.id,
                     instanceIndex = c.instanceIdx,

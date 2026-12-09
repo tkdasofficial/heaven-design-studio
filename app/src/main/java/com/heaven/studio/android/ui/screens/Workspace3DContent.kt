@@ -54,10 +54,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.engine3d.AdaptiveScalabilityConfig
 import com.heaven.studio.android.engine3d.Math3D
 import com.heaven.studio.android.engine3d.Vec3
 import com.heaven.studio.android.engine3d.Vec3d
@@ -88,7 +90,8 @@ fun Workspace3DScreen(
     shellState: WorkspaceShellState,
     ui3D: Workspace3DUiState,
     settings: AppSettings,
-    renderTick: Long,
+    renderTick: Long = 0L,
+    renderTickFlow: kotlinx.coroutines.flow.StateFlow<Long>? = null,
     viewModel: WorkspaceViewModel,
     onUpdateSetting: ((AppSettings) -> AppSettings) -> Unit = {},
     onRequestHome: () -> Unit,
@@ -155,16 +158,6 @@ fun Workspace3DScreen(
     val showRight = ui3D.activeSidePanel == SidePanel3D.RIGHT
     val canClearLeft = showLeft && (maxWidth - panelWidth - 28.dp) >= 240.dp
     val canClearRight = showRight && (maxWidth - panelWidth - 28.dp) >= 240.dp
-    val dockStartPad by animateDpAsState(
-        targetValue = if (canClearLeft) panelWidth + 24.dp else 0.dp,
-        animationSpec = if (settings.reducedMotion) snap() else tween(200),
-        label = "dockStartPad"
-    )
-    val dockEndPad by animateDpAsState(
-        targetValue = if (canClearRight) panelWidth + 24.dp else 0.dp,
-        animationSpec = if (settings.reducedMotion) snap() else tween(200),
-        label = "dockEndPad"
-    )
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Clean, Balanced Top Toolbar
@@ -270,13 +263,6 @@ fun Workspace3DScreen(
                             .border(1.dp, sc.hairlineBorder, RoundedCornerShape(8.dp))
                             .testTag("viewport_3d_frame")
                     ) {
-                        val effectiveResScale = if (settings.adaptiveResolution) {
-                            settings.viewportQuality.resolutionScale
-                        } else {
-                            1.0f
-                        }
-                        val effectiveMaxSegs = settings.viewportQuality.maxSegments
-
                         val targetArmObj = remember(scene.objects, ui3D.selectedObjectIds) {
                             viewModel.resolveTargetArmatureFromList(scene.objects)
                         }
@@ -284,60 +270,17 @@ fun Workspace3DScreen(
                         Row(modifier = Modifier.fillMaxSize()) {
                             if (show3DViewport) {
                                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    Viewport3DView(
-                                        renderState = Viewport3DRenderState(
-                                            scene = scene,
-                                            selectedObjectIds = ui3D.selectedObjectIds,
-                                            activeMode = ui3D.mode,
-                                            editSelectionMode = ui3D.editSelectionMode,
-                                            selectedEditIndex = ui3D.selectedEditIndex,
-                                            maxSegmentsCap = effectiveMaxSegs,
-                                            resolutionScale = effectiveResScale,
-                                            fpsCap = settings.fpsCap,
-                                            isInteracting = false,
-                                            adaptiveConfig = adaptiveConfig,
-                                            manualOriginRebaseNonce = manualRebaseNonce,
-                                            renderTick = renderTick,
-                                            objectMoveMode = ui3D.objectMoveMode,
-                                            transformTool = ui3D.transformTool,
-                                            boxSelectMode = ui3D.boxSelectMode,
-                                            selectedVertices = ui3D.selectedVertices,
-                                            selectedEdges = ui3D.selectedEdges,
-                                            selectedFaces = ui3D.selectedFaces,
-                                            activeSculptBrush = ui3D.activeSculptBrush,
-                                            sculptBrushRadius = ui3D.sculptBrushSize,
-                                            isolatedObjectIds = ui3D.isolatedObjectIds,
-                                            selectedCurvePointIndex = ui3D.selectedCurvePointIdx,
-                                            showSkeletons = ui3D.showBoneOverlay,
-                                            showWeightHeatmap = ui3D.weightHeatmapEnabled,
-                                            activeWeightBoneId = targetArmObj?.armatureData?.activeBoneId,
-                                            weightPaintMode = ui3D.weightPaintMode,
-                                            weightBrushRadius = ui3D.weightPaintRadius,
-                                            rigPoseRevision = ui3D.rigPoseRevision,
-                                            showUvSeams = ui3D.showSeamsIn3D,
-                                            uvRevision = ui3D.uvRevision,
-                                            materialPreviewChannel = scene.materialPreviewChannel,
-                                            materialRevision = ui3D.materialRevision,
-                                            texturePaintBrushRadiusPx = ui3D.paintSettings.sizePx,
-                                            primarySelectedObjectId = primarySelected?.id
-                                        ),
-                                        liveCameraFlow = viewModel.liveCamera3D,
-                                        onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
-                                        onPanDelta = { dx, dy -> viewModel.panCamera3D(dx, dy) },
-                                        onZoomFactor = { z -> viewModel.zoomCamera3D(z) },
-                                        onTapViewport = { x, y, w, h -> viewModel.selectObjectAtTap3D(x, y, w, h) },
-                                        onDoubleTapViewport = { viewModel.focusSelected3D() },
-                                        onInteractionStateChanged = { active ->
-                                            if (!active) viewModel.commitLiveCameraToProject()
-                                        },
-                                        onTelemetryUpdate = { viewModel.updateWorldTelemetry(it) },
-                                        onViewportDragAction = { dx, dy, px, py, vw, vh, phase ->
-                                            viewModel.onViewportDragAction3D(dx, dy, px, py, vw, vh, phase)
-                                        },
-                                        onBoxSelectComplete = { minX, minY, maxX, maxY, vw, vh ->
-                                            viewModel.onBoxSelectComplete3D(minX, minY, maxX, maxY, vw, vh)
-                                        },
-                                        modifier = Modifier.fillMaxSize().testTag("viewport_3d_surface")
+                                    Viewport3DLeafHost(
+                                        scene = scene,
+                                        ui3D = ui3D,
+                                        settings = settings,
+                                        adaptiveConfig = adaptiveConfig,
+                                        manualRebaseNonce = manualRebaseNonce,
+                                        renderTick = renderTick,
+                                        renderTickFlow = renderTickFlow,
+                                        targetArmObj = targetArmObj,
+                                        primarySelected = primarySelected,
+                                        viewModel = viewModel
                                     )
 
                                     Viewport3DOverlayHUD(
@@ -467,36 +410,17 @@ fun Workspace3DScreen(
                 }
 
                 // Compact Docked Bottom Controls (Animation Dock + Operation Strip + Icon-First Toolbar)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(sc.backdrop)
-                        .padding(start = 12.dp + dockStartPad, end = 12.dp + dockEndPad, top = 4.dp, bottom = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Workspace3DPhase6AnimationDock(
-                        ui3D = ui3D,
-                        scene = scene,
-                        primarySelected = primarySelected,
-                        viewModel = viewModel,
-                        compactHeight = isCompactWorkspaceHeight
-                    )
-
-                    ActiveOperationControlStrip3D(
-                        ui3D = ui3D,
-                        scene = scene,
-                        primarySelected = primarySelected,
-                        viewModel = viewModel
-                    )
-
-                    BottomContextualToolbar3D(
-                        ui3D = ui3D,
-                        scene = scene,
-                        primarySelected = primarySelected,
-                        viewModel = viewModel
-                    )
-                }
+                Workspace3DBottomDockContainer(
+                    canClearLeft = canClearLeft,
+                    canClearRight = canClearRight,
+                    panelWidth = panelWidth,
+                    reducedMotion = settings.reducedMotion,
+                    compactHeight = isCompactWorkspaceHeight,
+                    ui3D = ui3D,
+                    scene = scene,
+                    primarySelected = primarySelected,
+                    viewModel = viewModel
+                )
             }
         }
     }
@@ -1377,11 +1301,12 @@ private fun Viewport3DOverlayHUD(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.padding(8.dp)) {
-        // Motion Arc 3D trajectory overlay when enabled
+        // Motion Arc 3D trajectory overlay when enabled (camera read deferred to DrawScope)
         if (scene.animPreferences.showMotionArcs && ui3D.motionArcPoints.size >= 2) {
             val sc = LocalStudioColors.current
-            val cam by liveCameraFlow.collectAsStateWithLifecycle()
+            val camState = liveCameraFlow.collectAsStateWithLifecycle()
             Canvas(modifier = Modifier.fillMaxSize()) {
+                val cam = camState.value
                 val mats = Workspace3DPhase2Controller.buildViewportMatrices(
                     cam = cam,
                     origin = Vec3d(0.0, 0.0, 0.0),
@@ -1389,34 +1314,38 @@ private fun Viewport3DOverlayHUD(
                     viewW = size.width,
                     viewH = size.height
                 )
-                var prevScreen: Pair<Float, Float>? = null
-                ui3D.motionArcPoints.forEach { pt ->
+                var prevX = 0f
+                var prevY = 0f
+                var hasPrev = false
+                for (pt in ui3D.motionArcPoints) {
                     val proj = Math3D.projectPoint(Vec3(pt.x, pt.y, pt.z), mats.vp, size.width, size.height)
-                    if (proj != null && prevScreen != null) {
-                        drawLine(
-                            color = sc.selectionContrast.copy(alpha = 0.65f),
-                            start = Offset(prevScreen!!.first, prevScreen!!.second),
-                            end = Offset(proj.first, proj.second),
-                            strokeWidth = 4.0f
-                        )
-                        drawLine(
-                            color = sc.selectionSecondary,
-                            start = Offset(prevScreen!!.first, prevScreen!!.second),
-                            end = Offset(proj.first, proj.second),
-                            strokeWidth = 2.4f
-                        )
-                    }
                     if (proj != null) {
+                        if (hasPrev) {
+                            drawLine(
+                                color = sc.selectionContrast.copy(alpha = 0.65f),
+                                start = Offset(prevX, prevY),
+                                end = Offset(proj.first, proj.second),
+                                strokeWidth = 4.0f
+                            )
+                            drawLine(
+                                color = sc.selectionSecondary,
+                                start = Offset(prevX, prevY),
+                                end = Offset(proj.first, proj.second),
+                                strokeWidth = 2.4f
+                            )
+                        }
                         val center = Offset(proj.first, proj.second)
                         drawCircle(sc.selectionContrast.copy(alpha = 0.75f), radius = 4.6f, center = center)
                         drawCircle(sc.selectionPrimary, radius = 3.0f, center = center)
-                        prevScreen = proj
+                        prevX = proj.first
+                        prevY = proj.second
+                        hasPrev = true
                     }
                 }
             }
         }
 
-        // Top-Right: Live 3D Axis Orientation Gizmo (Isolated leaf observer)
+        // Top-Right: Live 3D Axis Orientation Gizmo (Isolated leaf observer; draw-only camera read)
         ViewportAxisGizmoPill(
             liveCameraFlow = liveCameraFlow,
             onFrameAll = onFrameAll,
@@ -1439,7 +1368,7 @@ private fun ViewportAxisGizmoPill(
     modifier: Modifier = Modifier
 ) {
     val sc = LocalStudioColors.current
-    val cam by liveCameraFlow.collectAsStateWithLifecycle()
+    val camState = liveCameraFlow.collectAsStateWithLifecycle()
     Surface(
         modifier = modifier
             .size(44.dp)
@@ -1450,6 +1379,7 @@ private fun ViewportAxisGizmoPill(
         border = BorderStroke(1.dp, sc.hairlineBorder)
     ) {
         Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+            val cam = camState.value
             val cx = size.width / 2f
             val cy = size.height / 2f
             val r = size.minDimension * 0.42f
@@ -1458,25 +1388,39 @@ private fun ViewportAxisGizmoPill(
             val cosY = cos(yaw).toFloat(); val sinY = sin(yaw).toFloat()
             val cosP = cos(pitch).toFloat(); val sinP = sin(pitch).toFloat()
 
-            fun projectAxis(ax: Float, ay: Float, az: Float): Triple<Float, Float, Float> {
-                val rx = ax * cosY - az * sinY
-                val rzTmp = ax * sinY + az * cosY
-                val ry = ay * cosP - rzTmp * sinP
-                val rz = ay * sinP + rzTmp * cosP
-                return Triple(cx + rx * r, cy - ry * r, rz)
-            }
+            // Sort X, Y, Z axes back-to-front without allocations
+            val xPx = cx + cosY * r
+            val xPy = cy + (sinY * sinP) * r
+            val xPz = sinY * cosP
 
-            val axes = listOf(
-                Triple(projectAxis(1f, 0f, 0f), AxisXColor, 2.2f),
-                Triple(projectAxis(0f, 1f, 0f), AxisYColor, 2.2f),
-                Triple(projectAxis(0f, 0f, 1f), AxisZColor, 2.2f)
-            ).sortedBy { it.first.third }
+            val yPx = cx
+            val yPy = cy - cosP * r
+            val yPz = sinP
 
-            for ((pt, col, stroke) in axes) {
-                val end = Offset(pt.first, pt.second)
-                drawLine(col.copy(alpha = 0.88f), Offset(cx, cy), end, strokeWidth = stroke)
+            val zPx = cx - sinY * r
+            val zPy = cy + (cosY * sinP) * r
+            val zPz = cosY * cosP
+
+            var i0 = 0; var i1 = 1; var i2 = 2
+            fun pz(idx: Int): Float = when (idx) { 0 -> xPz; 1 -> yPz; else -> zPz }
+            if (pz(i0) > pz(i1)) { val t = i0; i0 = i1; i1 = t }
+            if (pz(i1) > pz(i2)) { val t = i1; i1 = i2; i2 = t }
+            if (pz(i0) > pz(i1)) { val t = i0; i0 = i1; i1 = t }
+
+            fun drawAxisIdx(idx: Int) {
+                val endX: Float; val endY: Float; val col: Color
+                when (idx) {
+                    0 -> { endX = xPx; endY = xPy; col = AxisXColor }
+                    1 -> { endX = yPx; endY = yPy; col = AxisYColor }
+                    else -> { endX = zPx; endY = zPy; col = AxisZColor }
+                }
+                val end = Offset(endX, endY)
+                drawLine(col.copy(alpha = 0.88f), Offset(cx, cy), end, strokeWidth = 2.2f)
                 drawCircle(col, radius = 3.2f, center = end)
             }
+            drawAxisIdx(i0)
+            drawAxisIdx(i1)
+            drawAxisIdx(i2)
             drawCircle(sc.textPrimary.copy(alpha = 0.75f), radius = 2.0f, center = Offset(cx, cy))
         }
     }
@@ -1489,9 +1433,7 @@ private fun ViewportCameraReadoutPill(
     modifier: Modifier = Modifier
 ) {
     val sc = LocalStudioColors.current
-    val metrics = LocalStudioMetrics.current
     var expanded by remember { mutableStateOf(false) }
-    val cam by liveCameraFlow.collectAsStateWithLifecycle()
 
     Box(
         modifier = modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp),
@@ -1528,6 +1470,7 @@ private fun ViewportCameraReadoutPill(
                     )
                 }
                 if (expanded) {
+                    val cam by liveCameraFlow.collectAsStateWithLifecycle()
                     val gridStep = computeDynamicGridStep(cam.distance)
                     Spacer(Modifier.width(2.dp))
                     Text(
@@ -1546,6 +1489,138 @@ private fun ViewportCameraReadoutPill(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Viewport3DLeafHost(
+    scene: Workspace3DDocument,
+    ui3D: Workspace3DUiState,
+    settings: AppSettings,
+    adaptiveConfig: AdaptiveScalabilityConfig,
+    manualRebaseNonce: Long,
+    renderTick: Long,
+    renderTickFlow: kotlinx.coroutines.flow.StateFlow<Long>?,
+    targetArmObj: SceneObject3D?,
+    primarySelected: SceneObject3D?,
+    viewModel: WorkspaceViewModel
+) {
+    val effectiveResScale = if (settings.adaptiveResolution) {
+        settings.viewportQuality.resolutionScale
+    } else {
+        1.0f
+    }
+    val effectiveMaxSegs = settings.viewportQuality.maxSegments
+    val tick = renderTickFlow?.collectAsStateWithLifecycle()?.value ?: renderTick
+    Viewport3DView(
+        renderState = Viewport3DRenderState(
+            scene = scene,
+            selectedObjectIds = ui3D.selectedObjectIds,
+            activeMode = ui3D.mode,
+            editSelectionMode = ui3D.editSelectionMode,
+            selectedEditIndex = ui3D.selectedEditIndex,
+            maxSegmentsCap = effectiveMaxSegs,
+            resolutionScale = effectiveResScale,
+            fpsCap = settings.fpsCap,
+            isInteracting = false,
+            adaptiveConfig = adaptiveConfig,
+            manualOriginRebaseNonce = manualRebaseNonce,
+            renderTick = tick,
+            objectMoveMode = ui3D.objectMoveMode,
+            transformTool = ui3D.transformTool,
+            boxSelectMode = ui3D.boxSelectMode,
+            selectedVertices = ui3D.selectedVertices,
+            selectedEdges = ui3D.selectedEdges,
+            selectedFaces = ui3D.selectedFaces,
+            activeSculptBrush = ui3D.activeSculptBrush,
+            sculptBrushRadius = ui3D.sculptBrushSize,
+            isolatedObjectIds = ui3D.isolatedObjectIds,
+            selectedCurvePointIndex = ui3D.selectedCurvePointIdx,
+            showSkeletons = ui3D.showBoneOverlay,
+            showWeightHeatmap = ui3D.weightHeatmapEnabled,
+            activeWeightBoneId = targetArmObj?.armatureData?.activeBoneId,
+            weightPaintMode = ui3D.weightPaintMode,
+            weightBrushRadius = ui3D.weightPaintRadius,
+            rigPoseRevision = ui3D.rigPoseRevision,
+            showUvSeams = ui3D.showSeamsIn3D,
+            uvRevision = ui3D.uvRevision,
+            materialPreviewChannel = scene.materialPreviewChannel,
+            materialRevision = ui3D.materialRevision,
+            texturePaintBrushRadiusPx = ui3D.paintSettings.sizePx,
+            primarySelectedObjectId = primarySelected?.id
+        ),
+        liveCameraFlow = viewModel.liveCamera3D,
+        onOrbitDelta = { dx, dy -> viewModel.orbitCamera3D(dx, dy, settings.touchSensitivity, settings.invertOrbitY) },
+        onPanDelta = { dx, dy -> viewModel.panCamera3D(dx, dy) },
+        onZoomFactor = { z -> viewModel.zoomCamera3D(z) },
+        onTapViewport = { x, y, w, h -> viewModel.selectObjectAtTap3D(x, y, w, h) },
+        onDoubleTapViewport = { viewModel.focusSelected3D() },
+        onInteractionStateChanged = { active ->
+            if (!active) viewModel.commitLiveCameraToProject()
+        },
+        onTelemetryUpdate = { viewModel.updateWorldTelemetry(it) },
+        onViewportDragAction = { dx, dy, px, py, vw, vh, phase ->
+            viewModel.onViewportDragAction3D(dx, dy, px, py, vw, vh, phase)
+        },
+        onBoxSelectComplete = { minX, minY, maxX, maxY, vw, vh ->
+            viewModel.onBoxSelectComplete3D(minX, minY, maxX, maxY, vw, vh)
+        },
+        modifier = Modifier.fillMaxSize().testTag("viewport_3d_surface")
+    )
+}
+
+@Composable
+private fun Workspace3DBottomDockContainer(
+    canClearLeft: Boolean,
+    canClearRight: Boolean,
+    panelWidth: Dp,
+    reducedMotion: Boolean,
+    compactHeight: Boolean,
+    ui3D: Workspace3DUiState,
+    scene: Workspace3DDocument,
+    primarySelected: SceneObject3D?,
+    viewModel: WorkspaceViewModel
+) {
+    val sc = LocalStudioColors.current
+    val dockStartPad by animateDpAsState(
+        targetValue = if (canClearLeft) panelWidth + 24.dp else 0.dp,
+        animationSpec = if (reducedMotion) snap() else tween(200),
+        label = "dockStartPad"
+    )
+    val dockEndPad by animateDpAsState(
+        targetValue = if (canClearRight) panelWidth + 24.dp else 0.dp,
+        animationSpec = if (reducedMotion) snap() else tween(200),
+        label = "dockEndPad"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(sc.backdrop)
+            .padding(start = 12.dp + dockStartPad, end = 12.dp + dockEndPad, top = 4.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Workspace3DPhase6AnimationDock(
+            ui3D = ui3D,
+            scene = scene,
+            primarySelected = primarySelected,
+            viewModel = viewModel,
+            compactHeight = compactHeight
+        )
+
+        ActiveOperationControlStrip3D(
+            ui3D = ui3D,
+            scene = scene,
+            primarySelected = primarySelected,
+            viewModel = viewModel
+        )
+
+        BottomContextualToolbar3D(
+            ui3D = ui3D,
+            scene = scene,
+            primarySelected = primarySelected,
+            viewModel = viewModel
+        )
     }
 }
 

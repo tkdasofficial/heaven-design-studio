@@ -83,6 +83,10 @@ fun HeavenStudioBrandLogo(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        val topPath = remember { Path() }
+        val leftPath = remember { Path() }
+        val rightPath = remember { Path() }
+        val cachedSize = remember { floatArrayOf(-1f, -1f) }
         Canvas(
             modifier = Modifier
                 .size(26.dp)
@@ -90,30 +94,33 @@ fun HeavenStudioBrandLogo(
         ) {
             val w = size.width
             val h = size.height
-            val top = Path().apply {
-                moveTo(w * 0.5f, h * 0.08f)
-                lineTo(w * 0.9f, h * 0.30f)
-                lineTo(w * 0.5f, h * 0.52f)
-                lineTo(w * 0.1f, h * 0.30f)
-                close()
+            if (w != cachedSize[0] || h != cachedSize[1]) {
+                cachedSize[0] = w
+                cachedSize[1] = h
+                topPath.rewind()
+                topPath.moveTo(w * 0.5f, h * 0.08f)
+                topPath.lineTo(w * 0.9f, h * 0.30f)
+                topPath.lineTo(w * 0.5f, h * 0.52f)
+                topPath.lineTo(w * 0.1f, h * 0.30f)
+                topPath.close()
+
+                leftPath.rewind()
+                leftPath.moveTo(w * 0.1f, h * 0.35f)
+                leftPath.lineTo(w * 0.48f, h * 0.56f)
+                leftPath.lineTo(w * 0.48f, h * 0.92f)
+                leftPath.lineTo(w * 0.1f, h * 0.70f)
+                leftPath.close()
+
+                rightPath.rewind()
+                rightPath.moveTo(w * 0.9f, h * 0.35f)
+                rightPath.lineTo(w * 0.9f, h * 0.70f)
+                rightPath.lineTo(w * 0.52f, h * 0.92f)
+                rightPath.lineTo(w * 0.52f, h * 0.56f)
+                rightPath.close()
             }
-            val left = Path().apply {
-                moveTo(w * 0.1f, h * 0.35f)
-                lineTo(w * 0.48f, h * 0.56f)
-                lineTo(w * 0.48f, h * 0.92f)
-                lineTo(w * 0.1f, h * 0.70f)
-                close()
-            }
-            val right = Path().apply {
-                moveTo(w * 0.9f, h * 0.35f)
-                lineTo(w * 0.9f, h * 0.70f)
-                lineTo(w * 0.52f, h * 0.92f)
-                lineTo(w * 0.52f, h * 0.56f)
-                close()
-            }
-            drawPath(top, color = sc.textPrimary)
-            drawPath(left, color = sc.textPrimary.copy(alpha = 0.68f))
-            drawPath(right, color = sc.textSecondary.copy(alpha = 0.55f))
+            drawPath(topPath, color = sc.textPrimary)
+            drawPath(leftPath, color = sc.textPrimary.copy(alpha = 0.68f))
+            drawPath(rightPath, color = sc.textSecondary.copy(alpha = 0.55f))
         }
         Text(
             text = "HEAVEN STUDIO",

@@ -1030,7 +1030,6 @@ internal fun RightPanelContainer3D(
     val page = ui3D.currentRightPage
     val isSubPage = ui3D.rightNavStack.size > 1
     val context = androidx.compose.ui.platform.LocalContext.current
-    val aiState by viewModel.aiCreate.collectAsStateWithLifecycle()
 
     Surface(
         modifier = Modifier
@@ -1085,22 +1084,25 @@ internal fun RightPanelContainer3D(
                             onUpdateSetting = onUpdateSetting
                         )
                         RightPanelPage3D.ANIMATION -> RightAnimationPage3D(scene, ui3D, primarySelected, viewModel)
-                        RightPanelPage3D.AI_CREATE -> com.heaven.studio.android.ui.components.AiCreatePanel(
-                            is3D = true,
-                            state = aiState,
-                            capabilities = viewModel.deviceCapabilities,
-                            onModeSelected = { viewModel.setAiCreateMode(it) },
-                            onUpdateOptions = { viewModel.updateAiCreateOptions(it) },
-                            onAssignSlotImage = { slotId, uri -> viewModel.assignAiReferenceImage(slotId, uri, context) },
-                            onAddExtraAngles = { uris -> viewModel.addAiExtraAngles(uris, context) },
-                            onRemoveSlot = { slotId -> viewModel.removeAiSlotImage(slotId) },
-                            onRotateSlot = { slotId -> viewModel.rotateAiSlot(slotId) },
-                            onFlipSlotH = { slotId -> viewModel.flipAiSlotH(slotId) },
-                            onUpdateExtraAzimuth = { slotId, az -> viewModel.updateAiExtraAngleAzimuth(slotId, az) },
-                            onGenerate = { viewModel.generateAiAsset(context) },
-                            onCancel = { viewModel.cancelAiGeneration() },
-                            onInsertPrimary = { viewModel.applyGeneratedAiAssetToWorkspace(is3D = true) }
-                        )
+                        RightPanelPage3D.AI_CREATE -> {
+                            val aiState by viewModel.aiCreate.collectAsStateWithLifecycle()
+                            com.heaven.studio.android.ui.components.AiCreatePanel(
+                                is3D = true,
+                                state = aiState,
+                                capabilities = viewModel.deviceCapabilities,
+                                onModeSelected = { viewModel.setAiCreateMode(it) },
+                                onUpdateOptions = { viewModel.updateAiCreateOptions(it) },
+                                onAssignSlotImage = { slotId, uri -> viewModel.assignAiReferenceImage(slotId, uri, context) },
+                                onAddExtraAngles = { uris -> viewModel.addAiExtraAngles(uris, context) },
+                                onRemoveSlot = { slotId -> viewModel.removeAiSlotImage(slotId) },
+                                onRotateSlot = { slotId -> viewModel.rotateAiSlot(slotId) },
+                                onFlipSlotH = { slotId -> viewModel.flipAiSlotH(slotId) },
+                                onUpdateExtraAzimuth = { slotId, az -> viewModel.updateAiExtraAngleAzimuth(slotId, az) },
+                                onGenerate = { viewModel.generateAiAsset(context) },
+                                onCancel = { viewModel.cancelAiGeneration() },
+                                onInsertPrimary = { viewModel.applyGeneratedAiAssetToWorkspace(is3D = true) }
+                            )
+                        }
                     }
                 }
             }

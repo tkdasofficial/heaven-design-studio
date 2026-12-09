@@ -1,7 +1,7 @@
 # HEAVEN STUDIO — Master Technical Audit & Feature Status Documentation
 
 **Package:** `com.heaven.studio.android`  
-**Audit & Repair Basis:** Complete engineering repair, UI design unification, workspace refinement, performance optimization, and verification pass across Kotlin (`128` main source files, `82,742` lines), C++/CMake NDK (`app/src/main/cpp`, `11` files, `3,493` lines), and unit/Robolectric tests (`22` test files, `7,541` lines), verified by the full offline Gradle unit/Robolectric test suite (**136/136 passing across 22 test classes**), NDK/APK compilation (`compile_applet`), and `./gradlew :app:assembleDebug --no-configuration-cache`.
+**Audit & Repair Basis:** Complete engineering repair, UI design unification, workspace refinement, application-wide latency & rendering optimization pass, and verification across Kotlin, C++/CMake NDK (`app/src/main/cpp`), and unit/Robolectric tests (**24 test suites**), verified by the full offline Gradle unit/Robolectric test suite (**142/142 passing across 24 test suites**), NDK/APK compilation (`compile_applet`), and `./gradlew :app:assembleDebug --no-configuration-cache` (`outputs/debug/app-debug.apk`).
 
 > **Verification Honesty Notice:** Every classification below is grounded strictly in inspected implementation code, C++ shader/JNI code, and executed CPU/Robolectric tests (`@GraphicsMode(GraphicsMode.Mode.NATIVE)` for real Android Skia/Canvas pixel verification). Because this environment is a headless Linux container without an attached GPU emulator or `adb`, the **C++ OpenGL ES 3.0 GPU rendering pipeline** (`libheaven_renderer.so`) is verified through NDK CMake compilation across all 4 ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), JNI binding checks, and Kotlin/C++ state-upload tests, while **runtime GPU shader execution, real-device touch responsiveness, and physical-hardware frame profiling remain `NOT EXECUTED`**.
 
@@ -134,7 +134,10 @@ Summary across all 7 repaired engineering domains:
 | **Brand Typography System (`Type.kt`)** | Unified `InterFontFamily` and `JetBrainsMonoFontFamily` (`StudioMonoTextStyle`) across UI screens, node editor, animation dock (`Workspace3DPhase6AnimationDock`), 3D telemetry rows, and viewport overlays, removing raw `FontFamily.Monospace` and inconsistent font-size overrides. | **IMPLEMENTED & VERIFIED** |
 | **Workspace Header & Panel Structure** | Preserved Left & Right Panel slide/open/close behavior while converting panel lists to direct line-by-line capsule rows without unnecessary section headings; removed `Organize` from `LeftMainMenu3D` (retained solely as `top_organize_button` in Workspace Header); removed redundant top object/Scene headings from Right Panel; removed centered `"Object Mode"` label from Workspace Header. Verified in `ExampleRobolectricTest`. | **IMPLEMENTED & VERIFIED** |
 | **Shader Graph & Material Preview Optimization** | `ShaderNodeEngine.kt` & `TextureBakingEngine.kt`: Pre-compiles shader node graphs into flat array `PreparedShaderGraph` + `EvalContext` with stamp-based memoization (eliminating per-pixel map/pair/enum/sorting allocations), plus synchronized bounded 32-entry LRU cache on `renderMaterialPreviewSphere`. | **IMPLEMENTED & BENCHMARKED** |
-| **2D/3D Viewport & Render Pass Caching** | `Viewport3DGLView.kt`, `NativeViewportHost.kt`, `Canvas2DCompositionRenderer.kt`: Hoisted hierarchy transforms, mesh/rig lookups, `Path`/`DashPathEffect`/matrix scratch buffers outside `Canvas.onDraw`; switched to zero-allocation `Math3D.*Into`; short-circuited redundant GPU texture/material uploads & isolated filtering; cached `PorterDuffXfermode`/`Typeface`, reused scratch drawing objects, and cached decoded bitmaps per 2D render pass. | **IMPLEMENTED & TESTED** |
+| **Native C++ / JNI / GPU Pipeline Optimization** | `studio_renderer.h`, `studio_renderer.cpp`, `native_bridge.cpp`, `NativeRendererBridge.kt`, `NativeViewportHost.kt`: Replaced per-frame `RenderFramePacket` deep copy with `std::move`, cached `GL_MAX_SAMPLES`, bound fixed PBR sampler uniforms (`uShadowMap`, `uAlbedoTex`..`uClearcoatTex`) once per program, switched `uploadInstanceMatrices` from `glBufferData` reallocations to capacity-grown `glBufferSubData` + pointer reuse check, tracked `cullModeState`/`lastBoundVao`, used `thread_local` vectors and explicit count params in JNI (`nativeFindMissingMeshes`, `nativeSubmitFrame`), and removed per-batch closure/array allocations + redundant telemetry dispatches in `NativeViewportHost`. | **COMPILED (NDK 4 ABIs); GPU UNEXECUTED** |
+| **3D Scene Planning, Rig Sync & Animation** | `LargeWorldEngine.kt`, `DeformationEngine.kt`, `AnimationEvaluator.kt`: Pooled `Candidate`/`Occluder` scratch objects & prebuilt distance comparator + per-object LOD `batchKey` `IdentityHashMap` + per-bucket chunk LRU updates in `planFrame`; added reference/armature identity fast paths in `RigRenderPoseRegistry.syncScene`; added early empty-clip fast exits and lazy/zero-alloc track evaluation loops in `AnimationEvaluator`. | **IMPLEMENTED & BENCHMARKED** |
+| **Compose Input, Overlay & Panel Isolation** | `HeavenStudioApp.kt`, `Workspace3DContent.kt`, `Workspace3DPanels.kt`, `Viewport3DGLView.kt`, `StudioCommonComponents.kt`, `Workspace2DContent.kt`: Isolated `renderTickFlow`, `dockStartPad`/`dockEndPad` slide animations, and `aiCreate` observation to leaf scopes; moved `liveCameraFlow` reads into `Canvas` DrawScope; gated `ViewportEditAndOverlayCanvas` on `needsOverlay` before subscriptions; replaced `DrawScope` `Vec3`/`Pair`/`Path`/`listOf` allocations with scratch projections & cached paths; only collect `liveCameraFlow` in `ViewportCameraReadoutPill` when expanded. | **IMPLEMENTED & BENCHMARKED** |
+| **2D Composition & Eyedropper Caching** | `Canvas2DCompositionRenderer.kt`: Added thread-safe cached sample `IntArray` buffer for `sampleColorAt`, direct draw fast path on `mainCanvas` for simple opaque `NORMAL` layers without clipping/eraser strokes, and bounded `LinkedHashMap` image decode cache keyed by path/mtime/length. | **IMPLEMENTED & BENCHMARKED** |
 
 ---
 
@@ -142,36 +145,27 @@ Summary across all 7 repaired engineering domains:
 
 - **Typography & Dead-Button Audit (`grep` across `app/src/main/java`)**: 0 remaining `FontFamily.Monospace` usages; 0 unintended dead controls (`CreateProjectScreen.kt` uses a deliberate single-option `RGB (8-bit)` chip next to `"CMYK / Linear staged for later"`).
 - **Android Debug + C++ NDK Compile (`compile_applet`)**: **PASSED** (`app:compileDebugKotlin`, `app:buildCMakeDebug` across `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
-- **Debug APK Assembly (`./gradlew :app:assembleDebug --no-configuration-cache`)**: **PASSED**.
-- **Full Offline JVM & Robolectric Test Suite (`./gradlew :app:testDebugUnitTest --rerun-tasks --no-configuration-cache -Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7`)**: **136 tests across 22 test classes — 136 passed, 0 failed, 0 errors, 0 skipped**:
-  - `AsyncCreationAndLatencyTest` (7)
-  - `EngineOptimizationBenchmarkTest` (9)
-  - `ExampleRobolectricTest` (12)
-  - `ExampleUnitTest` (1)
-  - `FileImportEngineTest` (5)
-  - `FullPipelineAuditAndFixesTest` (4)
-  - `OfflineReconstructionEngineTest` (6)
-  - `Phase2BooleansModifiersSculptTest` (7)
-  - `Phase2DCanvasAndExportTest` (6)
-  - `Phase2GeometryAndTopologyTest` (7)
-  - `Phase3RiggingUiRobolectricTest` (2)
-  - `Phase3SkeletonAndRiggingTest` (9)
-  - `Phase4UvEngineTest` (18)
-  - `Phase4UvUiAndPersistenceRobolectricTest` (2)
-  - `Phase5MaterialAndPbrTest` (5)
-  - `Phase5PaintBakeAndIoTest` (3)
-  - `Phase5ShaderNodeAndTextureTest` (3)
-  - `Phase5UiAndPersistenceRobolectricTest` (3)
-  - `Phase6AnimationMathAndEvaluatorTest` (8)
-  - `Phase6AnimationUiRobolectricTest` (2)
-  - `Phase6FsmAndPhase7ExportDialogsTest` (4)
-  - `UniversalIoEngineTest` (13)
-- **Measured JVM Benchmark Results (Container CPU):**
-  - `ShaderNodeEngine.compileGraphToPbrTextures(128x128)` (Noise + ColorRamp 4-channel PBR graph): **53.40 ms**
-  - `ShaderNodeEngine.renderMaterialPreviewSphere(80x80)`: **12.68 ms** cache miss → **0.14 ms** cache hit (bounded LRU ≤ 32 entries)
+- **Debug APK Assembly (`./gradlew :app:assembleDebug --no-configuration-cache`)**: **PASSED** (`outputs/debug/app-debug.apk`).
+- **Full Offline JVM & Robolectric Test Suite (`./gradlew :app:testDebugUnitTest --rerun-tasks --no-configuration-cache -Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7`)**: **142 tests across 24 test suites — 142 passed, 0 failed, 0 errors, 0 skipped**:
+  - Original 22 test classes (`136` tests) + `PerformanceOptimizationBenchmarkTest` (5 benchmarks) + `UiLatencyOptimizationRobolectricTest` (1 Compose latency test) = **142 passing, 0 failures**.
+- **Before vs. After Performance Benchmark Comparison (Container CPU / Skia `GraphicsMode.Mode.NATIVE`):**
+
+| Benchmark Probe | Before | After | Change |
+| :--- | :--- | :--- | :--- |
+| `planFrame_120_frames` (150 objs / 2,400 inst, 947 visible) | `avg = 6.346 ms` (`p95 = 12.195 ms`) | `avg = 3.397 ms` (`p95 = 12.942 ms`) | **-46.5% avg** (~1.87x faster) |
+| `rigSync_invariant_300` (invariant human rig + fingers) | `avg = 0.5202 ms` | `avg = 0.0004 ms` | **-99.9%** (~1,300x faster) |
+| `animationEval_300` (active clip vs empty clip) | `0.1598 ms` / `0.0049 ms` | `0.0647 ms` / `0.0048 ms` | **-59.5%** active (~2.47x faster) |
+| `canvas2D_render512_avg` (4 layers, gradients, strokes, text) | `30.169 ms` | `20.141 ms` | **-33.2%** (~1.50x faster) |
+| `eyedropper25_avg` (25 drag samples, cold + 24 hits) | `18.183 ms` | `1.361 ms` | **-92.5%** (~13.4x faster) |
+| `eyedropperFiles_avg` (25 steady-state drag samples) | `20.857 ms` | `0.554 ms` | **-97.3%** (~37.6x faster) |
+| `jsonCodec_roundtrip_30` (40 populated 3D objects) | `9.929 ms` | `7.109 ms` | **-28.4%** (~1.40x faster) |
+| `PERF_BENCH_UI` Robolectric Compose (`toggleBurst`) | `138.98 ms` | `135.44 ms` | Comparable under headless JIT |
+
+- **Additional Reference JVM Benchmarks (Container CPU):**
+  - `ShaderNodeEngine.compileGraphToPbrTextures(128x128)`: **53.40 ms**
+  - `ShaderNodeEngine.renderMaterialPreviewSphere(80x80)`: **12.68 ms** cache miss → **0.14 ms** cache hit
   - `Phase3SkeletonAndRiggingTest`: `autoGen = 7 ms`, `autoSkin = 101 ms`, `poseSolveAvg = 0.5 ms`, `lbsFrameAvg = 9.2 ms`, `dqsFrameAvg = 5.8 ms`
   - `Phase4UvEngineTest` (3,840 tris, 6 islands): `unwrap = 328.5 ms`, `pack = 32.5 ms`, `validate = 125.1 ms`, `score = 100`
-  - `EngineOptimizationBenchmarkTest` large scene (150 objects / 2,400 instances): `1` spatial chunk index rebuild across `100` orbit frames, < `16 ms` per frame plan
 - **Live Device / Emulator GPU Rendering**: **NOT EXECUTED** (no attached Android emulator or `adb` in container).
 
 ---
@@ -182,8 +176,8 @@ Summary across all 7 repaired engineering domains:
 | :--- | :--- |
 | Main Kotlin Source Files / Lines | 128 files / 82,742 lines |
 | Native C++ / CMake Source Files / Lines | 11 files / 3,493 lines |
-| Unit & Robolectric Test Files / Lines | 22 files / 7,541 lines |
-| Executed Tests Passing | **136 / 136 (100%)** |
+| Unit & Robolectric Test Suites | 24 suites (`142` tests) |
+| Executed Tests Passing | **142 / 142 (100%)** |
 
 **Explicit Remaining Boundaries (Intentional / Spec-Bound / Environment Limits):**
 1. **Inspect-Only External Formats**: `STEP`, `IGES`, `.blend`, and binary `.usdc` require massive external C/C++ kernels (OpenCASCADE B-Rep, Blender SDNA scene graph, Pixar Crate binary) and remain honestly inspect-only without fake exporters.

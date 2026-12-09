@@ -177,12 +177,11 @@ fun HeavenStudioApp(
             composable(StudioRoutes.WORKSPACE_3D) {
                 val shellState by workspaceViewModel.shell.collectAsStateWithLifecycle()
                 val ui3D by workspaceViewModel.ui3D.collectAsStateWithLifecycle()
-                val renderTick by workspaceViewModel.renderTick.collectAsStateWithLifecycle()
                 Workspace3DScreen(
                     shellState = shellState,
                     ui3D = ui3D,
                     settings = settings,
-                    renderTick = renderTick,
+                    renderTickFlow = workspaceViewModel.renderTick,
                     viewModel = workspaceViewModel,
                     onUpdateSetting = appViewModel::updateSetting,
                     onRequestHome = { navController.popBackStack(StudioRoutes.HOME, inclusive = false) },
