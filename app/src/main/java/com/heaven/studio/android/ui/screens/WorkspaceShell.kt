@@ -49,6 +49,7 @@ fun WorkspaceShell(
     viewportContent: @Composable BoxScope.() -> Unit,
     onRequestHome: () -> Unit,
     onSaveNow: () -> Unit,
+    onSaveAndLeaveNow: (onSaved: () -> Unit) -> Unit = { cb -> onSaveNow(); cb() },
     onSaveAsCopy: (String, (String?) -> Unit) -> Unit,
     onRenameProject: (String, (String?) -> Unit) -> Unit,
     onUndo: () -> Unit,
@@ -58,6 +59,7 @@ fun WorkspaceShell(
     onToggleBottomPanel: () -> Unit,
     onToggleViewportFocus: () -> Unit,
     onDismissContextToolbar: () -> Unit,
+    onRestoreContextToolbar: (() -> Unit)? = null,
     onOpenToolSearch: () -> Unit,
     onOpenExport: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -76,7 +78,7 @@ fun WorkspaceShell(
     var nameDialogError by remember { mutableStateOf<String?>(null) }
 
     val handleBack = {
-        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED) {
+        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED || shellState.saveState == SaveState.SAVING) {
             showUnsavedDialog = true
         } else {
             onLeaveConfirmed()
@@ -311,32 +313,64 @@ fun WorkspaceShell(
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         viewportContent()
 
-                        // Floating Contextual Toolbar (10.3: near edge, never blocks center object, dismissible)
-                        if (shellState.contextualToolbarVisible && floatingContextContent != null && !shellState.viewportFocusMode) {
-                            Surface(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 8.dp)
-                                    .testTag("floating_contextual_toolbar"),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        // Floating Contextual Toolbar (10.3: near edge, never blocks center object, dismissible & restorable)
+                        if (floatingContextContent != null && !shellState.viewportFocusMode) {
+                            if (shellState.contextualToolbarVisible) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 8.dp)
+                                        .testTag("floating_contextual_toolbar"),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f))
                                 ) {
-                                    floatingContextContent()
-                                    IconButton(
-                                        onClick = onDismissContextToolbar,
-                                        modifier = Modifier.size(34.dp).clip(CircleShape).testTag("dismiss_context_toolbar")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        floatingContextContent()
+                                        IconButton(
+                                            onClick = onDismissContextToolbar,
+                                            modifier = Modifier.size(34.dp).clip(CircleShape).testTag("dismiss_context_toolbar")
+                                        ) {
+                                            Icon(
+                                                Icons.Outlined.Close,
+                                                contentDescription = "Dismiss contextual toolbar",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (onRestoreContextToolbar != null) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 8.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onRestoreContextToolbar)
+                                        .testTag("restore_context_toolbar"),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = "Dismiss contextual toolbar",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
+                                            Icons.Outlined.Tune,
+                                            contentDescription = "Show contextual actions",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            "Actions",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -427,12 +461,16 @@ fun WorkspaceShell(
     }
 
     if (showUnsavedDialog) {
+        val isSaving = shellState.saveState == SaveState.SAVING
         UnsavedChangesDialog(
             projectName = doc.metadata.name,
+            isSaving = isSaving,
+            errorText = shellState.saveErrorMessage,
             onSaveAndLeave = {
-                showUnsavedDialog = false
-                onSaveNow()
-                onLeaveConfirmed()
+                onSaveAndLeaveNow {
+                    showUnsavedDialog = false
+                    onLeaveConfirmed()
+                }
             },
             onLeaveWithoutSaving = {
                 showUnsavedDialog = false

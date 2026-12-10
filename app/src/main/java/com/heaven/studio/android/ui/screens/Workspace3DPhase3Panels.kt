@@ -90,6 +90,23 @@ internal fun LeftSkeletonStudioPage3D(
             }
         }
 
+        // Skeleton Mode ON / OFF control
+        StudioSectionLabel("Skeleton Mode")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioSegmentedTab(
+                label = "Skeleton: ON",
+                selected = ui3D.mode == Mode3D.SKELETON,
+                onClick = { viewModel.set3DMode(Mode3D.SKELETON) },
+                modifier = Modifier.weight(1f).testTag("skeleton_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.SKELETON,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("skeleton_mode_off_btn")
+            )
+        }
+
         // Workflow Switch (Automatic vs Manual vs Hybrid) — seamless non-destructive switching
         StudioSectionLabel("Skeleton Workflow")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -525,6 +542,23 @@ internal fun LeftRiggingStudioPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Rigging Mode ON / OFF control
+        StudioSectionLabel("Rigging Mode")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioSegmentedTab(
+                label = "Rigging: ON",
+                selected = ui3D.mode == Mode3D.RIGGING,
+                onClick = { viewModel.set3DMode(Mode3D.RIGGING) },
+                modifier = Modifier.weight(1f).testTag("rigging_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.RIGGING,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("rigging_mode_off_btn")
+            )
+        }
+
         StudioSectionLabel("Rigging Workflow")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             RigWorkflowMode.entries.forEach { wf ->
@@ -793,6 +827,22 @@ internal fun LeftIkConstraintsStudioPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        StudioSectionLabel("Skeleton / IK Mode")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioSegmentedTab(
+                label = "Skeleton: ON",
+                selected = ui3D.mode == Mode3D.SKELETON,
+                onClick = { viewModel.set3DMode(Mode3D.SKELETON) },
+                modifier = Modifier.weight(1f).testTag("ik_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.SKELETON,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("ik_mode_off_btn")
+            )
+        }
+
         if (arm == null || bone == null) {
             Text("Create or select an Armature & Bone to configure IK/FK, Limits & Constraints.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
@@ -1054,6 +1104,21 @@ internal fun LeftRigValidationPosePage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        StudioSectionLabel("Rigging Mode")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StudioSegmentedTab(
+                label = "Rigging: ON",
+                selected = ui3D.mode == Mode3D.RIGGING,
+                onClick = { viewModel.set3DMode(Mode3D.RIGGING) },
+                modifier = Modifier.weight(1f).testTag("rig_val_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.RIGGING,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("rig_val_mode_off_btn")
+            )
+        }
         PanelActionButton3D(
             label = "Run Comprehensive Rig Validation",
             icon = Icons.Outlined.VerifiedUser,
@@ -1150,7 +1215,17 @@ internal fun RightBoneRigPropertiesPage3D(
     val bone = arm?.bones?.firstOrNull { it.id == arm.activeBoneId }
 
     if (arm == null || bone == null) {
-        Text("Select an Armature bone in the 3D viewport or Skeleton Studio to inspect & edit coordinates.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
+        Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui3D.mode == Mode3D.SKELETON || ui3D.mode == Mode3D.RIGGING) {
+                PanelActionButton3D(
+                    label = "Exit ${ui3D.mode.label} (Object Mode)",
+                    icon = Icons.Outlined.ExitToApp,
+                    onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                    modifier = Modifier.fillMaxWidth().testTag("right_rig_exit_mode_btn")
+                )
+            }
+            Text("Select an Armature bone in the 3D viewport or Skeleton Studio to inspect & edit coordinates.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
+        }
         return
     }
 
@@ -1162,6 +1237,14 @@ internal fun RightBoneRigPropertiesPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (ui3D.mode == Mode3D.SKELETON || ui3D.mode == Mode3D.RIGGING) {
+            PanelActionButton3D(
+                label = "Exit ${ui3D.mode.label} (Object Mode)",
+                icon = Icons.Outlined.ExitToApp,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.fillMaxWidth().testTag("right_rig_exit_mode_btn")
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(
                 value = renameInput,

@@ -80,6 +80,8 @@ import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.LocalStudioMetrics
 import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
 import com.heaven.studio.android.ui.viewmodel.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -126,7 +128,7 @@ fun Workspace3DScreen(
     var nameDialogError by remember { mutableStateOf<String?>(null) }
 
     val handleLeaveRequest = {
-        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED) {
+        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED || shellState.saveState == SaveState.SAVING) {
             showUnsavedDialog = true
         } else {
             onLeaveConfirmed()
@@ -194,6 +196,7 @@ fun Workspace3DScreen(
             onToggleAnimateMode = {
                 viewModel.set3DMode(if (ui3D.mode == Mode3D.ANIMATE) Mode3D.OBJECT else Mode3D.ANIMATE)
             },
+            onExitActiveMode = { viewModel.set3DMode(Mode3D.OBJECT) },
             onOpenRename = { nameDialogError = null; showRenameDialog = true },
             onOpenSaveAs = { nameDialogError = null; showSaveAsDialog = true },
             onOpenDetails = { showProjectInfoDialog = true },
@@ -288,6 +291,11 @@ fun Workspace3DScreen(
                                         ui3D = ui3D,
                                         liveCameraFlow = viewModel.liveCamera3D,
                                         onFrameAll = { viewModel.frameAll3D() },
+                                        onExitIsolate = { viewModel.toggleIsolateSelected3D() },
+                                        onExitBoxSelect = { viewModel.toggleBoxSelectMode3D() },
+                                        onExitPlaceBone = { viewModel.toggleTapToPlaceBoneMode() },
+                                        onExitWeightPaint = { viewModel.toggleWeightPaintMode() },
+                                        onExitProportional = { viewModel.setProportionalEditing(false) },
                                         modifier = Modifier.fillMaxSize()
                                     )
 
@@ -526,12 +534,16 @@ fun Workspace3DScreen(
     }
 
     if (showUnsavedDialog) {
+        val isSaving = shellState.saveState == SaveState.SAVING
         UnsavedChangesDialog(
             projectName = doc.metadata.name,
+            isSaving = isSaving,
+            errorText = shellState.saveErrorMessage,
             onSaveAndLeave = {
-                showUnsavedDialog = false
-                viewModel.saveNow()
-                onLeaveConfirmed()
+                viewModel.saveNow(isAutosave = false) {
+                    showUnsavedDialog = false
+                    onLeaveConfirmed()
+                }
             },
             onLeaveWithoutSaving = {
                 showUnsavedDialog = false
@@ -610,6 +622,7 @@ private fun MinimalTopBar3D(
     onToggleProjection: () -> Unit,
     onToggleMoveMode: () -> Unit,
     onToggleAnimateMode: () -> Unit,
+    onExitActiveMode: () -> Unit,
     onOpenRename: () -> Unit,
     onOpenSaveAs: () -> Unit,
     onOpenDetails: () -> Unit,
@@ -718,6 +731,35 @@ private fun MinimalTopBar3D(
                     compact = true,
                     onClick = onToggleAnimateMode
                 )
+                if (ui3D.mode != Mode3D.OBJECT && ui3D.mode != Mode3D.ANIMATE) {
+                    Surface(
+                        color = sc.activeFill,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onExitActiveMode)
+                            .testTag("active_mode_exit_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = ui3D.mode.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = sc.onActiveFill,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Exit ${ui3D.mode.label} Mode",
+                                tint = sc.onActiveFill,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.width(8.dp))
@@ -842,8 +884,10 @@ private fun TopBarProjectionToggle(
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
     onToggleProjection: () -> Unit
 ) {
-    val cam by liveCameraFlow.collectAsStateWithLifecycle()
-    val isOrtho = cam.projection == ProjectionMode.ORTHOGRAPHIC
+    val projection by remember(liveCameraFlow) {
+        liveCameraFlow.map { it.projection }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = liveCameraFlow.value.projection)
+    val isOrtho = projection == ProjectionMode.ORTHOGRAPHIC
     StudioIconButton(
         icon = if (isOrtho) Icons.Outlined.CropSquare else Icons.Outlined.Videocam,
         label = if (isOrtho) "Projection: Orthographic" else "Projection: Perspective",
@@ -909,8 +953,20 @@ private fun ActiveOperationControlStrip3D(
                 Text(
                     "Select an object in the viewport to adjust ${op.label.lowercase()}.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = sc.textSecondary
+                    color = sc.textSecondary,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = { viewModel.selectBottomOp3D(BottomOp3D.SELECT) },
+                    modifier = Modifier.size(26.dp).clip(CircleShape).testTag("active_op_strip_close")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Close ${op.label}",
+                        tint = sc.textSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
                 return@Row
             }
 
@@ -934,7 +990,8 @@ private fun ActiveOperationControlStrip3D(
                 }
                 BottomOp3D.ROTATE -> {
                     AxisConstraintPills3D(ui3D.axisConstraint, includeAll = false) { viewModel.setAxisConstraint3D(it) }
-                    val t = primarySelected!!.transform
+                    val sel = primarySelected ?: return@Row
+                    val t = sel.transform
                     val curDeg = when (ui3D.axisConstraint) {
                         AxisConstraint3D.X -> t.rotX
                         AxisConstraint3D.Z -> t.rotZ
@@ -959,7 +1016,8 @@ private fun ActiveOperationControlStrip3D(
                     Text("${curDeg.roundToInt()}°", style = StudioMonoTextStyle, color = sc.textPrimary)
                 }
                 BottomOp3D.SCALE -> {
-                    val t = primarySelected!!.transform
+                    val sel = primarySelected ?: return@Row
+                    val t = sel.transform
                     val curScale = when (ui3D.axisConstraint) {
                         AxisConstraint3D.X -> t.scaleX
                         AxisConstraint3D.Y -> t.scaleY
@@ -982,7 +1040,8 @@ private fun ActiveOperationControlStrip3D(
                 BottomOp3D.STRETCH -> {
                     val axis = if (ui3D.axisConstraint == AxisConstraint3D.ALL) AxisConstraint3D.Y else ui3D.axisConstraint
                     AxisConstraintPills3D(axis, includeAll = false) { viewModel.setAxisConstraint3D(it) }
-                    val t = primarySelected!!.transform
+                    val sel = primarySelected ?: return@Row
+                    val t = sel.transform
                     val curVal = when (axis) {
                         AxisConstraint3D.X -> t.scaleX
                         AxisConstraint3D.Z -> t.scaleZ
@@ -1004,7 +1063,8 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("+0.25", "op_stretch_inc") { viewModel.stretchSelected3D(axis, curVal + 0.25) }
                 }
                 BottomOp3D.UNIFORM_THICKNESS -> {
-                    val t = primarySelected!!.transform
+                    val sel = primarySelected ?: return@Row
+                    val t = sel.transform
                     val curThick = if (ui3D.axisConstraint == AxisConstraint3D.Y) (t.scaleX + t.scaleZ) * 0.5 else (t.scaleX + t.scaleY + t.scaleZ) / 3.0
                     StudioSegmentedTab(
                         label = if (ui3D.axisConstraint == AxisConstraint3D.Y) "Radial XZ" else "Uniform XYZ",
@@ -1027,7 +1087,8 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("+0.15", "op_thickness_inc") { viewModel.setUniformThickness3D(curThick + 0.15) }
                 }
                 BottomOp3D.TAPER -> {
-                    val curTaper = primarySelected!!.taperFactor
+                    val sel = primarySelected ?: return@Row
+                    val curTaper = sel.taperFactor
                     Slider(
                         value = curTaper.coerceIn(-0.85f, 1.5f),
                         onValueChange = { v -> viewModel.setTaperSelected3D(v, isContinuous = true) },
@@ -1039,7 +1100,8 @@ private fun ActiveOperationControlStrip3D(
                     OpStepButton("Reset", "op_taper_reset") { viewModel.setTaperSelected3D(0f) }
                 }
                 BottomOp3D.EXTRUDE -> {
-                    val curExt = primarySelected!!.vertexOffsetScale
+                    val sel = primarySelected ?: return@Row
+                    val curExt = sel.vertexOffsetScale
                     Slider(
                         value = curExt.coerceIn(-0.5f, 1.25f),
                         onValueChange = { v -> viewModel.setExtrudeOffsetSelected3D(v, isContinuous = true) },
@@ -1104,6 +1166,17 @@ private fun ActiveOperationControlStrip3D(
                     Spacer(Modifier.weight(1f))
                 }
                 else -> Unit
+            }
+            IconButton(
+                onClick = { viewModel.selectBottomOp3D(BottomOp3D.SELECT) },
+                modifier = Modifier.size(26.dp).clip(CircleShape).testTag("active_op_strip_close")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Close ${op.label}",
+                    tint = sc.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
             }
         }
     }
@@ -1298,8 +1371,14 @@ private fun Viewport3DOverlayHUD(
     ui3D: Workspace3DUiState,
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
     onFrameAll: () -> Unit,
+    onExitIsolate: () -> Unit,
+    onExitBoxSelect: () -> Unit,
+    onExitPlaceBone: () -> Unit,
+    onExitWeightPaint: () -> Unit,
+    onExitProportional: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val sc = LocalStudioColors.current
     Box(modifier = modifier.padding(8.dp)) {
         // Motion Arc 3D trajectory overlay when enabled (camera read deferred to DrawScope)
         if (scene.animPreferences.showMotionArcs && ui3D.motionArcPoints.size >= 2) {
@@ -1345,6 +1424,59 @@ private fun Viewport3DOverlayHUD(
             }
         }
 
+        // Top-Left: Quick-exit pills for active sticky viewport sub-modes
+        val hasStickySubModes = ui3D.isolatedObjectIds.isNotEmpty() ||
+            ui3D.boxSelectMode ||
+            (ui3D.tapToPlaceBoneMode && ui3D.mode == Mode3D.SKELETON) ||
+            (ui3D.weightPaintMode && ui3D.mode == Mode3D.RIGGING) ||
+            ui3D.proportionalEditing
+        if (hasStickySubModes) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(end = 52.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (ui3D.isolatedObjectIds.isNotEmpty()) {
+                    HudExitPill(
+                        label = "Isolate ON",
+                        testTag = "hud_exit_isolate_btn",
+                        onClick = onExitIsolate
+                    )
+                }
+                if (ui3D.boxSelectMode) {
+                    HudExitPill(
+                        label = "Box Select",
+                        testTag = "hud_exit_box_select_btn",
+                        onClick = onExitBoxSelect
+                    )
+                }
+                if (ui3D.tapToPlaceBoneMode && ui3D.mode == Mode3D.SKELETON) {
+                    HudExitPill(
+                        label = "Place Bone",
+                        testTag = "hud_exit_place_bone_btn",
+                        onClick = onExitPlaceBone
+                    )
+                }
+                if (ui3D.weightPaintMode && ui3D.mode == Mode3D.RIGGING) {
+                    HudExitPill(
+                        label = "Weight Paint",
+                        testTag = "hud_exit_weight_paint_btn",
+                        onClick = onExitWeightPaint
+                    )
+                }
+                if (ui3D.proportionalEditing) {
+                    HudExitPill(
+                        label = "Proportional",
+                        testTag = "hud_exit_proportional_btn",
+                        onClick = onExitProportional
+                    )
+                }
+            }
+        }
+
         // Top-Right: Live 3D Axis Orientation Gizmo (Isolated leaf observer; draw-only camera read)
         ViewportAxisGizmoPill(
             liveCameraFlow = liveCameraFlow,
@@ -1358,6 +1490,43 @@ private fun Viewport3DOverlayHUD(
             liveCameraFlow = liveCameraFlow,
             modifier = Modifier.align(Alignment.BottomStart)
         )
+    }
+}
+
+@Composable
+private fun HudExitPill(
+    label: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val sc = LocalStudioColors.current
+    Surface(
+        color = sc.panelElevated.copy(alpha = 0.90f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, sc.strongBorder.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = sc.textPrimary,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Turn off $label",
+                tint = sc.textSecondary,
+                modifier = Modifier.size(12.dp)
+            )
+        }
     }
 }
 

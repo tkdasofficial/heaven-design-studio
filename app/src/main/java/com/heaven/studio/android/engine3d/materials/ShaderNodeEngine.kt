@@ -1535,6 +1535,12 @@ object ShaderNodeEngine {
     }
 
     // Pure-Kotlin JSON persistence (safe for JVM unit tests + Android)
+    private fun Float.finiteD(fallback: Double = 0.0): Double = if (isFinite()) toDouble() else fallback
+    private fun JSONObject.optFiniteFloat(key: String, default: Float): Float {
+        val v = optDouble(key, default.toDouble())
+        return if (v.isFinite()) v.toFloat() else default
+    }
+
     fun encodeGraphJson(g: ShaderNodeGraph): JSONObject = JSONObject().apply {
         put("id", g.id)
         put("name", g.name)
@@ -1552,15 +1558,15 @@ object ShaderNodeEngine {
                     put("id", n.id)
                     put("type", n.type.name)
                     put("title", n.title)
-                    put("x", n.x.toDouble()); put("y", n.y.toDouble())
+                    put("x", n.x.finiteD()); put("y", n.y.finiteD())
                     put("groupId", n.groupId ?: JSONObject.NULL)
                     put("isOutputRoot", n.isOutputRoot)
-                    put("floatParams", JSONObject().apply { n.floatParams.forEach { (k, v) -> put(k, v.toDouble()) } })
+                    put("floatParams", JSONObject().apply { n.floatParams.forEach { (k, v) -> put(k, v.finiteD()) } })
                     put("colorParams", JSONObject().apply { n.colorParams.forEach { (k, v) -> put(k, v) } })
                     put("stringParams", JSONObject().apply { n.stringParams.forEach { (k, v) -> put(k, v) } })
                     put("rampStops", JSONArray().apply {
                         n.rampStops.forEach { s ->
-                            put(JSONObject().apply { put("pos", s.position.toDouble()); put("col", s.colorArgb) })
+                            put(JSONObject().apply { put("pos", s.position.finiteD()); put("col", s.colorArgb) })
                         }
                     })
                 })
@@ -1579,33 +1585,33 @@ object ShaderNodeEngine {
 
     fun decodeGraphJson(obj: JSONObject): ShaderNodeGraph {
         val groupsArr = obj.optJSONArray("groups") ?: JSONArray()
-        val groups = List(groupsArr.length()) { i ->
-            val g = groupsArr.getJSONObject(i)
-            ShaderNodeGroup(g.getString("id"), g.optString("name", "Group"), g.optLong("colorArgb", 0xFF334155))
+        val groups = (0 until groupsArr.length()).mapNotNull { i ->
+            val g = groupsArr.optJSONObject(i) ?: return@mapNotNull null
+            ShaderNodeGroup(g.optString("id", "grp_$i"), g.optString("name", "Group"), g.optLong("colorArgb", 0xFF334155))
         }
         val nodesArr = obj.optJSONArray("nodes") ?: JSONArray()
-        val nodes = List(nodesArr.length()) { i ->
-            val n = nodesArr.getJSONObject(i)
+        val nodes = (0 until nodesArr.length()).mapNotNull { i ->
+            val n = nodesArr.optJSONObject(i) ?: return@mapNotNull null
             val fp = HashMap<String, Float>()
-            n.optJSONObject("floatParams")?.let { o -> o.keys().forEach { k -> fp[k] = o.optDouble(k, 0.0).toFloat() } }
+            n.optJSONObject("floatParams")?.let { o -> o.keys().forEach { k -> fp[k] = o.optFiniteFloat(k, 0.0f) } }
             val cp = HashMap<String, Long>()
             n.optJSONObject("colorParams")?.let { o -> o.keys().forEach { k -> cp[k] = o.optLong(k, 0xFFFFFFFF) } }
             val sp = HashMap<String, String>()
             n.optJSONObject("stringParams")?.let { o -> o.keys().forEach { k -> sp[k] = o.optString(k, "") } }
             val stopsArr = n.optJSONArray("rampStops")
             val stops = if (stopsArr != null) {
-                List(stopsArr.length()) { j ->
-                    val s = stopsArr.getJSONObject(j)
-                    ColorRampStop(s.optDouble("pos", 0.0).toFloat(), s.optLong("col", 0xFFFFFFFF))
+                (0 until stopsArr.length()).mapNotNull { j ->
+                    val s = stopsArr.optJSONObject(j) ?: return@mapNotNull null
+                    ColorRampStop(s.optFiniteFloat("pos", 0.0f), s.optLong("col", 0xFFFFFFFF))
                 }
             } else listOf(ColorRampStop(0f, 0xFF000000), ColorRampStop(1f, 0xFFFFFFFF))
             val grpStr = n.optString("groupId", "")
             ShaderNode(
-                id = n.getString("id"),
+                id = n.optString("id", "node_$i"),
                 type = runCatching { ShaderNodeType.valueOf(n.optString("type")) }.getOrDefault(ShaderNodeType.PRINCIPLED_PBR),
                 title = n.optString("title", "Node"),
-                x = n.optDouble("x", 0.0).toFloat(),
-                y = n.optDouble("y", 0.0).toFloat(),
+                x = n.optFiniteFloat("x", 0.0f),
+                y = n.optFiniteFloat("y", 0.0f),
                 groupId = if (grpStr.isNotEmpty() && grpStr != "null") grpStr else null,
                 isOutputRoot = n.optBoolean("isOutputRoot", false),
                 floatParams = fp,
@@ -1615,14 +1621,14 @@ object ShaderNodeEngine {
             )
         }
         val linksArr = obj.optJSONArray("links") ?: JSONArray()
-        val links = List(linksArr.length()) { i ->
-            val l = linksArr.getJSONObject(i)
+        val links = (0 until linksArr.length()).mapNotNull { i ->
+            val l = linksArr.optJSONObject(i) ?: return@mapNotNull null
             ShaderLink(
                 id = l.optString("id", "slink_$i"),
-                fromNodeId = l.getString("fromNodeId"),
-                fromSocket = l.getString("fromSocket"),
-                toNodeId = l.getString("toNodeId"),
-                toSocket = l.getString("toSocket")
+                fromNodeId = l.optString("fromNodeId", ""),
+                fromSocket = l.optString("fromSocket", ""),
+                toNodeId = l.optString("toNodeId", ""),
+                toSocket = l.optString("toSocket", "")
             )
         }
         val outStr = obj.optString("outputNodeId", "")

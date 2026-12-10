@@ -148,6 +148,7 @@ uniform vec3 uEmissionColor;
 uniform float uUseVertexColor;
 uniform int uDoubleSided;
 
+uniform int uQualityTier; // 0 = LOW_BATTERY, 1 = BALANCED, 2 = HIGH
 uniform int uPreviewChannel;
 uniform int uWorkflowMode; // 0 = Metallic-Roughness, 1 = Specular-Glossiness
 uniform int uAlphaMode;
@@ -296,14 +297,14 @@ vec3 evalDirLight(
     vec3 kD = (vec3(1.0) - kS) * diffuseWeight;
     vec3 baseBrdf = kD * albedo / PI + specular;
 
-    if (clearcoat > 0.001) {
+    if (uQualityTier != 0 && clearcoat > 0.001) {
         float ccNdf = distributionGGX(N, H, clearcoatRough);
         float ccG = geometrySmith(N, V, L, clearcoatRough);
         float ccF = fresnelSchlick(max(dot(H, V), 0.0), vec3(0.04)).r;
         float ccSpec = (ccNdf * ccG * ccF) / denom;
         baseBrdf = baseBrdf * (1.0 - 0.25 * clearcoat * ccF) + vec3(ccSpec * clearcoat);
     }
-    if (sheen > 0.001) {
+    if (uQualityTier != 0 && sheen > 0.001) {
         float fresSheen = pow(clamp(1.0 - NdotV, 0.0, 1.0), 3.0);
         baseBrdf += albedo * (sheen * 0.35 * fresSheen);
     }
@@ -321,6 +322,17 @@ float computeShadowPCF(vec4 lightSpacePos, vec3 N, vec3 keyDirFromLight) {
     float currentDepth = projCoords.z - bias;
 
     float lit = 0.0;
+    if (uQualityTier == 0) {
+        vec2 offsets[4] = vec2[4](
+            vec2(-0.5, -0.5), vec2(0.5, -0.5),
+            vec2(-0.5,  0.5), vec2(0.5,  0.5)
+        );
+        for (int i = 0; i < 4; ++i) {
+            float pcfDepth = texture(uShadowMap, projCoords.xy + offsets[i] * uShadowTexelSize).r;
+            lit += (currentDepth <= pcfDepth) ? 1.0 : 0.0;
+        }
+        return mix(0.28, 1.0, lit * 0.25);
+    }
     for (int x = -1; x <= 1; ++x) {
         for (int y = -1; y <= 1; ++y) {
             float pcfDepth = texture(uShadowMap, projCoords.xy + vec2(float(x), float(y)) * uShadowTexelSize).r;
@@ -348,7 +360,7 @@ void main() {
     }
     vec3 V = normalize(uCameraPos - vWorldPos);
     mat3 tbn = computeTbn(N, vWorldPos, uv);
-    if (uHasHeightTex == 1 && uHeightScale > 0.0001) {
+    if (uQualityTier != 0 && uHasHeightTex == 1 && uHeightScale > 0.0001) {
         uv = parallaxUvOffset(uv, tbn, V, uHeightScale);
     }
     if (uHasNormalTex == 1) {
@@ -469,7 +481,7 @@ void main() {
     vec3 envSpec = mix(vec3(0.16, 0.17, 0.19), vec3(0.75, 0.80, 0.90), pow(reflHemi, 1.5));
     vec3 F_env = fresnelSchlick(max(dot(N, V), 0.0), F0);
     vec3 ambientSpecular = envSpec * F_env * (1.0 - roughness * 0.72) * (0.45 + 0.55 * uAmbientStrength) * ao;
-    if (clearcoatEff > 0.001) {
+    if (uQualityTier != 0 && clearcoatEff > 0.001) {
         float ccFenv = fresnelSchlick(max(dot(N, V), 0.0), vec3(0.04)).r;
         ambientSpecular += envSpec * ccFenv * (1.0 - ccRough * 0.8) * clearcoatEff * 0.5;
     }
@@ -708,7 +720,7 @@ void StudioRenderer::clearSurface() {
     surfaceClearRequested_ = true;
     surfaceChanged_ = true;
     cv_.notify_all();
-    surfaceSyncCv_.wait(lock, [this]() {
+    surfaceSyncCv_.wait_for(lock, std::chrono::milliseconds(450), [this]() {
         return !running_ || (!surfaceClearRequested_ && activeWindow_ == nullptr);
     });
 }
@@ -770,6 +782,15 @@ void StudioRenderer::submitFrame(RenderFramePacket&& packet) {
     std::lock_guard<std::mutex> lock(mutex_);
     latestFrame_ = std::move(packet);
     hasLatestFrame_ = true;
+    hasLatestCamUpdate_ = false;
+    framePending_ = true;
+    cv_.notify_all();
+}
+
+void StudioRenderer::submitCameraUpdate(CameraUpdatePacket&& cam) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    latestCamUpdate_ = std::move(cam);
+    hasLatestCamUpdate_ = true;
     framePending_ = true;
     cv_.notify_all();
 }
@@ -782,11 +803,12 @@ void StudioRenderer::renderLoop() {
         int targetW = 1;
         int targetH = 1;
         bool shouldRender = false;
+        bool appliedFullFrame = false;
 
         {
             std::unique_lock<std::mutex> lock(mutex_);
             cv_.wait(lock, [this]() {
-                return !running_ || surfaceChanged_ || (!paused_ && framePending_ && (hasLatestFrame_ || hasActiveFrame_) && activeWindow_ != nullptr);
+                return !running_ || surfaceChanged_ || (!paused_ && framePending_ && (hasLatestFrame_ || hasLatestCamUpdate_ || hasActiveFrame_) && activeWindow_ != nullptr);
             });
 
             if (!running_) {
@@ -813,10 +835,27 @@ void StudioRenderer::renderLoop() {
                     activeFrame_ = std::move(latestFrame_);
                     hasLatestFrame_ = false;
                     hasActiveFrame_ = true;
+                    appliedFullFrame = true;
+                }
+                if (hasLatestCamUpdate_ && hasActiveFrame_) {
+                    activeFrame_.sequence = latestCamUpdate_.sequence;
+                    std::memcpy(activeFrame_.viewMatrix, latestCamUpdate_.viewMatrix, sizeof(activeFrame_.viewMatrix));
+                    std::memcpy(activeFrame_.projMatrix, latestCamUpdate_.projMatrix, sizeof(activeFrame_.projMatrix));
+                    std::memcpy(activeFrame_.cameraEyeRel, latestCamUpdate_.cameraEyeRel, sizeof(activeFrame_.cameraEyeRel));
+                    std::memcpy(activeFrame_.cameraTargetRel, latestCamUpdate_.cameraTargetRel, sizeof(activeFrame_.cameraTargetRel));
+                    activeFrame_.cameraTargetWorldX = latestCamUpdate_.cameraTargetWorldX;
+                    activeFrame_.cameraTargetWorldZ = latestCamUpdate_.cameraTargetWorldZ;
+                    activeFrame_.cameraDistance = latestCamUpdate_.cameraDistance;
+                    activeFrame_.gizmoScale = latestCamUpdate_.gizmoScale;
+                    hasLatestCamUpdate_ = false;
                 }
                 framePending_ = false;
                 shouldRender = true;
             }
+        }
+
+        if (appliedFullFrame) {
+            shadowDirty_ = true;
         }
 
         if (needSurfaceClear) {
@@ -836,17 +875,43 @@ void StudioRenderer::renderLoop() {
         }
 
         if (needSurfaceSwap && newWindow != nullptr) {
-            if (activeWindow_) {
-                gl_.destroyWindowSurface();
-                ANativeWindow_release(activeWindow_);
+            destroyFramebuffers();
+            destroyShadowMap();
+            ANativeWindow* oldWindow = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                oldWindow = activeWindow_;
                 activeWindow_ = nullptr;
             }
+            if (oldWindow) {
+                gl_.destroyWindowSurface();
+                ANativeWindow_release(oldWindow);
+            }
+            if (gl_.isContextLost()) {
+                invalidateGlResourcesAfterContextLoss();
+                gl_.clearContextLost();
+            }
             if (gl_.createWindowSurface(newWindow)) {
-                activeWindow_ = newWindow;
-                ensureGlResources();
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    activeWindow_ = newWindow;
+                }
+                consecutiveSurfaceErrors_ = 0;
+                if (!ensureGlResources()) {
+                    fatalError_.store(true, std::memory_order_release);
+                    continue;
+                }
             } else {
                 ANativeWindow_release(newWindow);
                 LOGE("Failed to create EGL window surface");
+                if (gl_.isContextLost()) {
+                    invalidateGlResourcesAfterContextLoss();
+                    gl_.clearContextLost();
+                }
+                consecutiveSurfaceErrors_++;
+                if (consecutiveSurfaceErrors_ >= 5) {
+                    fatalError_.store(true, std::memory_order_release);
+                }
                 continue;
             }
         }
@@ -856,10 +921,40 @@ void StudioRenderer::renderLoop() {
         }
 
         if (!gl_.makeCurrent()) {
-            continue;
+            if (gl_.isContextLost()) {
+                invalidateGlResourcesAfterContextLoss();
+                gl_.clearContextLost();
+                consecutiveSurfaceErrors_++;
+                ANativeWindow* recoverWin = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    recoverWin = activeWindow_;
+                    if (recoverWin) ANativeWindow_acquire(recoverWin);
+                }
+                bool recovered = false;
+                if (recoverWin && consecutiveSurfaceErrors_ < 5) {
+                    recovered = gl_.createWindowSurface(recoverWin) && ensureGlResources();
+                }
+                if (recoverWin) ANativeWindow_release(recoverWin);
+                if (recovered) {
+                    consecutiveSurfaceErrors_ = 0;
+                } else {
+                    if (consecutiveSurfaceErrors_ >= 5) {
+                        fatalError_.store(true, std::memory_order_release);
+                    }
+                    continue;
+                }
+            } else {
+                consecutiveSurfaceErrors_++;
+                if (consecutiveSurfaceErrors_ >= 5) {
+                    fatalError_.store(true, std::memory_order_release);
+                }
+                continue;
+            }
         }
 
         if (!ensureGlResources()) {
+            fatalError_.store(true, std::memory_order_release);
             continue;
         }
 
@@ -875,7 +970,18 @@ void StudioRenderer::renderLoop() {
         renderFrameInternal(activeFrame_);
 
         if (gl_.swapBuffers()) {
+            consecutiveSurfaceErrors_ = 0;
             firstFramePresented_.store(true, std::memory_order_release);
+        } else if (gl_.isContextLost()) {
+            invalidateGlResourcesAfterContextLoss();
+            gl_.clearContextLost();
+            consecutiveSurfaceErrors_++;
+            if (consecutiveSurfaceErrors_ >= 5) {
+                fatalError_.store(true, std::memory_order_release);
+            } else {
+                std::lock_guard<std::mutex> lock(mutex_);
+                framePending_ = true;
+            }
         }
 
         auto t1 = std::chrono::steady_clock::now();
@@ -892,6 +998,8 @@ bool StudioRenderer::ensureGlResources() {
 
     glGetIntegerv(GL_MAX_SAMPLES, &cachedMaxSamples_);
     glGetIntegerv(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS, &maxVertTexUnits_);
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxFragTexUnits_);
+    if (maxFragTexUnits_ < 8) maxFragTexUnits_ = 8;
     bool pbrCompiled = false;
     if (maxVertTexUnits_ > 0) {
         pbrCompiled = pbrShader_.compileAndLink(kPbrVertexWithDispSrc, kPbrFragmentSrc, "StudioPBR");
@@ -909,6 +1017,7 @@ bool StudioRenderer::ensureGlResources() {
         !unlitShader_.compileAndLink(kUnlitVertexSrc, kUnlitFragmentSrc, "UnlitLinePoint") ||
         !resolveShader_.compileAndLink(kResolveVertexSrc, kResolveFragmentSrc, "ResolveFXAA")) {
         LOGE("Failed to compile one or more OpenGL ES 3.0 shaders");
+        fatalError_.store(true, std::memory_order_release);
         return false;
     }
 
@@ -932,6 +1041,7 @@ bool StudioRenderer::ensureGlResources() {
     pbrEmissionLoc_ = pbrShader_.uniformLocation("uEmissionColor");
     pbrUseVcLoc_ = pbrShader_.uniformLocation("uUseVertexColor");
     pbrDoubleSidedLoc_ = pbrShader_.uniformLocation("uDoubleSided");
+    pbrQualityTierLoc_ = pbrShader_.uniformLocation("uQualityTier");
     pbrPreviewChannelLoc_ = pbrShader_.uniformLocation("uPreviewChannel");
     pbrWorkflowModeLoc_ = pbrShader_.uniformLocation("uWorkflowMode");
     pbrAlphaModeLoc_ = pbrShader_.uniformLocation("uAlphaMode");
@@ -1128,6 +1238,48 @@ void StudioRenderer::destroyGlResources() {
     glResourcesReady_ = false;
 }
 
+void StudioRenderer::invalidateGlResourcesAfterContextLoss() {
+    msaaFbo_ = 0; msaaColorRb_ = 0; msaaDepthRb_ = 0;
+    resolveFbo_ = 0; resolveColorTex_ = 0; resolveDepthRb_ = 0;
+    fboW_ = 0; fboH_ = 0; fboSamples_ = 0;
+    offscreenAvailable_ = false;
+
+    shadowFbo_ = 0; shadowTex_ = 0; shadowSize_ = 0;
+    shadowAvailable_ = false;
+    shadowDirty_ = true;
+    lastShadowDist_ = -1.0;
+
+    meshCache_.invalidateAllWithoutGlDelete();
+    gpuTextures_.clear();
+
+    instanceVbo_ = 0;
+    instanceVboCapacityFloats_ = 0;
+    lastInstanceDataPtr_ = nullptr;
+    lastInstanceCount_ = 0;
+    cachedMaxSamples_ = 0;
+
+    quadVao_ = 0; quadVbo_ = 0;
+    gridVao_ = 0; gridPosVbo_ = 0; gridColVbo_ = 0;
+    axesVao_ = 0; axesPosVbo_ = 0; axesColVbo_ = 0;
+    gizmoVao_ = 0; gizmoPosVbo_ = 0; gizmoColVbo_ = 0;
+
+    lastGridStep_ = -1.0;
+    lastAxesOriginX_ = 1e30;
+    lastAxesOriginZ_ = 1e30;
+
+    pbrShader_.invalidateWithoutGlDelete();
+    shadowShader_.invalidateWithoutGlDelete();
+    unlitShader_.invalidateWithoutGlDelete();
+    resolveShader_.invalidateWithoutGlDelete();
+
+    glResourcesReady_ = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        knownMeshSigs_.clear();
+    }
+    contextResetGeneration_.fetch_add(1, std::memory_order_release);
+}
+
 void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, int qualityTier) {
     float clampedScale = std::clamp(resScale, 0.55f, 1.0f);
     int scaledW = std::max(1, static_cast<int>(std::round(width * clampedScale)));
@@ -1137,6 +1289,14 @@ void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, i
     int desiredSamples = (qualityTier == 2) ? 4 : (qualityTier == 1 ? 2 : 0);
     int targetSamples = (maxSamples >= 2 && desiredSamples >= 2) ? std::min(desiredSamples, maxSamples) : 0;
 
+    // On low-battery/low-end tier with native resolution and no MSAA, render straight to swapchain FBO 0
+    if (qualityTier == 0 && clampedScale >= 0.99f && targetSamples == 0) {
+        if (offscreenAvailable_) {
+            destroyFramebuffers();
+        }
+        return;
+    }
+
     if (offscreenAvailable_ && scaledW == fboW_ && scaledH == fboH_ && targetSamples == fboSamples_) {
         return;
     }
@@ -1145,6 +1305,21 @@ void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, i
     fboW_ = scaledW;
     fboH_ = scaledH;
     fboSamples_ = targetSamples;
+
+    auto attachSingleSampleDepth = [&](GLuint fbo) -> bool {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glGenRenderbuffers(1, &resolveDepthRb_);
+        glBindRenderbuffer(GL_RENDERBUFFER, resolveDepthRb_);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, fboW_, fboH_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, resolveDepthRb_);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            return true;
+        }
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, fboW_, fboH_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, resolveDepthRb_);
+        return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    };
 
     // Resolve texture FBO
     glGenFramebuffers(1, &resolveFbo_);
@@ -1160,15 +1335,14 @@ void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, i
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, resolveColorTex_, 0);
 
     if (fboSamples_ <= 1) {
-        glGenRenderbuffers(1, &resolveDepthRb_);
-        glBindRenderbuffer(GL_RENDERBUFFER, resolveDepthRb_);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, fboW_, fboH_);
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, resolveDepthRb_);
-    }
-
-    GLenum resolveStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    if (resolveStatus != GL_FRAMEBUFFER_COMPLETE) {
-        LOGW("Resolve FBO incomplete (0x%x), falling back to default swapchain FBO", resolveStatus);
+        if (!attachSingleSampleDepth(resolveFbo_)) {
+            LOGW("Resolve FBO incomplete, falling back to default swapchain FBO");
+            destroyFramebuffers();
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            return;
+        }
+    } else if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        LOGW("Resolve color FBO incomplete, falling back to default swapchain FBO");
         destroyFramebuffers();
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return;
@@ -1196,12 +1370,7 @@ void StudioRenderer::ensureFramebuffers(int width, int height, float resScale, i
             glDeleteRenderbuffers(1, &msaaDepthRb_); msaaDepthRb_ = 0;
             fboSamples_ = 0;
 
-            glBindFramebuffer(GL_FRAMEBUFFER, resolveFbo_);
-            glGenRenderbuffers(1, &resolveDepthRb_);
-            glBindRenderbuffer(GL_RENDERBUFFER, resolveDepthRb_);
-            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, fboW_, fboH_);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, resolveDepthRb_);
-            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            if (!attachSingleSampleDepth(resolveFbo_)) {
                 destroyFramebuffers();
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 return;
@@ -1238,18 +1407,25 @@ void StudioRenderer::ensureShadowMap(int size) {
 
     glGenTextures(1, &shadowTex_);
     glBindTexture(GL_TEXTURE_2D, shadowTex_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex_, 0);
     GLenum noneDraw = GL_NONE;
     glDrawBuffers(1, &noneDraw);
     glReadBuffer(GL_NONE);
 
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        // Fallback for GPUs that only support 16-bit depth renderable textures
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadowTex_, 0);
+        status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    }
+
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -1266,6 +1442,8 @@ void StudioRenderer::destroyShadowMap() {
     if (shadowTex_) { glDeleteTextures(1, &shadowTex_); shadowTex_ = 0; }
     shadowSize_ = 0;
     shadowAvailable_ = false;
+    shadowDirty_ = true;
+    lastShadowDist_ = -1.0;
 }
 
 void StudioRenderer::processPendingMeshes(size_t maxUploadsPerFrame, int cacheLimit) {
@@ -1281,6 +1459,9 @@ void StudioRenderer::processPendingMeshes(size_t maxUploadsPerFrame, int cacheLi
     }
 
     size_t safeLimit = static_cast<size_t>(std::max(cacheLimit, 32));
+    if (!batch.empty()) {
+        shadowDirty_ = true;
+    }
     for (auto& mesh : batch) {
         meshCache_.upload(std::move(mesh), instanceVbo_, safeLimit);
     }
@@ -1374,7 +1555,7 @@ void StudioRenderer::bindBatchPbrUniforms(const RenderBatchCommand& batch, int32
 
     auto bindSlot = [&](int unit, GLint hasLoc, GLint samplerLoc, int32_t key) {
         if (hasLoc < 0 || samplerLoc < 0) return;
-        if (key <= 0) {
+        if (unit >= maxFragTexUnits_ || key <= 0) {
             glUniform1i(hasLoc, 0);
             return;
         }
@@ -1591,62 +1772,87 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     if (shadowsActive) {
         Vec3 keyDir = Vec3(frame.keyLightDir[0], frame.keyLightDir[1], frame.keyLightDir[2]).normalized();
         Vec3 focus(frame.cameraTargetRel[0], frame.cameraTargetRel[1], frame.cameraTargetRel[2]);
-        float radius = static_cast<float>(std::clamp(frame.cameraDistance * 1.4, 8.0, 220.0));
-        Vec3 lightPos = focus - keyDir * (radius * 2.0f);
-        Vec3 up = (std::fabs(keyDir.y) > 0.95f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
-        Mat4 lightView = Mat4::lookAt(lightPos, focus, up);
-        Mat4 lightProj = Mat4::ortho(-radius, radius, -radius, radius, 0.5f, radius * 4.5f);
-        lightSpaceMatrix = Mat4::multiply(lightProj, lightView);
-
-        glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
-        glViewport(0, 0, shadowSize_, shadowSize_);
-        glEnable(GL_DEPTH_TEST);
-        glDepthMask(GL_TRUE);
-        glDisable(GL_BLEND);
-        glClear(GL_DEPTH_BUFFER_BIT);
-
-        glEnable(GL_CULL_FACE);
-        glCullFace(GL_FRONT);
-        cullModeState = 1;
-        glEnable(GL_POLYGON_OFFSET_FILL);
-        glPolygonOffset(2.0f, 4.0f);
-
-        shadowShader_.use();
-        glUniformMatrix4fv(shadowLightSpaceLoc_, 1, GL_FALSE, lightSpaceMatrix.m);
-
-        for (const auto& batch : frame.batches) {
-            if (!batch.drawTriangles || !batch.castShadows || batch.isTransparent || batch.instanceCount <= 0) continue;
-            GpuMesh* mesh = meshCache_.find(batch.meshSignature);
-            if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
-            if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
-
-            int desiredCull = batch.doubleSided ? 0 : 1;
-            if (desiredCull != cullModeState) {
-                if (desiredCull == 0) {
-                    glDisable(GL_CULL_FACE);
-                } else {
-                    if (cullModeState == 0) glEnable(GL_CULL_FACE);
-                    glCullFace(GL_FRONT);
-                }
-                cullModeState = desiredCull;
-            }
-            uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-            if (lastBoundVao != mesh->triVao) {
-                glBindVertexArray(mesh->triVao);
-                lastBoundVao = mesh->triVao;
-            }
-            GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
-            if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
-                const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
-                glDrawElementsInstanced(GL_TRIANGLES, drawCount, GL_UNSIGNED_SHORT, indexOffset, batch.instanceCount);
+        bool needShadowPass = shadowDirty_ || (lastShadowDist_ <= 0.0);
+        if (!needShadowPass) {
+            double distRatio = std::fabs(frame.cameraDistance - lastShadowDist_) / std::max(lastShadowDist_, 1.0);
+            float dfx = focus.x - lastShadowTargetRel_[0];
+            float dfy = focus.y - lastShadowTargetRel_[1];
+            float dfz = focus.z - lastShadowTargetRel_[2];
+            float focusDeltaSq = dfx * dfx + dfy * dfy + dfz * dfz;
+            float focusThresh = static_cast<float>(std::max(0.5, frame.cameraDistance * 0.12));
+            float dkx = keyDir.x - lastShadowKeyDir_.x;
+            float dky = keyDir.y - lastShadowKeyDir_.y;
+            float dkz = keyDir.z - lastShadowKeyDir_.z;
+            if (distRatio > 0.22 || focusDeltaSq > focusThresh * focusThresh || (dkx * dkx + dky * dky + dkz * dkz) > 1e-4f) {
+                needShadowPass = true;
             }
         }
 
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        glCullFace(GL_BACK);
-        glBindVertexArray(0);
-        lastBoundVao = 0;
-        cullModeState = -1;
+        if (needShadowPass) {
+            float radius = static_cast<float>(std::clamp(frame.cameraDistance * 1.4, 8.0, 220.0));
+            Vec3 lightPos = focus - keyDir * (radius * 2.0f);
+            Vec3 up = (std::fabs(keyDir.y) > 0.95f) ? Vec3(0.0f, 0.0f, 1.0f) : Vec3(0.0f, 1.0f, 0.0f);
+            Mat4 lightView = Mat4::lookAt(lightPos, focus, up);
+            Mat4 lightProj = Mat4::ortho(-radius, radius, -radius, radius, 0.5f, radius * 4.5f);
+            cachedLightSpaceMatrix_ = Mat4::multiply(lightProj, lightView);
+            lastShadowDist_ = frame.cameraDistance;
+            lastShadowTargetRel_[0] = focus.x;
+            lastShadowTargetRel_[1] = focus.y;
+            lastShadowTargetRel_[2] = focus.z;
+            lastShadowKeyDir_ = keyDir;
+            shadowDirty_ = false;
+
+            glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo_);
+            glViewport(0, 0, shadowSize_, shadowSize_);
+            glEnable(GL_DEPTH_TEST);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+            glClear(GL_DEPTH_BUFFER_BIT);
+
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_FRONT);
+            cullModeState = 1;
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(2.0f, 4.0f);
+
+            shadowShader_.use();
+            glUniformMatrix4fv(shadowLightSpaceLoc_, 1, GL_FALSE, cachedLightSpaceMatrix_.m);
+
+            for (const auto& batch : frame.batches) {
+                if (!batch.drawTriangles || !batch.castShadows || batch.isTransparent || batch.instanceCount <= 0) continue;
+                GpuMesh* mesh = meshCache_.find(batch.meshSignature);
+                if (!mesh || mesh->triVao == 0 || mesh->triIndexCount <= 0) continue;
+                if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
+
+                int desiredCull = batch.doubleSided ? 0 : 1;
+                if (desiredCull != cullModeState) {
+                    if (desiredCull == 0) {
+                        glDisable(GL_CULL_FACE);
+                    } else {
+                        if (cullModeState == 0) glEnable(GL_CULL_FACE);
+                        glCullFace(GL_FRONT);
+                    }
+                    cullModeState = desiredCull;
+                }
+                uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
+                if (lastBoundVao != mesh->triVao) {
+                    glBindVertexArray(mesh->triVao);
+                    lastBoundVao = mesh->triVao;
+                }
+                GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
+                if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
+                    const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
+                    glDrawElementsInstanced(GL_TRIANGLES, drawCount, GL_UNSIGNED_SHORT, indexOffset, batch.instanceCount);
+                }
+            }
+
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glCullFace(GL_BACK);
+            glBindVertexArray(0);
+            lastBoundVao = 0;
+            cullModeState = -1;
+        }
+        lightSpaceMatrix = cachedLightSpaceMatrix_;
     }
 
     // 2. Bind target scene framebuffer (MSAA FBO -> Resolve FBO -> Default Swapchain)
@@ -1694,6 +1900,9 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         glUniform1i(pbrShadowsEnabledLoc_, 0);
     }
     glUniform1i(pbrPreviewChannelLoc_, frame.materialPreviewChannel);
+    if (pbrQualityTierLoc_ >= 0) {
+        glUniform1i(pbrQualityTierLoc_, frame.qualityTier);
+    }
 
     cullModeState = -1;
     lastBoundVao = 0;
@@ -1764,6 +1973,9 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     pbrShader_.use();
     glUniform1i(pbrShadowsEnabledLoc_, 0);
     glUniform1i(pbrPreviewChannelLoc_, frame.materialPreviewChannel);
+    if (pbrQualityTierLoc_ >= 0) {
+        glUniform1i(pbrQualityTierLoc_, frame.qualityTier);
+    }
     for (const auto& batch : frame.batches) {
         if (!batch.drawTriangles || !batch.isTransparent || batch.instanceCount <= 0) continue;
         GpuMesh* mesh = meshCache_.find(batch.meshSignature);
@@ -1858,6 +2070,8 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFbo_);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolveFbo_);
             glBlitFramebuffer(0, 0, fboW_, fboH_, 0, 0, fboW_, fboH_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+            const GLenum invalidateAtt[] = { GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT };
+            glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 2, invalidateAtt);
         }
 
         glBindFramebuffer(GL_FRAMEBUFFER, 0);

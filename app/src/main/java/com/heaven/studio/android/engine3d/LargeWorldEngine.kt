@@ -66,28 +66,30 @@ data class AdaptiveScalabilityConfig(
                 capabilities.isLowRamDevice && selectedQuality == ViewportQuality.HIGH -> ViewportQuality.BALANCED
                 else -> selectedQuality
             }
+            val isLowTier = capabilities?.isLowRamDevice == true || capabilities?.tier == DevicePerformanceTier.LOW
             val coreScale = when {
                 capabilities == null -> 1.0f
+                isLowTier -> 0.72f
                 capabilities.cpuCores <= 4 -> 0.80f
-                capabilities.cpuCores >= 8 -> 1.15f
+                capabilities.tier == DevicePerformanceTier.HIGH && capabilities.cpuCores >= 8 -> 1.15f
                 else -> 1.0f
             }
             val baseConfig = when (effectiveTier) {
                 ViewportQuality.LOW_BATTERY -> AdaptiveScalabilityConfig(
                     maxRenderDistanceMeters = 3_500.0,
-                    maxLoadedChunks = 96,
+                    maxLoadedChunks = if (isLowTier) 64 else 96,
                     maxDrawInstancesPerFrame = (512 * coreScale).toInt().coerceAtLeast(256),
                     lodMultiplier = if (isInteracting) 0.52f else 0.70f,
-                    meshCacheLimit = 32,
+                    meshCacheLimit = if (isLowTier) 24 else 32,
                     qualityTier = effectiveTier,
                     isInteracting = isInteracting
                 )
                 ViewportQuality.BALANCED -> AdaptiveScalabilityConfig(
                     maxRenderDistanceMeters = 20_000.0,
-                    maxLoadedChunks = 256,
+                    maxLoadedChunks = if (isLowTier) 128 else 256,
                     maxDrawInstancesPerFrame = (1_800 * coreScale).toInt().coerceAtLeast(1_024),
                     lodMultiplier = if (isInteracting) 0.76f else 1.0f,
-                    meshCacheLimit = 64,
+                    meshCacheLimit = if (isLowTier) 40 else 64,
                     qualityTier = effectiveTier,
                     isInteracting = isInteracting
                 )
@@ -134,21 +136,28 @@ data class WorldRenderTelemetry(
     val lod3ProxyCount: Int = 0
 )
 
-data class InstanceTransformEntry(
-    val objectId: String,
-    val instanceIndex: Int,
-    val worldPos: Vec3d,
-    val relPos: Vec3,
-    val boundingRadius: Float,
-    val isSelected: Boolean,
-    val modelMatrix: FloatArray
-)
+class InstanceTransformEntry(
+    var objectId: String = "",
+    var instanceIndex: Int = 0,
+    var worldX: Double = 0.0,
+    var worldY: Double = 0.0,
+    var worldZ: Double = 0.0,
+    var relX: Float = 0f,
+    var relY: Float = 0f,
+    var relZ: Float = 0f,
+    var boundingRadius: Float = 0f,
+    var isSelected: Boolean = false,
+    val modelMatrix: FloatArray = FloatArray(16)
+) {
+    val worldPos: Vec3d get() = Vec3d(worldX, worldY, worldZ)
+    val relPos: Vec3 get() = Vec3(relX, relY, relZ)
+}
 
-data class InstancedDrawBatch(
-    val batchKey: String,
-    val prototypeObj: SceneObject3D,
-    val lodTier: LodTier,
-    val instances: List<InstanceTransformEntry>
+class InstancedDrawBatch(
+    var batchKey: String,
+    var prototypeObj: SceneObject3D,
+    var lodTier: LodTier,
+    var instances: MutableList<InstanceTransformEntry>
 )
 
 data class LargeWorldFramePlan(
@@ -396,8 +405,11 @@ class LargeWorldEngine {
     private val survivingScratch = ArrayList<Candidate>(256)
     private val loadedThisFrameScratch = HashSet<ChunkCoord>(64)
     private val visibleObjIdsScratch = HashSet<String>(128)
-    private val batchMapScratch = LinkedHashMap<String, MutableList<InstanceTransformEntry>>(64)
+    private val batchMapScratch = LinkedHashMap<String, ArrayList<InstanceTransformEntry>>(64)
     private val batchProtoScratch = HashMap<String, Pair<SceneObject3D, LodTier>>(64)
+    private val instanceEntryPool = ArrayList<InstanceTransformEntry>(256)
+    private val batchListPool = ArrayList<ArrayList<InstanceTransformEntry>>(64)
+    private val batchesScratch = ArrayList<InstancedDrawBatch>(64)
     private val batchKeyCache = java.util.IdentityHashMap<SceneObject3D, Array<String?>>(256)
     private var lastBatchKeySegmentsCap = -1
 
@@ -644,9 +656,15 @@ class LargeWorldEngine {
             }
         }
 
+        for (existingList in batchMapScratch.values) {
+            existingList.clear()
+            batchListPool.add(existingList)
+        }
         batchMapScratch.clear()
         batchProtoScratch.clear()
         visibleObjIdsScratch.clear()
+        batchesScratch.clear()
+        var instancePoolCursor = 0
         val segCap = adaptive.qualityTier.maxSegments
         if (lastBatchKeySegmentsCap != segCap || batchKeyCache.size > 4096) {
             batchKeyCache.clear()
@@ -675,40 +693,52 @@ class LargeWorldEngine {
                 batchKey = "$meshKey|${c.obj.materialId}|${c.obj.kind}|${c.isSelected}"
                 slots[slotIdx] = batchKey
             }
-            val model = FloatArray(16)
+            val instEntry = if (instancePoolCursor < instanceEntryPool.size) {
+                instanceEntryPool[instancePoolCursor++]
+            } else {
+                InstanceTransformEntry().also {
+                    instanceEntryPool.add(it)
+                    instancePoolCursor++
+                }
+            }
             c.worldTransform.writeRelativeMatrix(
-                model,
+                instEntry.modelMatrix,
                 origin,
                 offsetX = c.worldX - c.worldTransform.worldX,
                 offsetY = c.worldY - c.worldTransform.worldY,
                 offsetZ = c.worldZ - c.worldTransform.worldZ
             )
+            instEntry.objectId = c.obj.id
+            instEntry.instanceIndex = c.instanceIdx
+            instEntry.worldX = c.worldX
+            instEntry.worldY = c.worldY
+            instEntry.worldZ = c.worldZ
+            instEntry.relX = c.relX
+            instEntry.relY = c.relY
+            instEntry.relZ = c.relZ
+            instEntry.boundingRadius = c.radius
+            instEntry.isSelected = c.isSelected
+
             if (!batchProtoScratch.containsKey(batchKey)) {
                 batchProtoScratch[batchKey] = c.obj to c.lod
             }
             var bucketList = batchMapScratch[batchKey]
             if (bucketList == null) {
-                bucketList = ArrayList(8)
+                bucketList = if (batchListPool.isNotEmpty()) {
+                    batchListPool.removeAt(batchListPool.lastIndex)
+                } else {
+                    ArrayList(8)
+                }
                 batchMapScratch[batchKey] = bucketList
             }
-            bucketList.add(
-                InstanceTransformEntry(
-                    objectId = c.obj.id,
-                    instanceIndex = c.instanceIdx,
-                    worldPos = Vec3d(c.worldX, c.worldY, c.worldZ),
-                    relPos = Vec3(c.relX, c.relY, c.relZ),
-                    boundingRadius = c.radius,
-                    isSelected = c.isSelected,
-                    modelMatrix = model
-                )
-            )
+            bucketList.add(instEntry)
         }
 
-        val batches = ArrayList<InstancedDrawBatch>(batchMapScratch.size)
         for ((key, list) in batchMapScratch) {
             val (proto, lod) = batchProtoScratch.getValue(key)
-            batches.add(InstancedDrawBatch(key, proto, lod, list))
+            batchesScratch.add(InstancedDrawBatch(key, proto, lod, list))
         }
+        val batches = batchesScratch
 
         val totalActiveChunks = spatialIndex.activeChunkCount()
         val unloadedCount = (totalActiveChunks - loadedThisFrameScratch.size).coerceAtLeast(0)

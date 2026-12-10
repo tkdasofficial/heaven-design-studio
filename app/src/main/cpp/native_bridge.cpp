@@ -448,6 +448,45 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
     renderer->submitFrame(std::move(packet));
 }
 
+JNIEXPORT void JNICALL
+Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitCameraUpdate(
+    JNIEnv* env,
+    jobject /*thiz*/,
+    jlong handle,
+    jlong sequence,
+    jfloatArray viewMatrix,
+    jfloatArray projMatrix,
+    jfloat eyeX,
+    jfloat eyeY,
+    jfloat eyeZ,
+    jfloat targetRelX,
+    jfloat targetRelY,
+    jfloat targetRelZ,
+    jdouble targetWorldX,
+    jdouble targetWorldZ,
+    jdouble camDistance,
+    jfloat gizmoScale
+) {
+    auto* renderer = fromHandle(handle);
+    if (!renderer || !viewMatrix || !projMatrix) return;
+
+    heaven::CameraUpdatePacket cam;
+    cam.sequence = static_cast<uint64_t>(sequence);
+    env->GetFloatArrayRegion(viewMatrix, 0, 16, cam.viewMatrix);
+    env->GetFloatArrayRegion(projMatrix, 0, 16, cam.projMatrix);
+    cam.cameraEyeRel[0] = eyeX;
+    cam.cameraEyeRel[1] = eyeY;
+    cam.cameraEyeRel[2] = eyeZ;
+    cam.cameraTargetRel[0] = targetRelX;
+    cam.cameraTargetRel[1] = targetRelY;
+    cam.cameraTargetRel[2] = targetRelZ;
+    cam.cameraTargetWorldX = targetWorldX;
+    cam.cameraTargetWorldZ = targetWorldZ;
+    cam.cameraDistance = camDistance;
+    cam.gizmoScale = gizmoScale;
+    renderer->submitCameraUpdate(std::move(cam));
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasPresentedFirstFrame(
     JNIEnv* /*env*/,
@@ -456,6 +495,36 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasPresentedF
 ) {
     auto* renderer = fromHandle(handle);
     return (renderer && renderer->hasPresentedFirstFrame()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasFatalError(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* renderer = fromHandle(handle);
+    return (renderer && renderer->hasFatalError()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeGetContextResetGeneration(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* renderer = fromHandle(handle);
+    return renderer ? static_cast<jlong>(renderer->contextResetGeneration()) : 0L;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeGetLastFrameRenderUs(
+    JNIEnv* /*env*/,
+    jobject /*thiz*/,
+    jlong handle
+) {
+    auto* renderer = fromHandle(handle);
+    return renderer ? static_cast<jlong>(renderer->lastFrameRenderUs()) : 0L;
 }
 
 } // extern "C"

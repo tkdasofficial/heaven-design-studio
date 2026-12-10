@@ -73,10 +73,18 @@ internal fun LeftTexturePaintStudioPage3D(
                 onClick = { viewModel.set3DMode(if (ui3D.mode == Mode3D.TEXTURE_PAINT) Mode3D.OBJECT else Mode3D.TEXTURE_PAINT) },
                 modifier = Modifier.weight(1f).testTag("toggle_3d_paint_mode_btn")
             )
+            val splitActive = paint.texturePaintLayoutSplit || ui3D.texture2DEditorOpen
             StudioSegmentedTab(
-                label = if (paint.texturePaintLayoutSplit) "2D Split: ON" else "2D Split",
-                selected = paint.texturePaintLayoutSplit || ui3D.texture2DEditorOpen,
-                onClick = { viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = !it.texturePaintLayoutSplit) } },
+                label = if (splitActive) "2D Split: ON" else "2D Split",
+                selected = splitActive,
+                onClick = {
+                    if (splitActive) {
+                        viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = false) }
+                        viewModel.setTexture2DEditorOpen(false)
+                    } else {
+                        viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = true) }
+                    }
+                },
                 modifier = Modifier.testTag("toggle_2d_paint_split_btn")
             )
         }

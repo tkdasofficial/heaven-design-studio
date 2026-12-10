@@ -9,14 +9,20 @@ import java.nio.ByteOrder
 
 object AnimationJsonCodec {
 
+    private fun Float.finiteD(fallback: Double = 0.0): Double = if (isFinite()) toDouble() else fallback
+    private fun JSONObject.optFiniteFloat(key: String, default: Float): Float {
+        val v = optDouble(key, default.toDouble())
+        return if (v.isFinite()) v.toFloat() else default
+    }
+
     fun encodeShapeKeys(keys: List<ShapeKeySpec>): JSONArray = JSONArray().apply {
         keys.forEach { sk ->
             put(JSONObject().apply {
                 put("id", sk.id)
                 put("name", sk.name)
-                put("weight", sk.weight.toDouble())
-                put("minWeight", sk.minWeight.toDouble())
-                put("maxWeight", sk.maxWeight.toDouble())
+                put("weight", sk.weight.finiteD())
+                put("minWeight", sk.minWeight.finiteD())
+                put("maxWeight", sk.maxWeight.finiteD(1.0))
                 put("muted", sk.muted)
                 put("category", sk.category)
                 if (sk.vertexIndices.isNotEmpty()) put("idxB64", intsToB64(sk.vertexIndices))
@@ -28,14 +34,14 @@ object AnimationJsonCodec {
 
     fun decodeShapeKeys(arr: JSONArray?): List<ShapeKeySpec> {
         if (arr == null) return emptyList()
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             ShapeKeySpec(
-                id = o.getString("id"),
+                id = o.optString("id", "sk_$i"),
                 name = o.optString("name", "Key_${i + 1}"),
-                weight = o.optDouble("weight", 0.0).toFloat(),
-                minWeight = o.optDouble("minWeight", 0.0).toFloat(),
-                maxWeight = o.optDouble("maxWeight", 1.0).toFloat(),
+                weight = o.optFiniteFloat("weight", 0.0f),
+                minWeight = o.optFiniteFloat("minWeight", 0.0f),
+                maxWeight = o.optFiniteFloat("maxWeight", 1.0f),
                 muted = o.optBoolean("muted", false),
                 vertexIndices = o.optString("idxB64", "").takeIf { it.isNotEmpty() }?.let { b64ToInts(it) } ?: IntArray(0),
                 positionDeltas = o.optString("posB64", "").takeIf { it.isNotEmpty() }?.let { b64ToFloats(it) } ?: FloatArray(0),
@@ -57,14 +63,14 @@ object AnimationJsonCodec {
         put("markers", JSONArray().apply {
             clip.markers.forEach { m ->
                 put(JSONObject().apply {
-                    put("id", m.id); put("frame", m.frame.toDouble()); put("name", m.name); put("colorArgb", m.colorArgb)
+                    put("id", m.id); put("frame", m.frame.finiteD(1.0)); put("name", m.name); put("colorArgb", m.colorArgb)
                 })
             }
         })
         put("events", JSONArray().apply {
             clip.events.forEach { e ->
                 put(JSONObject().apply {
-                    put("id", e.id); put("frame", e.frame.toDouble()); put("name", e.name)
+                    put("id", e.id); put("frame", e.frame.finiteD(1.0)); put("name", e.name)
                     put("category", e.category); put("payload", e.payload)
                 })
             }
@@ -76,9 +82,9 @@ object AnimationJsonCodec {
                     put("keys", JSONArray().apply {
                         vt.keys.forEach { k ->
                             put(JSONObject().apply {
-                                put("id", k.id); put("frame", k.frame.toDouble())
-                                put("viseme", k.viseme.name); put("intensity", k.intensity.toDouble())
-                                put("holdFrames", k.holdFrames.toDouble())
+                                put("id", k.id); put("frame", k.frame.finiteD(1.0))
+                                put("viseme", k.viseme.name); put("intensity", k.intensity.finiteD(1.0))
+                                put("holdFrames", k.holdFrames.finiteD(1.0))
                             })
                         }
                     })
@@ -89,8 +95,8 @@ object AnimationJsonCodec {
             put("audioTrack", JSONObject().apply {
                 put("id", a.id); put("fileName", a.fileName); put("formatLabel", a.formatLabel)
                 put("durationMs", a.durationMs); put("sampleRateHz", a.sampleRateHz); put("channels", a.channels)
-                put("startOffsetFrame", a.startOffsetFrame.toDouble()); put("summary", a.summary)
-                put("waveformPeaks", JSONArray().apply { a.waveformPeaks.forEach { put(it.toDouble()) } })
+                put("startOffsetFrame", a.startOffsetFrame.finiteD(1.0)); put("summary", a.summary)
+                put("waveformPeaks", JSONArray().apply { a.waveformPeaks.forEach { put(it.finiteD()) } })
             })
         }
         put("rootMotionSettings", JSONObject().apply {
@@ -100,7 +106,7 @@ object AnimationJsonCodec {
             put("extractHorizontalTranslation", rm.extractHorizontalTranslation)
             put("extractVerticalTranslation", rm.extractVerticalTranslation)
             put("extractYawRotation", rm.extractYawRotation)
-            put("strideScale", rm.strideScale.toDouble())
+            put("strideScale", rm.strideScale.finiteD(1.0))
             put("applyOffsetToArmatureObject", rm.applyOffsetToArmatureObject)
         })
     }
@@ -108,37 +114,39 @@ object AnimationJsonCodec {
     fun decodeClipData(o: JSONObject, idx: Int): AnimationClipData {
         val layersArr = o.optJSONArray("layers")
         val layers = if (layersArr != null && layersArr.length() > 0) {
-            List(layersArr.length()) { i -> decodeLayer(layersArr.getJSONObject(i)) }
+            (0 until layersArr.length()).mapNotNull { i ->
+                layersArr.optJSONObject(i)?.let { l -> runCatching { decodeLayer(l) }.getOrNull() }
+            }.ifEmpty { listOf(AnimationLayer("layer_base", "Base Layer")) }
         } else listOf(AnimationLayer("layer_base", "Base Layer"))
 
         val markersArr = o.optJSONArray("markers") ?: JSONArray()
-        val markers = List(markersArr.length()) { i ->
-            val m = markersArr.getJSONObject(i)
-            AnimationMarker(m.getString("id"), m.optDouble("frame", 1.0).toFloat(), m.optString("name", "M$i"), m.optLong("colorArgb", 0xFFF59E0BL))
+        val markers = (0 until markersArr.length()).mapNotNull { i ->
+            val m = markersArr.optJSONObject(i) ?: return@mapNotNull null
+            AnimationMarker(m.optString("id", "m_$i"), m.optFiniteFloat("frame", 1.0f), m.optString("name", "M$i"), m.optLong("colorArgb", 0xFFF59E0BL))
         }
 
         val eventsArr = o.optJSONArray("events") ?: JSONArray()
-        val events = List(eventsArr.length()) { i ->
-            val e = eventsArr.getJSONObject(i)
-            AnimationEvent(e.getString("id"), e.optDouble("frame", 1.0).toFloat(), e.optString("name", "Event"), e.optString("category", "Gameplay"), e.optString("payload", ""))
+        val events = (0 until eventsArr.length()).mapNotNull { i ->
+            val e = eventsArr.optJSONObject(i) ?: return@mapNotNull null
+            AnimationEvent(e.optString("id", "ev_$i"), e.optFiniteFloat("frame", 1.0f), e.optString("name", "Event"), e.optString("category", "Gameplay"), e.optString("payload", ""))
         }
 
         val vtArr = o.optJSONArray("visemeTracks") ?: JSONArray()
-        val visemeTracks = List(vtArr.length()) { i ->
-            val vt = vtArr.getJSONObject(i)
+        val visemeTracks = (0 until vtArr.length()).mapNotNull { i ->
+            val vt = vtArr.optJSONObject(i) ?: return@mapNotNull null
             val ks = vt.optJSONArray("keys") ?: JSONArray()
             VisemeTrack(
-                id = vt.getString("id"),
-                targetObjectId = vt.getString("targetObjectId"),
+                id = vt.optString("id", "vt_$i"),
+                targetObjectId = vt.optString("targetObjectId", ""),
                 muted = vt.optBoolean("muted", false),
-                keys = List(ks.length()) { ki ->
-                    val ko = ks.getJSONObject(ki)
+                keys = (0 until ks.length()).mapNotNull { ki ->
+                    val ko = ks.optJSONObject(ki) ?: return@mapNotNull null
                     VisemeKeyframe(
-                        id = ko.getString("id"),
-                        frame = ko.optDouble("frame", 1.0).toFloat(),
+                        id = ko.optString("id", "vk_$ki"),
+                        frame = ko.optFiniteFloat("frame", 1.0f),
                         viseme = enumOrDefault(ko.optString("viseme"), VisemeId.REST),
-                        intensity = ko.optDouble("intensity", 1.0).toFloat(),
-                        holdFrames = ko.optDouble("holdFrames", 1.0).toFloat()
+                        intensity = ko.optFiniteFloat("intensity", 1.0f),
+                        holdFrames = ko.optFiniteFloat("holdFrames", 1.0f)
                     )
                 }
             )
@@ -148,14 +156,14 @@ object AnimationJsonCodec {
         val audio = audioObj?.let { a ->
             val pk = a.optJSONArray("waveformPeaks")
             AudioTrackRef(
-                id = a.getString("id"),
+                id = a.optString("id", "audio_1"),
                 fileName = a.optString("fileName", "audio.wav"),
                 formatLabel = a.optString("formatLabel", "WAV"),
                 durationMs = a.optLong("durationMs", 0L),
                 sampleRateHz = a.optInt("sampleRateHz", 44100),
                 channels = a.optInt("channels", 1),
-                startOffsetFrame = a.optDouble("startOffsetFrame", 1.0).toFloat(),
-                waveformPeaks = if (pk != null) List(pk.length()) { pi -> pk.optDouble(pi, 0.0).toFloat() } else emptyList(),
+                startOffsetFrame = a.optFiniteFloat("startOffsetFrame", 1.0f),
+                waveformPeaks = if (pk != null) List(pk.length()) { pi -> pk.optDouble(pi, 0.0).let { if (it.isFinite()) it.toFloat() else 0f } } else emptyList(),
                 summary = a.optString("summary", "")
             )
         }
@@ -168,13 +176,13 @@ object AnimationJsonCodec {
                 extractHorizontalTranslation = rmObj.optBoolean("extractHorizontalTranslation", true),
                 extractVerticalTranslation = rmObj.optBoolean("extractVerticalTranslation", false),
                 extractYawRotation = rmObj.optBoolean("extractYawRotation", true),
-                strideScale = rmObj.optDouble("strideScale", 1.0).toFloat(),
+                strideScale = rmObj.optFiniteFloat("strideScale", 1.0f),
                 applyOffsetToArmatureObject = rmObj.optBoolean("applyOffsetToArmatureObject", true)
             )
         } else RootMotionSettings()
 
         return AnimationClipData(
-            id = o.getString("id"),
+            id = o.optString("id", "clip_$idx"),
             name = o.optString("name", "Action_${idx + 1}"),
             startFrame = o.optInt("startFrame", 1),
             endFrame = o.optInt("endFrame", 120),
@@ -192,7 +200,7 @@ object AnimationJsonCodec {
 
     private fun encodeLayer(l: AnimationLayer): JSONObject = JSONObject().apply {
         put("id", l.id); put("name", l.name); put("blendMode", l.blendMode.name)
-        put("weight", l.weight.toDouble()); put("muted", l.muted); put("solo", l.solo); put("locked", l.locked)
+        put("weight", l.weight.finiteD(1.0)); put("muted", l.muted); put("solo", l.solo); put("locked", l.locked)
         l.boneMask?.let { m ->
             put("boneMask", JSONObject().apply {
                 put("id", m.id); put("name", m.name); put("preset", m.preset.name); put("invert", m.invert)
@@ -244,10 +252,10 @@ object AnimationJsonCodec {
                             put("keyframes", JSONArray().apply {
                                 ch.keyframes.forEach { kf ->
                                     put(JSONObject().apply {
-                                        put("id", kf.id); put("frame", kf.frame.toDouble()); put("value", kf.value.toDouble())
+                                        put("id", kf.id); put("frame", kf.frame.finiteD(1.0)); put("value", kf.value.finiteD())
                                         put("interp", kf.interpolation.name); put("hMode", kf.handleMode.name)
-                                        put("inX", kf.handleIn.x.toDouble()); put("inY", kf.handleIn.y.toDouble())
-                                        put("outX", kf.handleOut.x.toDouble()); put("outY", kf.handleOut.y.toDouble())
+                                        put("inX", kf.handleIn.x.finiteD(-3.0)); put("inY", kf.handleIn.y.finiteD())
+                                        put("outX", kf.handleOut.x.finiteD(3.0)); put("outY", kf.handleOut.y.finiteD())
                                     })
                                 }
                             })
@@ -258,9 +266,9 @@ object AnimationJsonCodec {
                     put("quatKeys", JSONArray().apply {
                         t.quatRotationKeys.forEach { q ->
                             put(JSONObject().apply {
-                                put("id", q.id); put("frame", q.frame.toDouble())
-                                put("qx", q.qx.toDouble()); put("qy", q.qy.toDouble())
-                                put("qz", q.qz.toDouble()); put("qw", q.qw.toDouble())
+                                put("id", q.id); put("frame", q.frame.finiteD(1.0))
+                                put("qx", q.qx.finiteD()); put("qy", q.qy.finiteD())
+                                put("qz", q.qz.finiteD()); put("qw", q.qw.finiteD(1.0))
                                 put("interp", q.interpolation.name)
                             })
                         }
@@ -272,26 +280,26 @@ object AnimationJsonCodec {
 
     private fun decodeTracks(arr: JSONArray?): List<AnimationTrack> {
         if (arr == null) return emptyList()
-        return List(arr.length()) { ti ->
-            val o = arr.getJSONObject(ti)
+        return (0 until arr.length()).mapNotNull { ti ->
+            val o = arr.optJSONObject(ti) ?: return@mapNotNull null
             val chArr = o.optJSONArray("channels") ?: JSONArray()
-            val channels = List(chArr.length()) { ci ->
-                val co = chArr.getJSONObject(ci)
+            val channels = (0 until chArr.length()).mapNotNull { ci ->
+                val co = chArr.optJSONObject(ci) ?: return@mapNotNull null
                 val kfArr = co.optJSONArray("keyframes") ?: JSONArray()
-                val kfs = List(kfArr.length()) { ki ->
-                    val ko = kfArr.getJSONObject(ki)
+                val kfs = (0 until kfArr.length()).mapNotNull { ki ->
+                    val ko = kfArr.optJSONObject(ki) ?: return@mapNotNull null
                     AnimationKeyframe(
-                        id = ko.getString("id"),
-                        frame = ko.optDouble("frame", 1.0).toFloat(),
-                        value = ko.optDouble("value", 0.0).toFloat(),
+                        id = ko.optString("id", "kf_$ki"),
+                        frame = ko.optFiniteFloat("frame", 1.0f),
+                        value = ko.optFiniteFloat("value", 0.0f),
                         interpolation = enumOrDefault(ko.optString("interp"), KeyframeInterpolationType.BEZIER),
                         handleMode = enumOrDefault(ko.optString("hMode"), TangentHandleMode.AUTO),
-                        handleIn = BezierHandle(ko.optDouble("inX", -3.0).toFloat(), ko.optDouble("inY", 0.0).toFloat()),
-                        handleOut = BezierHandle(ko.optDouble("outX", 3.0).toFloat(), ko.optDouble("outY", 0.0).toFloat())
+                        handleIn = BezierHandle(ko.optFiniteFloat("inX", -3.0f), ko.optFiniteFloat("inY", 0.0f)),
+                        handleOut = BezierHandle(ko.optFiniteFloat("outX", 3.0f), ko.optFiniteFloat("outY", 0.0f))
                     )
                 }
                 AnimationChannel(
-                    id = co.getString("id"),
+                    id = co.optString("id", "ch_$ci"),
                     property = enumOrDefault(co.optString("property"), AnimationProperty.LOC_X),
                     subTargetId = co.optString("subTargetId", "").takeIf { it.isNotEmpty() && it != "null" },
                     keyframes = kfs,
@@ -305,23 +313,23 @@ object AnimationJsonCodec {
                 )
             }
             val qArr = o.optJSONArray("quatKeys") ?: JSONArray()
-            val quats = List(qArr.length()) { qi ->
-                val qo = qArr.getJSONObject(qi)
+            val quats = (0 until qArr.length()).mapNotNull { qi ->
+                val qo = qArr.optJSONObject(qi) ?: return@mapNotNull null
                 QuaternionKeyframe(
-                    id = qo.getString("id"),
-                    frame = qo.optDouble("frame", 1.0).toFloat(),
-                    qx = qo.optDouble("qx", 0.0).toFloat(),
-                    qy = qo.optDouble("qy", 0.0).toFloat(),
-                    qz = qo.optDouble("qz", 0.0).toFloat(),
-                    qw = qo.optDouble("qw", 1.0).toFloat(),
+                    id = qo.optString("id", "qk_$qi"),
+                    frame = qo.optFiniteFloat("frame", 1.0f),
+                    qx = qo.optFiniteFloat("qx", 0.0f),
+                    qy = qo.optFiniteFloat("qy", 0.0f),
+                    qz = qo.optFiniteFloat("qz", 0.0f),
+                    qw = qo.optFiniteFloat("qw", 1.0f),
                     interpolation = enumOrDefault(qo.optString("interp"), KeyframeInterpolationType.LINEAR)
                 )
             }
             AnimationTrack(
-                id = o.getString("id"),
+                id = o.optString("id", "trk_$ti"),
                 name = o.optString("name", "Track_${ti + 1}"),
                 targetKind = enumOrDefault(o.optString("targetKind"), AnimationTargetKind.OBJECT),
-                targetObjectId = o.getString("targetObjectId"),
+                targetObjectId = o.optString("targetObjectId", ""),
                 targetBoneId = o.optString("targetBoneId", "").takeIf { it.isNotEmpty() && it != "null" },
                 channels = channels,
                 quatRotationKeys = quats,
@@ -342,10 +350,10 @@ object AnimationJsonCodec {
                     p.bones.forEach { b ->
                         put(JSONObject().apply {
                             put("boneId", b.boneId); put("boneName", b.boneName)
-                            put("lx", b.locX.toDouble()); put("ly", b.locY.toDouble()); put("lz", b.locZ.toDouble())
-                            put("rx", b.rotX.toDouble()); put("ry", b.rotY.toDouble()); put("rz", b.rotZ.toDouble())
-                            put("sx", b.scaleX.toDouble()); put("sy", b.scaleY.toDouble()); put("sz", b.scaleZ.toDouble())
-                            put("ikFk", b.ikFkBlend.toDouble())
+                            put("lx", b.locX.finiteD()); put("ly", b.locY.finiteD()); put("lz", b.locZ.finiteD())
+                            put("rx", b.rotX.finiteD()); put("ry", b.rotY.finiteD()); put("rz", b.rotZ.finiteD())
+                            put("sx", b.scaleX.finiteD(1.0)); put("sy", b.scaleY.finiteD(1.0)); put("sz", b.scaleZ.finiteD(1.0))
+                            put("ikFk", b.ikFkBlend.finiteD(1.0))
                         })
                     }
                 })
@@ -355,30 +363,30 @@ object AnimationJsonCodec {
 
     fun decodePoseLibrary(arr: JSONArray?): List<PoseAsset> {
         if (arr == null) return emptyList()
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val bArr = o.optJSONArray("bones") ?: JSONArray()
             PoseAsset(
-                id = o.getString("id"),
+                id = o.optString("id", "pose_$i"),
                 name = o.optString("name", "Pose_${i + 1}"),
                 category = o.optString("category", "General"),
                 armatureProfile = enumOrDefault(o.optString("profile"), SkeletonProfile.HUMAN),
                 createdAt = o.optLong("createdAt", 0L),
-                bones = List(bArr.length()) { bi ->
-                    val bo = bArr.getJSONObject(bi)
+                bones = (0 until bArr.length()).mapNotNull { bi ->
+                    val bo = bArr.optJSONObject(bi) ?: return@mapNotNull null
                     BonePoseSnapshot(
-                        boneId = bo.getString("boneId"),
+                        boneId = bo.optString("boneId", "bone_$bi"),
                         boneName = bo.optString("boneName", "Bone"),
-                        locX = bo.optDouble("lx", 0.0).toFloat(),
-                        locY = bo.optDouble("ly", 0.0).toFloat(),
-                        locZ = bo.optDouble("lz", 0.0).toFloat(),
-                        rotX = bo.optDouble("rx", 0.0).toFloat(),
-                        rotY = bo.optDouble("ry", 0.0).toFloat(),
-                        rotZ = bo.optDouble("rz", 0.0).toFloat(),
-                        scaleX = bo.optDouble("sx", 1.0).toFloat(),
-                        scaleY = bo.optDouble("sy", 1.0).toFloat(),
-                        scaleZ = bo.optDouble("sz", 1.0).toFloat(),
-                        ikFkBlend = bo.optDouble("ikFk", 1.0).toFloat()
+                        locX = bo.optFiniteFloat("lx", 0.0f),
+                        locY = bo.optFiniteFloat("ly", 0.0f),
+                        locZ = bo.optFiniteFloat("lz", 0.0f),
+                        rotX = bo.optFiniteFloat("rx", 0.0f),
+                        rotY = bo.optFiniteFloat("ry", 0.0f),
+                        rotZ = bo.optFiniteFloat("rz", 0.0f),
+                        scaleX = bo.optFiniteFloat("sx", 1.0f),
+                        scaleY = bo.optFiniteFloat("sy", 1.0f),
+                        scaleZ = bo.optFiniteFloat("sz", 1.0f),
+                        ikFkBlend = bo.optFiniteFloat("ikFk", 1.0f)
                     )
                 }
             )
@@ -390,14 +398,14 @@ object AnimationJsonCodec {
             put(JSONObject().apply {
                 put("id", rp.id); put("name", rp.name); put("sourceLabel", rp.sourceLabel)
                 put("targetArmatureId", rp.targetArmatureId)
-                put("hipHeightRatio", rp.hipHeightRatio.toDouble()); put("preserveRootMotion", rp.preserveRootMotion)
+                put("hipHeightRatio", rp.hipHeightRatio.finiteD(1.0)); put("preserveRootMotion", rp.preserveRootMotion)
                 put("mappings", JSONArray().apply {
                     rp.mappings.forEach { m ->
                         put(JSONObject().apply {
                             put("src", m.sourceBoneName); put("tgtId", m.targetBoneId ?: JSONObject.NULL)
                             put("tgtName", m.targetBoneName ?: JSONObject.NULL)
                             put("tag", m.canonicalTag?.name ?: JSONObject.NULL)
-                            put("conf", m.confidence.toDouble()); put("manual", m.manualOverride)
+                            put("conf", m.confidence.finiteD(1.0)); put("manual", m.manualOverride)
                         })
                     }
                 })
@@ -407,25 +415,25 @@ object AnimationJsonCodec {
 
     fun decodeRetargetProfiles(arr: JSONArray?): List<RetargetProfile> {
         if (arr == null) return emptyList()
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val mArr = o.optJSONArray("mappings") ?: JSONArray()
             RetargetProfile(
-                id = o.getString("id"),
+                id = o.optString("id", "rp_$i"),
                 name = o.optString("name", "Profile_${i + 1}"),
                 sourceLabel = o.optString("sourceLabel", "BVH/External"),
                 targetArmatureId = o.optString("targetArmatureId", ""),
-                hipHeightRatio = o.optDouble("hipHeightRatio", 1.0).toFloat(),
+                hipHeightRatio = o.optFiniteFloat("hipHeightRatio", 1.0f),
                 preserveRootMotion = o.optBoolean("preserveRootMotion", true),
-                mappings = List(mArr.length()) { mi ->
-                    val mo = mArr.getJSONObject(mi)
+                mappings = (0 until mArr.length()).mapNotNull { mi ->
+                    val mo = mArr.optJSONObject(mi) ?: return@mapNotNull null
                     val tagStr = mo.optString("tag", "")
                     BoneMappingEntry(
-                        sourceBoneName = mo.getString("src"),
+                        sourceBoneName = mo.optString("src", ""),
                         targetBoneId = mo.optString("tgtId", "").takeIf { it.isNotEmpty() && it != "null" },
                         targetBoneName = mo.optString("tgtName", "").takeIf { it.isNotEmpty() && it != "null" },
                         canonicalTag = if (tagStr.isNotEmpty() && tagStr != "null") runCatching { HumanoidCanonicalBone.valueOf(tagStr) }.getOrNull() else null,
-                        confidence = mo.optDouble("conf", 1.0).toFloat(),
+                        confidence = mo.optFiniteFloat("conf", 1.0f),
                         manualOverride = mo.optBoolean("manual", false)
                     )
                 }
@@ -439,10 +447,10 @@ object AnimationJsonCodec {
                 put("id", d.id); put("name", d.name); put("kind", d.kind.name)
                 put("targetObjectId", d.targetObjectId); put("targetBoneId", d.targetBoneId ?: JSONObject.NULL)
                 put("driverSourceObjectId", d.driverSourceObjectId ?: JSONObject.NULL)
-                put("axis", d.axis); put("wheelRadius", d.wheelRadiusMeters.toDouble())
-                put("steerAngle", d.steeringAngleDeg.toDouble()); put("suspTravel", d.suspensionTravelMeters.toDouble())
-                put("minLimit", d.minLimit.toDouble()); put("maxLimit", d.maxLimit.toDouble())
-                put("rpm", d.rpmOrSpeed.toDouble()); put("val", d.currentValue.toDouble())
+                put("axis", d.axis); put("wheelRadius", d.wheelRadiusMeters.finiteD(0.34))
+                put("steerAngle", d.steeringAngleDeg.finiteD()); put("suspTravel", d.suspensionTravelMeters.finiteD(0.08))
+                put("minLimit", d.minLimit.finiteD(-35.0)); put("maxLimit", d.maxLimit.finiteD(35.0))
+                put("rpm", d.rpmOrSpeed.finiteD(120.0)); put("val", d.currentValue.finiteD())
                 put("enabled", d.enabled); put("syncPath", d.syncFollowPath)
             })
         }
@@ -450,23 +458,23 @@ object AnimationJsonCodec {
 
     fun decodeMechanicalDrivers(arr: JSONArray?): List<MechanicalDriverSpec> {
         if (arr == null) return emptyList()
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
             MechanicalDriverSpec(
-                id = o.getString("id"),
+                id = o.optString("id", "drv_$i"),
                 name = o.optString("name", "Driver_${i + 1}"),
                 kind = enumOrDefault(o.optString("kind"), MechanicalDriverKind.WHEEL_SPIN),
-                targetObjectId = o.getString("targetObjectId"),
+                targetObjectId = o.optString("targetObjectId", ""),
                 targetBoneId = o.optString("targetBoneId", "").takeIf { it.isNotEmpty() && it != "null" },
                 driverSourceObjectId = o.optString("driverSourceObjectId", "").takeIf { it.isNotEmpty() && it != "null" },
                 axis = o.optString("axis", "X"),
-                wheelRadiusMeters = o.optDouble("wheelRadius", 0.34).toFloat(),
-                steeringAngleDeg = o.optDouble("steerAngle", 0.0).toFloat(),
-                suspensionTravelMeters = o.optDouble("suspTravel", 0.08).toFloat(),
-                minLimit = o.optDouble("minLimit", -35.0).toFloat(),
-                maxLimit = o.optDouble("maxLimit", 35.0).toFloat(),
-                rpmOrSpeed = o.optDouble("rpm", 120.0).toFloat(),
-                currentValue = o.optDouble("val", 0.0).toFloat(),
+                wheelRadiusMeters = o.optFiniteFloat("wheelRadius", 0.34f),
+                steeringAngleDeg = o.optFiniteFloat("steerAngle", 0.0f),
+                suspensionTravelMeters = o.optFiniteFloat("suspTravel", 0.08f),
+                minLimit = o.optFiniteFloat("minLimit", -35.0f),
+                maxLimit = o.optFiniteFloat("maxLimit", 35.0f),
+                rpmOrSpeed = o.optFiniteFloat("rpm", 120.0f),
+                currentValue = o.optFiniteFloat("val", 0.0f),
                 enabled = o.optBoolean("enabled", true),
                 syncFollowPath = o.optBoolean("syncPath", false)
             )
@@ -481,8 +489,8 @@ object AnimationJsonCodec {
             sm.states.forEach { st ->
                 put(JSONObject().apply {
                     put("id", st.id); put("name", st.name); put("clipId", st.clipId)
-                    put("speed", st.speed.toDouble()); put("loop", st.loop)
-                    put("posX", st.posX.toDouble()); put("posY", st.posY.toDouble())
+                    put("speed", st.speed.finiteD(1.0)); put("loop", st.loop)
+                    put("posX", st.posX.finiteD()); put("posY", st.posY.finiteD())
                 })
             }
         })
@@ -490,12 +498,12 @@ object AnimationJsonCodec {
             sm.transitions.forEach { tr ->
                 put(JSONObject().apply {
                     put("id", tr.id); put("from", tr.fromStateId); put("to", tr.toStateId)
-                    put("blend", tr.blendDurationSec.toDouble())
-                    put("hasExit", tr.hasExitTime); put("exitNorm", tr.exitTimeNormalized.toDouble())
+                    put("blend", tr.blendDurationSec.finiteD(0.25))
+                    put("hasExit", tr.hasExitTime); put("exitNorm", tr.exitTimeNormalized.finiteD(0.9))
                     put("conditions", JSONArray().apply {
                         tr.conditions.forEach { c ->
                             put(JSONObject().apply {
-                                put("paramId", c.parameterId); put("op", c.op.name); put("thresh", c.threshold.toDouble())
+                                put("paramId", c.parameterId); put("op", c.op.name); put("thresh", c.threshold.finiteD(0.1))
                             })
                         }
                     })
@@ -506,7 +514,7 @@ object AnimationJsonCodec {
             sm.parameters.forEach { p ->
                 put(JSONObject().apply {
                     put("id", p.id); put("name", p.name); put("type", p.type.name)
-                    put("floatVal", p.floatValue.toDouble()); put("boolVal", p.boolValue)
+                    put("floatVal", p.floatValue.finiteD()); put("boolVal", p.boolValue)
                 })
             }
         })
@@ -523,45 +531,45 @@ object AnimationJsonCodec {
             enabled = o.optBoolean("enabled", false),
             entryStateId = o.optString("entryStateId", "").takeIf { it.isNotEmpty() && it != "null" },
             activeStateId = o.optString("activeStateId", "").takeIf { it.isNotEmpty() && it != "null" },
-            states = List(stArr.length()) { i ->
-                val s = stArr.getJSONObject(i)
+            states = (0 until stArr.length()).mapNotNull { i ->
+                val s = stArr.optJSONObject(i) ?: return@mapNotNull null
                 AnimStateNode(
-                    id = s.getString("id"),
+                    id = s.optString("id", "st_$i"),
                     name = s.optString("name", "State_$i"),
-                    clipId = s.getString("clipId"),
-                    speed = s.optDouble("speed", 1.0).toFloat(),
+                    clipId = s.optString("clipId", ""),
+                    speed = s.optFiniteFloat("speed", 1.0f),
                     loop = s.optBoolean("loop", true),
-                    posX = s.optDouble("posX", 0.0).toFloat(),
-                    posY = s.optDouble("posY", 0.0).toFloat()
+                    posX = s.optFiniteFloat("posX", 0.0f),
+                    posY = s.optFiniteFloat("posY", 0.0f)
                 )
             },
-            transitions = List(trArr.length()) { i ->
-                val t = trArr.getJSONObject(i)
+            transitions = (0 until trArr.length()).mapNotNull { i ->
+                val t = trArr.optJSONObject(i) ?: return@mapNotNull null
                 val cArr = t.optJSONArray("conditions") ?: JSONArray()
                 AnimStateTransition(
-                    id = t.getString("id"),
-                    fromStateId = t.getString("from"),
-                    toStateId = t.getString("to"),
-                    blendDurationSec = t.optDouble("blend", 0.25).toFloat(),
+                    id = t.optString("id", "tr_$i"),
+                    fromStateId = t.optString("from", ""),
+                    toStateId = t.optString("to", ""),
+                    blendDurationSec = t.optFiniteFloat("blend", 0.25f),
                     hasExitTime = t.optBoolean("hasExit", false),
-                    exitTimeNormalized = t.optDouble("exitNorm", 0.9).toFloat(),
-                    conditions = List(cArr.length()) { ci ->
-                        val c = cArr.getJSONObject(ci)
+                    exitTimeNormalized = t.optFiniteFloat("exitNorm", 0.9f),
+                    conditions = (0 until cArr.length()).mapNotNull { ci ->
+                        val c = cArr.optJSONObject(ci) ?: return@mapNotNull null
                         AnimTransitionCondition(
-                            parameterId = c.getString("paramId"),
+                            parameterId = c.optString("paramId", ""),
                             op = enumOrDefault(c.optString("op"), AnimComparisonOp.GREATER),
-                            threshold = c.optDouble("thresh", 0.1).toFloat()
+                            threshold = c.optFiniteFloat("thresh", 0.1f)
                         )
                     }
                 )
             },
-            parameters = if (pArr.length() == 0) AnimationStateMachine().parameters else List(pArr.length()) { i ->
-                val p = pArr.getJSONObject(i)
+            parameters = if (pArr.length() == 0) AnimationStateMachine().parameters else (0 until pArr.length()).mapNotNull { i ->
+                val p = pArr.optJSONObject(i) ?: return@mapNotNull null
                 AnimParameter(
-                    id = p.getString("id"),
+                    id = p.optString("id", "param_$i"),
                     name = p.optString("name", "Param_$i"),
                     type = enumOrDefault(p.optString("type"), AnimParamType.FLOAT),
-                    floatValue = p.optDouble("floatVal", 0.0).toFloat(),
+                    floatValue = p.optFiniteFloat("floatVal", 0.0f),
                     boolValue = p.optBoolean("boolVal", false)
                 )
             }
@@ -569,25 +577,25 @@ object AnimationJsonCodec {
     }
 
     fun encodeAnimPreferences(p: AnimTimelinePreferences): JSONObject = JSONObject().apply {
-        put("playbackSpeed", p.playbackSpeed.toDouble())
+        put("playbackSpeed", p.playbackSpeed.finiteD(1.0))
         put("autoKeyEnabled", p.autoKeyEnabled)
         put("showSecondsInRuler", p.showSecondsInRuler)
         put("showMotionArcs", p.showMotionArcs)
         put("enableSnapToFrames", p.enableSnapToFrames)
         put("previewAudioScrub", p.previewAudioScrub)
-        put("liveRetargetingScale", p.liveRetargetingScale.toDouble())
+        put("liveRetargetingScale", p.liveRetargetingScale.finiteD(1.0))
     }
 
     fun decodeAnimPreferences(o: JSONObject?): AnimTimelinePreferences {
         if (o == null) return AnimTimelinePreferences()
         return AnimTimelinePreferences(
-            playbackSpeed = o.optDouble("playbackSpeed", 1.0).toFloat(),
+            playbackSpeed = o.optFiniteFloat("playbackSpeed", 1.0f),
             autoKeyEnabled = o.optBoolean("autoKeyEnabled", false),
             showSecondsInRuler = o.optBoolean("showSecondsInRuler", false),
             showMotionArcs = o.optBoolean("showMotionArcs", false),
             enableSnapToFrames = o.optBoolean("enableSnapToFrames", true),
             previewAudioScrub = o.optBoolean("previewAudioScrub", true),
-            liveRetargetingScale = o.optDouble("liveRetargetingScale", 1.0).toFloat()
+            liveRetargetingScale = o.optFiniteFloat("liveRetargetingScale", 1.0f)
         )
     }
 
@@ -602,13 +610,13 @@ object AnimationJsonCodec {
         return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
     }
 
-    private fun b64ToFloats(b64: String): FloatArray {
+    private fun b64ToFloats(b64: String): FloatArray = runCatching {
         val raw = Base64.decode(b64, Base64.DEFAULT)
         val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
         val out = FloatArray(raw.size / 4)
         bb.asFloatBuffer().get(out)
-        return out
-    }
+        out
+    }.getOrDefault(FloatArray(0))
 
     private fun intsToB64(arr: IntArray): String {
         val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -616,11 +624,11 @@ object AnimationJsonCodec {
         return Base64.encodeToString(bb.array(), Base64.NO_WRAP)
     }
 
-    private fun b64ToInts(b64: String): IntArray {
+    private fun b64ToInts(b64: String): IntArray = runCatching {
         val raw = Base64.decode(b64, Base64.DEFAULT)
         val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
         val out = IntArray(raw.size / 4)
         bb.asIntBuffer().get(out)
-        return out
-    }
+        out
+    }.getOrDefault(IntArray(0))
 }

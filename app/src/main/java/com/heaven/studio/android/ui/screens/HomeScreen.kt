@@ -1,5 +1,6 @@
 package com.heaven.studio.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
@@ -77,6 +78,14 @@ fun HomeScreen(
     var deleteConfirmIds by remember { mutableStateOf<Set<String>?>(null) }
     var dialogNameError by remember { mutableStateOf<String?>(null) }
     val sc = LocalStudioColors.current
+
+    BackHandler(enabled = showArchiveModal || showSearchOverlay || state.multiSelectMode) {
+        when {
+            showArchiveModal -> showArchiveModal = false
+            showSearchOverlay -> showSearchOverlay = false
+            state.multiSelectMode -> onClearSelection()
+        }
+    }
 
     Column(
         modifier = Modifier

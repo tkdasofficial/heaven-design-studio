@@ -49,8 +49,14 @@ class AsyncCreationAndLatencyTest {
         override fun observeActiveProjects(): Flow<List<ProjectEntity>> =
             snapshotFlow.map { list -> list.filter { !it.isArchived } }
 
+        override fun observeActiveProjectIds(): Flow<List<String>> =
+            snapshotFlow.map { list -> list.filter { !it.isArchived }.map { it.id } }
+
         override fun observeArchivedProjects(): Flow<List<ProjectEntity>> =
             snapshotFlow.map { list -> list.filter { it.isArchived } }
+
+        override fun observeArchivedProjectIds(): Flow<List<String>> =
+            snapshotFlow.map { list -> list.filter { it.isArchived }.map { it.id } }
 
         override fun observeAllProjects(): Flow<List<ProjectEntity>> = snapshotFlow
 
@@ -69,6 +75,9 @@ class AsyncCreationAndLatencyTest {
 
         override suspend fun getProjectsWithRecovery(): List<ProjectEntity> =
             store.values.filter { it.recoveryJson != null }.sortedByDescending { it.recoveryTimestamp ?: 0L }
+
+        override suspend fun getProjectIdsWithRecovery(): List<String> =
+            store.values.filter { it.recoveryJson != null }.sortedByDescending { it.recoveryTimestamp ?: 0L }.map { it.id }
 
         override suspend fun upsert(entity: ProjectEntity) {
             upsertCalls.incrementAndGet()
@@ -96,6 +105,12 @@ class AsyncCreationAndLatencyTest {
         override suspend fun updateRecovery(id: String, recoveryJson: String?, timestamp: Long?) {
             val cur = store[id] ?: return
             store[id] = cur.copy(recoveryJson = recoveryJson, recoveryTimestamp = timestamp)
+            publish()
+        }
+
+        override suspend fun clearRecoveryById(id: String) {
+            val cur = store[id] ?: return
+            store[id] = cur.copy(recoveryJson = null, recoveryTimestamp = null)
             publish()
         }
 

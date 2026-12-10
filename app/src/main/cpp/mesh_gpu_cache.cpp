@@ -29,6 +29,17 @@ void GpuMesh::destroy() {
     cpuNormals.shrink_to_fit();
 }
 
+void GpuMesh::invalidateWithoutGlDelete() {
+    triVao = 0; wireVao = 0; pointVao = 0; normVao = 0;
+    posVbo = 0; normVbo = 0; colVbo = 0; uvVbo = 0;
+    triEbo = 0; wireEbo = 0; pointEbo = 0;
+    normLinePosVbo = 0; normLineColVbo = 0; normLineEbo = 0;
+    cpuVertices.clear();
+    cpuVertices.shrink_to_fit();
+    cpuNormals.clear();
+    cpuNormals.shrink_to_fit();
+}
+
 MeshGpuCache::~MeshGpuCache() {
     destroyAll();
 }
@@ -168,8 +179,13 @@ GpuMesh* MeshGpuCache::upload(PendingMeshData&& data, GLuint sharedInstanceVbo, 
         glBindVertexArray(0);
     }
 
-    mesh.cpuVertices = std::move(data.vertices);
-    mesh.cpuNormals = std::move(data.normals);
+    if (mesh.vertexCount <= 16384u) {
+        mesh.cpuVertices = std::move(data.vertices);
+        mesh.cpuNormals = std::move(data.normals);
+    } else {
+        std::vector<float>().swap(data.vertices);
+        std::vector<float>().swap(data.normals);
+    }
 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
@@ -311,6 +327,14 @@ void MeshGpuCache::evictIfNeeded(size_t maxEntries, std::vector<std::string>* ev
 void MeshGpuCache::destroyAll() {
     for (auto& kv : map_) {
         kv.second.mesh.destroy();
+    }
+    map_.clear();
+    lruOrder_.clear();
+}
+
+void MeshGpuCache::invalidateAllWithoutGlDelete() {
+    for (auto& kv : map_) {
+        kv.second.mesh.invalidateWithoutGlDelete();
     }
     map_.clear();
     lruOrder_.clear();

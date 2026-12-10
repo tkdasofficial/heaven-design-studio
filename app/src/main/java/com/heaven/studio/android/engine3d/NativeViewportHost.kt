@@ -18,7 +18,8 @@ import kotlin.math.sqrt
 class NativeViewportHost(
     context: Context,
     initialState: Viewport3DRenderState,
-    private val onTelemetry: (WorldRenderTelemetry) -> Unit
+    private val onTelemetry: (WorldRenderTelemetry) -> Unit,
+    private val onNativeFatalError: (() -> Unit)? = null
 ) {
     companion object {
         internal const val INT_STRIDE = NativePbrBatchPacker.INT_STRIDE
@@ -71,7 +72,14 @@ class NativeViewportHost(
     private var choreographed = false
     private var lastSubmittedNs = 0L
     private val hostCreatedNs = System.nanoTime()
+    private var surfaceAvailableSinceNs = 0L
     private var recordedFirstFrame = false
+    private var fatalErrorNotified = false
+    private var lastContextResetGen = 0L
+    private var slowFrameStreak = 0
+    private var fastFrameStreak = 0
+    private var dynamicQualityDowngraded = false
+    private var dynamicResScaleCap = 1.0f
 
     // Reusable per-frame scratch buffers to avoid allocations during gestures
     private var batchSigScratch = Array(64) { "" }
@@ -96,14 +104,79 @@ class NativeViewportHost(
     private var lastIsolatedInputObjects: List<SceneObject3D>? = null
     private var lastIsolatedIds: Set<String> = emptySet()
     private var cachedIsolatedObjects: List<SceneObject3D> = emptyList()
+    private val viewMatScratch = FloatArray(16)
+    private val projMatScratch = FloatArray(16)
+    private var scenePlanDirty = true
+    private var hasSubmittedFullFrame = false
+    private var lastPlannedOrigin = WorldOriginState()
+    private var lastPlannedAspect = -1f
+    private var lastPlannedDistance = -1.0
+    private var lastPlannedTargetX = 0.0
+    private var lastPlannedTargetY = 0.0
+    private var lastPlannedTargetZ = 0.0
+    private var lastPlannedCulledCount = 0
+    private var lastPlannedHasLightObject = false
 
     private val choreographer = Choreographer.getInstance()
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             choreographed = false
-            if (disposed || paused || !surfaceAvailable || !nativeReady) return
+            if (disposed || paused || !surfaceAvailable || !nativeReady || nativeHandle == 0L) return
 
-            val minIntervalNs = if (state.fpsCap <= 30) 31_000_000L else 0L
+            if (NativeRendererBridge.nativeHasFatalError(nativeHandle)) {
+                triggerFatalFallback()
+                return
+            }
+
+            if (!recordedFirstFrame &&
+                surfaceAvailableSinceNs != 0L &&
+                surfaceWidth > 1 && surfaceHeight > 1 &&
+                (frameTimeNanos - surfaceAvailableSinceNs) > 4_500_000_000L &&
+                !NativeRendererBridge.nativeHasPresentedFirstFrame(nativeHandle)
+            ) {
+                triggerFatalFallback()
+                return
+            }
+
+            val resetGen = NativeRendererBridge.nativeGetContextResetGeneration(nativeHandle)
+            if (resetGen != lastContextResetGen) {
+                lastContextResetGen = resetGen
+                uploadedTextures.clear()
+                subRangesByGpuSig.clear()
+                lastSyncedTexturesRef = null
+                lastSyncedMaterialsRef = null
+                scenePlanDirty = true
+                needsRender = true
+            }
+
+            val lastUs = NativeRendererBridge.nativeGetLastFrameRenderUs(nativeHandle)
+            if (lastUs > 45_000L) {
+                fastFrameStreak = 0
+                slowFrameStreak++
+                if (slowFrameStreak >= 6) {
+                    slowFrameStreak = 0
+                    dynamicQualityDowngraded = true
+                    dynamicResScaleCap = (dynamicResScaleCap - 0.15f).coerceAtLeast(0.65f)
+                    scenePlanDirty = true
+                    needsRender = true
+                }
+            } else if (lastUs in 1L..16_000L && (dynamicQualityDowngraded || dynamicResScaleCap < 0.99f)) {
+                slowFrameStreak = 0
+                fastFrameStreak++
+                if (fastFrameStreak >= 45) {
+                    fastFrameStreak = 0
+                    dynamicResScaleCap = (dynamicResScaleCap + 0.10f).coerceAtMost(1.0f)
+                    if (dynamicResScaleCap >= 0.99f) {
+                        dynamicQualityDowngraded = false
+                    }
+                    scenePlanDirty = true
+                    needsRender = true
+                }
+            } else {
+                slowFrameStreak = 0
+            }
+
+            val minIntervalNs = if (state.fpsCap <= 30 || dynamicQualityDowngraded) 27_000_000L else 0L
             if (minIntervalNs > 0L && lastSubmittedNs != 0L && (frameTimeNanos - lastSubmittedNs) < minIntervalNs) {
                 scheduleNextFrame()
                 return
@@ -131,12 +204,17 @@ class NativeViewportHost(
         val initMs = PerformanceDiagnostics.endSpan(initSpan)
         PerformanceDiagnostics.recordNativeRendererInitDuration(initMs)
 
+        if (!nativeReady) {
+            textureView.post { triggerFatalFallback() }
+        }
+
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-                if (disposed || !nativeReady) return
+                if (disposed || !nativeReady || nativeHandle == 0L) return
                 surfaceWidth = width.coerceAtLeast(1)
                 surfaceHeight = height.coerceAtLeast(1)
                 surfaceAvailable = true
+                surfaceAvailableSinceNs = System.nanoTime()
                 val surface = Surface(surfaceTexture)
                 try {
                     NativeRendererBridge.nativeOnSurfaceAvailable(nativeHandle, surface)
@@ -148,15 +226,17 @@ class NativeViewportHost(
             }
 
             override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-                if (disposed || !nativeReady) return
+                if (disposed || !nativeReady || nativeHandle == 0L) return
                 surfaceWidth = width.coerceAtLeast(1)
                 surfaceHeight = height.coerceAtLeast(1)
                 NativeRendererBridge.nativeOnSurfaceResized(nativeHandle, surfaceWidth, surfaceHeight)
+                scenePlanDirty = true
                 requestRender()
             }
 
             override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
                 surfaceAvailable = false
+                surfaceAvailableSinceNs = 0L
                 if (nativeReady && nativeHandle != 0L) {
                     NativeRendererBridge.nativeOnSurfaceDestroyed(nativeHandle)
                 }
@@ -167,9 +247,16 @@ class NativeViewportHost(
         }
     }
 
+    private fun triggerFatalFallback() {
+        if (fatalErrorNotified || disposed) return
+        fatalErrorNotified = true
+        onNativeFatalError?.invoke()
+    }
+
     fun updateStateIfChanged(newState: Viewport3DRenderState) {
         val prev = state
         if (prev == newState) return
+        val onlyCameraChanged = prev == newState.copy(scene = newState.scene.copy(camera = prev.scene.camera))
         state = newState
         if (prev.scene.camera != newState.scene.camera) {
             liveCamera = newState.scene.camera
@@ -178,6 +265,9 @@ class NativeViewportHost(
             lastRebaseNonce = newState.manualOriginRebaseNonce
             val cam = liveCamera
             largeWorldEngine.manualRebase(Vec3d(cam.targetX, cam.targetY, cam.targetZ))
+            scenePlanDirty = true
+        } else if (!onlyCameraChanged) {
+            scenePlanDirty = true
         }
         requestRender()
     }
@@ -216,11 +306,14 @@ class NativeViewportHost(
             choreographer.removeFrameCallback(frameCallback)
             choreographed = false
         }
-        if (nativeReady && nativeHandle != 0L) {
-            NativeRendererBridge.nativeOnSurfaceDestroyed(nativeHandle)
-            NativeRendererBridge.nativeDestroy(nativeHandle)
-            nativeHandle = 0L
-            nativeReady = false
+        val handleToFree = nativeHandle
+        nativeHandle = 0L
+        nativeReady = false
+        if (handleToFree != 0L) {
+            NativeRendererBridge.nativeOnSurfaceDestroyed(handleToFree)
+            Thread({
+                NativeRendererBridge.nativeDestroy(handleToFree)
+            }, "HeavenNativeTeardown").start()
         }
     }
 
@@ -247,6 +340,67 @@ class NativeViewportHost(
             curState.scene.copy(camera = cam)
         }
 
+        val w = surfaceWidth.coerceAtLeast(1)
+        val h = surfaceHeight.coerceAtLeast(1)
+        val aspect = (w.toFloat() / h.toFloat()).coerceAtLeast(0.1f)
+        val camTarget = Vec3d(cam.targetX, cam.targetY, cam.targetZ)
+        val lw = effectiveScene.largeWorld
+        val rebaseNeeded = FloatingOriginManager.rebaseIfNeeded(
+            current = lastPlannedOrigin,
+            cameraTarget = camTarget,
+            thresholdMeters = lw.originRebaseThresholdMeters,
+            enabled = lw.floatingOriginEnabled
+        ) !== lastPlannedOrigin
+        val distDeltaRatio = if (lastPlannedDistance > 0.0) {
+            kotlin.math.abs(cam.distance - lastPlannedDistance) / kotlin.math.max(lastPlannedDistance, 0.1)
+        } else 1.0
+        val targetMoved = cam.targetX != lastPlannedTargetX || cam.targetY != lastPlannedTargetY || cam.targetZ != lastPlannedTargetZ
+
+        if (hasSubmittedFullFrame &&
+            !scenePlanDirty &&
+            lastPlannedCulledCount == 0 &&
+            lastPlannedAspect == aspect &&
+            !rebaseNeeded &&
+            distDeltaRatio < 0.15 &&
+            (!lastPlannedHasLightObject || !targetMoved)
+        ) {
+            val origin = lastPlannedOrigin.origin
+            val eyeWorld = Math3D.cameraEyeD(cam.targetX, cam.targetY, cam.targetZ, cam.yawDeg, cam.pitchDeg, cam.distance)
+            val eyeRelX = (eyeWorld.x - origin.x).toFloat()
+            val eyeRelY = (eyeWorld.y - origin.y).toFloat()
+            val eyeRelZ = (eyeWorld.z - origin.z).toFloat()
+            val targetRelX = (cam.targetX - origin.x).toFloat()
+            val targetRelY = (cam.targetY - origin.y).toFloat()
+            val targetRelZ = (cam.targetZ - origin.z).toFloat()
+            val (nearP, farP) = Math3D.computeDynamicNearFar(cam.distance, curState.adaptiveConfig.maxRenderDistanceMeters)
+            Math3D.lookAtInto(viewMatScratch, eyeRelX, eyeRelY, eyeRelZ, targetRelX, targetRelY, targetRelZ, 0f, 1f, 0f)
+            if (cam.projection == ProjectionMode.PERSPECTIVE) {
+                Math3D.perspectiveInto(projMatScratch, cam.fovDeg, aspect, nearP, farP)
+            } else {
+                val hs = cam.orthoScale.toFloat()
+                Math3D.orthoInto(projMatScratch, hs * aspect, hs, nearP, farP)
+            }
+            val gizmoScale = (cam.distance * 0.14).coerceIn(0.45, 45.0).toFloat()
+            frameSequence++
+            NativeRendererBridge.nativeSubmitCameraUpdate(
+                handle = nativeHandle,
+                sequence = frameSequence,
+                viewMatrix = viewMatScratch,
+                projMatrix = projMatScratch,
+                eyeX = eyeRelX,
+                eyeY = eyeRelY,
+                eyeZ = eyeRelZ,
+                targetRelX = targetRelX,
+                targetRelY = targetRelY,
+                targetRelZ = targetRelZ,
+                targetWorldX = cam.targetX,
+                targetWorldZ = cam.targetZ,
+                camDistance = cam.distance,
+                gizmoScale = gizmoScale
+            )
+            return
+        }
+
         val visibleScene = if (curState.isolatedObjectIds.isNotEmpty()) {
             if (effectiveScene.objects !== lastIsolatedInputObjects || curState.isolatedObjectIds != lastIsolatedIds) {
                 lastIsolatedInputObjects = effectiveScene.objects
@@ -261,10 +415,6 @@ class NativeViewportHost(
             showWeightHeatmap = curState.showWeightHeatmap,
             activeWeightBoneId = curState.activeWeightBoneId
         )
-
-        val w = surfaceWidth.coerceAtLeast(1)
-        val h = surfaceHeight.coerceAtLeast(1)
-        val aspect = (w.toFloat() / h.toFloat()).coerceAtLeast(0.1f)
 
         val plan = largeWorldEngine.planFrame(
             scene = visibleScene,
@@ -292,10 +442,12 @@ class NativeViewportHost(
         var keyDirX = -0.46f
         var keyDirY = -0.78f
         var keyDirZ = -0.42f
+        var hasLightObj = false
         val objs = effectiveScene.objects
         for (i in objs.indices) {
             val o = objs[i]
             if (o.isVisible && o.kind == ObjectKind3D.LIGHT) {
+                hasLightObj = true
                 val dx = (cam.targetX - o.transform.locX).toFloat()
                 val dy = (cam.targetY - o.transform.locY).toFloat()
                 val dz = (cam.targetZ - o.transform.locZ).toFloat()
@@ -335,11 +487,13 @@ class NativeViewportHost(
             MaterialPreviewChannel.ALPHA -> 7
             MaterialPreviewChannel.UV_GRID -> 8
         }
-        val qualityTierInt = when (curState.adaptiveConfig.qualityTier) {
+        val baseQualityTierInt = when (curState.adaptiveConfig.qualityTier) {
             ViewportQuality.LOW_BATTERY -> 0
             ViewportQuality.BALANCED -> 1
             ViewportQuality.HIGH -> 2
         }
+        val qualityTierInt = if (dynamicQualityDowngraded) 0 else baseQualityTierInt
+        val effectiveResScale = minOf(curState.resolutionScale, dynamicResScaleCap)
 
         val batches = plan.batches
         var expandedBatchCount = 0
@@ -532,7 +686,7 @@ class NativeViewportHost(
             qualityTier = qualityTierInt,
             displayMode = displayModeInt,
             materialPreviewChannel = previewChannelInt,
-            resolutionScale = curState.resolutionScale,
+            resolutionScale = effectiveResScale,
             bgR = bgR,
             bgG = bgG,
             bgB = bgB,
@@ -571,6 +725,19 @@ class NativeViewportHost(
             instanceMatrices = matrixScratch,
             instanceMatricesFloatCount = totalMatrixFloats
         )
+
+        hasSubmittedFullFrame = true
+        scenePlanDirty = needsRender
+        lastPlannedOrigin = plan.originState
+        lastPlannedAspect = aspect
+        lastPlannedDistance = cam.distance
+        lastPlannedTargetX = cam.targetX
+        lastPlannedTargetY = cam.targetY
+        lastPlannedTargetZ = cam.targetZ
+        lastPlannedCulledCount = plan.telemetry.culledByDistanceOrChunk +
+            plan.telemetry.culledByFrustum +
+            plan.telemetry.culledByOcclusion
+        lastPlannedHasLightObject = hasLightObj
 
         if (!recordedFirstFrame && NativeRendererBridge.nativeHasPresentedFirstFrame(nativeHandle)) {
             recordedFirstFrame = true
@@ -616,14 +783,17 @@ class NativeViewportHost(
             }
             val prev = uploadedTextures[tex.id]
             if (prev == null || prev.revision != tex.revision || prev.wrapCode != wrapCode || prev.filterCode != filterCode) {
+                val pixelCountLong = tex.width.toLong() * tex.height.toLong()
+                if (tex.width <= 0 || tex.height <= 0 || pixelCountLong <= 0L || pixelCountLong > 64_000_000L) continue
+                val expectedSize = pixelCountLong.toInt()
+                if (tex.flattenedArgb.size != expectedSize) continue
                 val texKey = prev?.texKey ?: (nextTexKeyCounter++)
-                val pixels = if (tex.flattenedArgb.size == tex.width * tex.height) tex.flattenedArgb else IntArray(tex.width * tex.height)
                 NativeRendererBridge.nativeUploadTexture(
                     handle = nativeHandle,
                     texKey = texKey,
                     width = tex.width,
                     height = tex.height,
-                    argbPixels = pixels,
+                    argbPixels = tex.flattenedArgb,
                     wrapMode = wrapCode,
                     filterMode = filterCode
                 )

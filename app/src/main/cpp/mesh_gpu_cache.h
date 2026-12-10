@@ -49,6 +49,7 @@ struct GpuMesh {
     std::vector<float> cpuNormals;
 
     void destroy();
+    void invalidateWithoutGlDelete();
 };
 
 class MeshGpuCache {
@@ -67,6 +68,7 @@ public:
 
     void evictIfNeeded(size_t maxEntries, std::vector<std::string>* evictedSigsOut = nullptr);
     void destroyAll();
+    void invalidateAllWithoutGlDelete();
 
     size_t size() const { return map_.size(); }
 

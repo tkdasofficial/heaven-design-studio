@@ -4,12 +4,16 @@ import com.heaven.studio.android.diagnostics.PerformanceDiagnostics
 import com.heaven.studio.android.domain.model.*
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 sealed class NameValidationResult {
@@ -23,8 +27,16 @@ class ProjectRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val encodeJson: (ProjectDocument) -> String = ProjectJsonCodec::encode,
-    private val decodeJson: (String) -> ProjectDocument = ProjectJsonCodec::decode
+    private val decodeJson: (String) -> ProjectDocument = ProjectJsonCodec::decode,
+    private val storageDir: File? = null
 ) {
+
+    companion object {
+        private const val FILE_POINTER_PREFIX = "@file:"
+        private const val INLINE_SQLITE_MAX_CHARS = 4096
+        private const val MAX_CACHE_ENTRIES = 48
+        private const val MAX_CACHE_TOTAL_CHARS = 12_000_000L
+    }
 
     private val mutationMutex = Mutex()
 
@@ -34,14 +46,97 @@ class ProjectRepository(
         val document: ProjectDocument
     )
 
-    private val decodedDocCache = object : LinkedHashMap<String, CachedDecodedDoc>(64, 0.75f, true) {
+    private var cachedTotalChars: Long = 0L
+    private val decodedDocCache = object : LinkedHashMap<String, CachedDecodedDoc>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDecodedDoc>?): Boolean {
-            return size > 96
+            val shouldEvict = size > MAX_CACHE_ENTRIES || cachedTotalChars > MAX_CACHE_TOTAL_CHARS
+            if (shouldEvict && eldest != null) {
+                cachedTotalChars = (cachedTotalChars - eldest.value.jsonLength.toLong()).coerceAtLeast(0L)
+            }
+            return shouldEvict
         }
     }
 
+    fun trimMemory(aggressive: Boolean = false) {
+        synchronized(decodedDocCache) {
+            if (aggressive) {
+                decodedDocCache.clear()
+                cachedTotalChars = 0L
+            } else {
+                val targetSize = (decodedDocCache.size / 2).coerceAtLeast(4)
+                val it = decodedDocCache.entries.iterator()
+                while (decodedDocCache.size > targetSize && it.hasNext()) {
+                    val entry = it.next()
+                    cachedTotalChars = (cachedTotalChars - entry.value.jsonLength.toLong()).coerceAtLeast(0L)
+                    it.remove()
+                }
+            }
+        }
+    }
+
+    private fun docsDir(): File? {
+        val root = storageDir ?: return null
+        return File(root, "project_docs").apply { if (!exists()) mkdirs() }
+    }
+
+    private fun safeProjectFileName(id: String, suffix: String): String {
+        val safeId = id.replace(Regex("[^A-Za-z0-9_\\-]"), "_")
+        return "$safeId$suffix"
+    }
+
+    private fun persistPayloadForDb(projectId: String, suffix: String, rawJson: String): String {
+        if (rawJson.length <= INLINE_SQLITE_MAX_CHARS) return rawJson
+        val dir = docsDir() ?: return rawJson
+        val fileName = safeProjectFileName(projectId, suffix)
+        val targetFile = File(dir, fileName)
+        val tmpFile = File(dir, "$fileName.tmp")
+        return runCatching {
+            tmpFile.writeText(rawJson, Charsets.UTF_8)
+            if (targetFile.exists()) {
+                targetFile.delete()
+            }
+            if (!tmpFile.renameTo(targetFile)) {
+                targetFile.writeText(rawJson, Charsets.UTF_8)
+                tmpFile.delete()
+            }
+            "$FILE_POINTER_PREFIX$fileName"
+        }.getOrElse { err ->
+            runCatching { tmpFile.delete() }
+            if (rawJson.length > INLINE_SQLITE_MAX_CHARS) {
+                throw IOException("Failed to persist project payload externally ($fileName): ${err.message}", err)
+            }
+            rawJson
+        }
+    }
+
+    private fun deleteExternalDocFile(projectId: String, suffix: String) {
+        val dir = docsDir() ?: return
+        runCatching {
+            val file = File(dir, safeProjectFileName(projectId, suffix))
+            if (file.exists()) file.delete()
+        }
+    }
+
+    private fun resolveExternalDocFileById(projectId: String, suffix: String): String? {
+        val dir = docsDir() ?: return null
+        val file = File(dir, safeProjectFileName(projectId, suffix))
+        return if (file.exists()) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+    }
+
+    private fun resolvePayloadFromDb(storedValue: String): String? {
+        if (!storedValue.startsWith(FILE_POINTER_PREFIX)) return storedValue
+        val root = storageDir ?: return null
+        val dir = File(root, "project_docs")
+        val relName = storedValue.removePrefix(FILE_POINTER_PREFIX).trim()
+        if (relName.isEmpty() || relName.contains("..") || relName.contains('/') || relName.contains('\\')) {
+            return null
+        }
+        val file = File(dir, relName)
+        return if (file.exists()) runCatching { file.readText(Charsets.UTF_8) }.getOrNull() else null
+    }
+
     private fun decodeEntityCached(entity: ProjectEntity, archivedOverride: Boolean? = null): ProjectDocument? {
-        val raw = entity.documentJson
+        val raw = resolvePayloadFromDb(entity.documentJson) ?: return null
         val hash = raw.hashCode()
         val len = raw.length
         val baseDoc = synchronized(decodedDocCache) {
@@ -51,9 +146,7 @@ class ProjectRepository(
             } else null
         } ?: runCatching {
             decodeJson(raw).also { parsed ->
-                synchronized(decodedDocCache) {
-                    decodedDocCache[entity.id] = CachedDecodedDoc(len, hash, parsed)
-                }
+                cacheEncodedDocument(entity.id, raw, parsed)
             }
         }.getOrNull() ?: return null
 
@@ -68,19 +161,94 @@ class ProjectRepository(
         )
     }
 
+    private suspend fun safeLoadProjectForList(id: String, archivedOverride: Boolean? = null): ProjectDocument? {
+        val entityAttempt = runCatching { dao.getById(id) }
+        val entity = entityAttempt.getOrElse {
+            // Self-heal SQLite CursorWindow overflow if a large inline recovery blob poisoned the row.
+            runCatching { dao.clearRecoveryById(id) }
+            runCatching { dao.getById(id) }.getOrNull()
+        }
+        if (entity != null) {
+            // Migrate legacy inline large documentJson out to external file if present
+            if (!entity.documentJson.startsWith(FILE_POINTER_PREFIX) && entity.documentJson.length > INLINE_SQLITE_MAX_CHARS && storageDir != null) {
+                runCatching {
+                    mutationMutex.withLock {
+                        val ptr = persistPayloadForDb(entity.id, ".json", entity.documentJson)
+                        dao.upsert(entity.copy(documentJson = ptr))
+                    }
+                }
+            }
+            return withContext(defaultDispatcher) {
+                decodeEntityCached(entity, archivedOverride)
+            }
+        }
+        // Fallback: try external document file if SQLite row itself overflowed CursorWindow
+        val extRaw = resolveExternalDocFileById(id, ".json")
+        if (extRaw != null) {
+            val recoveredDoc = withContext(defaultDispatcher) {
+                runCatching {
+                    decodeJson(extRaw).also { parsed -> cacheEncodedDocument(id, extRaw, parsed) }
+                }.getOrNull()
+            }
+            if (recoveredDoc != null) {
+                runCatching {
+                    mutationMutex.withLock {
+                        val ptr = persistPayloadForDb(id, ".json", extRaw)
+                        dao.upsert(
+                            ProjectEntity(
+                                id = id,
+                                name = recoveredDoc.metadata.name,
+                                typeName = recoveredDoc.metadata.type.name,
+                                createdAt = recoveredDoc.metadata.createdAt,
+                                modifiedAt = recoveredDoc.metadata.modifiedAt,
+                                lastOpenedAt = recoveredDoc.metadata.lastOpenedAt,
+                                isArchived = archivedOverride ?: recoveredDoc.metadata.isArchived,
+                                summaryDims = recoveredDoc.metadata.summaryDims,
+                                itemCount = recoveredDoc.metadata.itemCount,
+                                documentJson = ptr
+                            )
+                        )
+                    }
+                }
+                return recoveredDoc.copy(
+                    metadata = recoveredDoc.metadata.copy(
+                        isArchived = archivedOverride ?: recoveredDoc.metadata.isArchived,
+                        estimatedBytes = extRaw.length.toLong()
+                    )
+                )
+            }
+        }
+        // Last resort: quarantine unrecoverable poison row so startup doesn't crash forever
+        runCatching { dao.deleteById(id) }
+        return null
+    }
+
     private fun cacheEncodedDocument(id: String, json: String, doc: ProjectDocument) {
         synchronized(decodedDocCache) {
-            decodedDocCache[id] = CachedDecodedDoc(json.length, json.hashCode(), doc)
+            val prev = decodedDocCache.remove(id)
+            if (prev != null) {
+                cachedTotalChars = (cachedTotalChars - prev.jsonLength.toLong()).coerceAtLeast(0L)
+            }
+            val len = json.length
+            // Avoid caching huge multi-MB documents that would bloat heap
+            if (len <= 3_500_000) {
+                decodedDocCache[id] = CachedDecodedDoc(len, json.hashCode(), doc)
+                cachedTotalChars += len.toLong()
+            }
         }
     }
 
-    val activeProjectsFlow: Flow<List<ProjectDocument>> = dao.observeActiveProjects().map { list ->
-        list.mapNotNull { entity -> decodeEntityCached(entity) }
-    }.flowOn(defaultDispatcher)
+    val activeProjectsFlow: Flow<List<ProjectDocument>> = dao.observeActiveProjectIds().map { ids ->
+        withContext(ioDispatcher) {
+            ids.mapNotNull { id -> safeLoadProjectForList(id) }
+        }
+    }.catch { emit(emptyList()) }.flowOn(defaultDispatcher)
 
-    val archivedProjectsFlow: Flow<List<ProjectDocument>> = dao.observeArchivedProjects().map { list ->
-        list.mapNotNull { entity -> decodeEntityCached(entity, archivedOverride = true) }
-    }.flowOn(defaultDispatcher)
+    val archivedProjectsFlow: Flow<List<ProjectDocument>> = dao.observeArchivedProjectIds().map { ids ->
+        withContext(ioDispatcher) {
+            ids.mapNotNull { id -> safeLoadProjectForList(id, archivedOverride = true) }
+        }
+    }.catch { emit(emptyList()) }.flowOn(defaultDispatcher)
 
     suspend fun validateName(name: String, excludeProjectId: String? = null): NameValidationResult =
         withContext(ioDispatcher) {
@@ -178,6 +346,7 @@ class ProjectRepository(
 
         withContext(ioDispatcher) {
             mutationMutex.withLock {
+                val dbPayload = persistPayloadForDb(id, ".json", json)
                 dao.upsert(
                     ProjectEntity(
                         id = id,
@@ -189,7 +358,7 @@ class ProjectRepository(
                         isArchived = false,
                         summaryDims = summaryDims,
                         itemCount = itemCount,
-                        documentJson = json
+                        documentJson = dbPayload
                     )
                 )
             }
@@ -199,15 +368,12 @@ class ProjectRepository(
 
     suspend fun getProjectById(id: String): ProjectDocument? = withContext(ioDispatcher) {
         PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.getProjectById")
-        val entity = dao.getById(id) ?: return@withContext null
-        withContext(defaultDispatcher) {
-            decodeEntityCached(entity)
-        }
+        safeLoadProjectForList(id)
     }
 
     suspend fun markOpened(id: String) = withContext(ioDispatcher) {
         PerformanceDiagnostics.noteSlowCallIfMainThread("ProjectRepository.markOpened")
-        dao.updateLastOpenedAt(id, System.currentTimeMillis())
+        runCatching { dao.updateLastOpenedAt(id, System.currentTimeMillis()) }
     }
 
     suspend fun saveProject(doc: ProjectDocument): ProjectDocument = withContext(defaultDispatcher) {
@@ -235,8 +401,10 @@ class ProjectRepository(
         val enriched = updated.copy(metadata = updated.metadata.copy(estimatedBytes = json.length.toLong()))
         cacheEncodedDocument(enriched.metadata.id, json, enriched)
 
-        withContext(ioDispatcher) {
+        withContext(NonCancellable + ioDispatcher) {
             mutationMutex.withLock {
+                val dbPayload = persistPayloadForDb(enriched.metadata.id, ".json", json)
+                deleteExternalDocFile(enriched.metadata.id, ".rec.json")
                 dao.upsert(
                     ProjectEntity(
                         id = enriched.metadata.id,
@@ -248,7 +416,7 @@ class ProjectRepository(
                         isArchived = enriched.metadata.isArchived,
                         summaryDims = summaryDims,
                         itemCount = itemCount,
-                        documentJson = json,
+                        documentJson = dbPayload,
                         recoveryJson = null,
                         recoveryTimestamp = null
                     )
@@ -261,45 +429,74 @@ class ProjectRepository(
     suspend fun saveRecoverySnapshot(doc: ProjectDocument) = withContext(defaultDispatcher) {
         val json = encodeJson(doc)
         withContext(ioDispatcher) {
-            dao.updateRecovery(doc.metadata.id, json, System.currentTimeMillis())
+            mutationMutex.withLock {
+                if (dao.getById(doc.metadata.id) == null) return@withLock
+                val dbRecPayload = persistPayloadForDb(doc.metadata.id, ".rec.json", json)
+                dao.updateRecovery(doc.metadata.id, dbRecPayload, System.currentTimeMillis())
+            }
         }
     }
 
     suspend fun getRecoveryCandidates(): List<ProjectDocument> = withContext(ioDispatcher) {
-        val entities = dao.getProjectsWithRecovery()
+        val ids = runCatching { dao.getProjectIdsWithRecovery() }.getOrElse { emptyList() }
+        val resolvedPairs = ids.mapNotNull { id ->
+            val entity = runCatching { dao.getById(id) }.getOrNull()
+            val recRaw = if (entity != null) {
+                entity.recoveryJson?.let { resolvePayloadFromDb(it) }
+            } else {
+                resolveExternalDocFileById(id, ".rec.json")
+            }
+            if (recRaw == null) {
+                runCatching { dao.clearRecoveryById(id) }
+                deleteExternalDocFile(id, ".rec.json")
+                null
+            } else {
+                id to recRaw
+            }
+        }
         withContext(defaultDispatcher) {
-            entities.mapNotNull { entity ->
-                val recJson = entity.recoveryJson ?: return@mapNotNull null
+            resolvedPairs.mapNotNull { (id, recJson) ->
                 runCatching {
                     decodeJson(recJson).let { doc ->
                         doc.copy(metadata = doc.metadata.copy(hasRecoverySnapshot = true))
                     }
-                }.getOrNull()
+                }.getOrElse {
+                    withContext(ioDispatcher) {
+                        runCatching { dao.clearRecoveryById(id) }
+                        deleteExternalDocFile(id, ".rec.json")
+                    }
+                    null
+                }
             }
         }
     }
 
     suspend fun discardRecoverySnapshot(id: String) = withContext(ioDispatcher) {
-        dao.updateRecovery(id, null, null)
+        mutationMutex.withLock {
+            deleteExternalDocFile(id, ".rec.json")
+            runCatching { dao.clearRecoveryById(id) }
+        }
     }
 
     suspend fun renameProject(id: String, newName: String) = withContext(ioDispatcher) {
         mutationMutex.withLock {
             val entity = dao.getById(id) ?: return@withLock
+            val rawJson = resolvePayloadFromDb(entity.documentJson) ?: return@withLock
             val now = System.currentTimeMillis()
             val trimmed = newName.trim()
             val encoded = withContext(defaultDispatcher) {
-                val doc = decodeJson(entity.documentJson)
+                val doc = decodeJson(rawJson)
                 val updatedDoc = doc.copy(metadata = doc.metadata.copy(name = trimmed, modifiedAt = now))
                 encodeJson(updatedDoc).also { json ->
                     cacheEncodedDocument(id, json, updatedDoc)
                 }
             }
+            val dbPayload = persistPayloadForDb(id, ".json", encoded)
             dao.upsert(
                 entity.copy(
                     name = trimmed,
                     modifiedAt = now,
-                    documentJson = encoded
+                    documentJson = dbPayload
                 )
             )
         }
@@ -308,8 +505,9 @@ class ProjectRepository(
     suspend fun duplicateProject(sourceId: String, newName: String): ProjectDocument? = withContext(ioDispatcher) {
         mutationMutex.withLock {
             val entity = dao.getById(sourceId) ?: return@withLock null
+            val rawJson = resolvePayloadFromDb(entity.documentJson) ?: return@withLock null
             val (copyDoc, json, now) = withContext(defaultDispatcher) {
-                val sourceDoc = decodeJson(entity.documentJson)
+                val sourceDoc = decodeJson(rawJson)
                 val ts = System.currentTimeMillis()
                 val newId = UUID.randomUUID().toString()
                 val doc = sourceDoc.copy(
@@ -327,6 +525,7 @@ class ProjectRepository(
             }
             val enriched = copyDoc.copy(metadata = copyDoc.metadata.copy(estimatedBytes = json.length.toLong()))
             cacheEncodedDocument(enriched.metadata.id, json, enriched)
+            val dbPayload = persistPayloadForDb(enriched.metadata.id, ".json", json)
             dao.upsert(
                 ProjectEntity(
                     id = enriched.metadata.id,
@@ -338,7 +537,7 @@ class ProjectRepository(
                     isArchived = false,
                     summaryDims = enriched.metadata.summaryDims,
                     itemCount = enriched.metadata.itemCount,
-                    documentJson = json
+                    documentJson = dbPayload
                 )
             )
             enriched
@@ -354,8 +553,13 @@ class ProjectRepository(
     suspend fun deleteProject(id: String) = withContext(ioDispatcher) {
         mutationMutex.withLock {
             synchronized(decodedDocCache) {
-                decodedDocCache.remove(id)
+                val removed = decodedDocCache.remove(id)
+                if (removed != null) {
+                    cachedTotalChars = (cachedTotalChars - removed.jsonLength.toLong()).coerceAtLeast(0L)
+                }
             }
+            deleteExternalDocFile(id, ".json")
+            deleteExternalDocFile(id, ".rec.json")
             dao.deleteById(id)
         }
     }
@@ -394,6 +598,7 @@ class ProjectRepository(
             cacheEncodedDocument(targetId, json, enriched)
             withContext(ioDispatcher) {
                 mutationMutex.withLock {
+                    val dbPayload = persistPayloadForDb(targetId, ".json", json)
                     dao.upsert(
                         ProjectEntity(
                             id = targetId,
@@ -405,7 +610,7 @@ class ProjectRepository(
                             isArchived = false,
                             summaryDims = enriched.metadata.summaryDims,
                             itemCount = enriched.metadata.itemCount,
-                            documentJson = json
+                            documentJson = dbPayload
                         )
                     )
                 }

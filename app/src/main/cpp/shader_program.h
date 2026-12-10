@@ -15,6 +15,7 @@ public:
 
     bool compileAndLink(const char* vertexSrc, const char* fragmentSrc, const char* debugName);
     void destroy();
+    void invalidateWithoutGlDelete() { program_ = 0; }
 
     void use() const { glUseProgram(program_); }
     GLuint id() const { return program_; }

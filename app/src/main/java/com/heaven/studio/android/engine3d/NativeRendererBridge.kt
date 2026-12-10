@@ -124,5 +124,28 @@ object NativeRendererBridge {
         instanceMatricesFloatCount: Int
     )
 
+    external fun nativeSubmitCameraUpdate(
+        handle: Long,
+        sequence: Long,
+        viewMatrix: FloatArray,
+        projMatrix: FloatArray,
+        eyeX: Float,
+        eyeY: Float,
+        eyeZ: Float,
+        targetRelX: Float,
+        targetRelY: Float,
+        targetRelZ: Float,
+        targetWorldX: Double,
+        targetWorldZ: Double,
+        camDistance: Double,
+        gizmoScale: Float
+    )
+
     external fun nativeHasPresentedFirstFrame(handle: Long): Boolean
+
+    external fun nativeHasFatalError(handle: Long): Boolean
+
+    external fun nativeGetContextResetGeneration(handle: Long): Long
+
+    external fun nativeGetLastFrameRenderUs(handle: Long): Long
 }

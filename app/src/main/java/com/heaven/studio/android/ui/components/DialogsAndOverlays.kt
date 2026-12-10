@@ -28,27 +28,42 @@ import com.heaven.studio.android.domain.model.*
 @Composable
 fun UnsavedChangesDialog(
     projectName: String,
+    isSaving: Boolean = false,
+    errorText: String? = null,
     onSaveAndLeave: () -> Unit,
     onLeaveWithoutSaving: () -> Unit,
     onCancel: () -> Unit
 ) {
     AlertDialog(
-        onDismissRequest = onCancel,
+        onDismissRequest = { if (!isSaving) onCancel() },
         title = { Text("Unsaved Changes") },
-        text = { Text("Save local changes to \"$projectName\" before returning to the Project Dashboard?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Save local changes to \"$projectName\" before returning to the Project Dashboard?")
+                if (!errorText.isNullOrBlank()) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
         confirmButton = {
             Button(
                 onClick = onSaveAndLeave,
+                enabled = !isSaving,
                 shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_save_and_leave_button")
             ) {
-                Text("Save & Leave")
+                Text(if (isSaving) "Saving…" else "Save & Leave")
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     onClick = onLeaveWithoutSaving,
+                    enabled = !isSaving,
                     shape = CircleShape,
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_discard_button")
@@ -57,6 +72,7 @@ fun UnsavedChangesDialog(
                 }
                 OutlinedButton(
                     onClick = onCancel,
+                    enabled = !isSaving,
                     shape = CircleShape,
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_cancel_button")
                 ) {

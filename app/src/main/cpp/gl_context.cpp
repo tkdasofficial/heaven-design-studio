@@ -17,6 +17,7 @@ bool GlContext::initDisplayAndContext() {
         return true;
     }
 
+    contextLost_ = false;
     display_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display_ == EGL_NO_DISPLAY) {
         LOGE("eglGetDisplay failed: 0x%x", eglGetError());
@@ -31,7 +32,7 @@ bool GlContext::initDisplayAndContext() {
         return false;
     }
 
-    const EGLint attribs24[] = {
+    const EGLint attribsRgba8D24[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8,
@@ -41,7 +42,7 @@ bool GlContext::initDisplayAndContext() {
         EGL_DEPTH_SIZE, 24,
         EGL_NONE
     };
-    const EGLint attribs16[] = {
+    const EGLint attribsRgba8D16[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8,
@@ -51,26 +52,29 @@ bool GlContext::initDisplayAndContext() {
         EGL_DEPTH_SIZE, 16,
         EGL_NONE
     };
-    const EGLint attribsFallback[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+    const EGLint attribsRgb565D16[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
+        EGL_RED_SIZE, 5,
+        EGL_GREEN_SIZE, 6,
+        EGL_BLUE_SIZE, 5,
         EGL_DEPTH_SIZE, 16,
+        EGL_NONE
+    };
+    const EGLint attribsMinimalEs3[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_NONE
     };
 
     EGLint numConfigs = 0;
-    if (!eglChooseConfig(display_, attribs24, &config_, 1, &numConfigs) || numConfigs == 0) {
-        if (!eglChooseConfig(display_, attribs16, &config_, 1, &numConfigs) || numConfigs == 0) {
-            if (!eglChooseConfig(display_, attribsFallback, &config_, 1, &numConfigs) || numConfigs == 0) {
-                LOGE("eglChooseConfig failed to find ES3/ES2 RGBA8 config");
-                destroy();
-                return false;
-            }
-        }
+    if ((!eglChooseConfig(display_, attribsRgba8D24, &config_, 1, &numConfigs) || numConfigs == 0) &&
+        (!eglChooseConfig(display_, attribsRgba8D16, &config_, 1, &numConfigs) || numConfigs == 0) &&
+        (!eglChooseConfig(display_, attribsRgb565D16, &config_, 1, &numConfigs) || numConfigs == 0) &&
+        (!eglChooseConfig(display_, attribsMinimalEs3, &config_, 1, &numConfigs) || numConfigs == 0)) {
+        LOGE("eglChooseConfig failed to find any compatible OpenGL ES 3.0 config");
+        destroy();
+        return false;
     }
 
     const EGLint ctxAttribs[] = {
@@ -96,7 +100,12 @@ bool GlContext::createWindowSurface(ANativeWindow* window) {
 
     surface_ = eglCreateWindowSurface(display_, config_, window, nullptr);
     if (surface_ == EGL_NO_SURFACE) {
-        LOGE("eglCreateWindowSurface failed: 0x%x", eglGetError());
+        EGLint err = eglGetError();
+        LOGE("eglCreateWindowSurface failed: 0x%x", err);
+        if (err == EGL_CONTEXT_LOST) {
+            contextLost_ = true;
+            destroy();
+        }
         return false;
     }
 
@@ -135,7 +144,12 @@ bool GlContext::makeCurrent() {
         return true;
     }
     if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
-        LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
+        EGLint err = eglGetError();
+        LOGE("eglMakeCurrent failed: 0x%x", err);
+        if (err == EGL_CONTEXT_LOST) {
+            contextLost_ = true;
+            destroy();
+        }
         return false;
     }
     return true;
@@ -149,6 +163,7 @@ bool GlContext::swapBuffers() {
         EGLint err = eglGetError();
         LOGE("eglSwapBuffers failed: 0x%x", err);
         if (err == EGL_CONTEXT_LOST) {
+            contextLost_ = true;
             destroy();
         }
         return false;

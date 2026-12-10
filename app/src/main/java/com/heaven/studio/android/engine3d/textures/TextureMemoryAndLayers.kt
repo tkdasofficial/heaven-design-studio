@@ -45,6 +45,22 @@ object TextureAssetManager {
         }
     }
 
+    private fun clampDimensionsToBudget(width: Int, height: Int, minDim: Int = 32, maxDim: Int = 8192): Pair<Int, Int> {
+        var safeW = width.coerceIn(minDim, maxDim)
+        var safeH = height.coerceIn(minDim, maxDim)
+        val validation = validateTextureAllocation(safeW, safeH)
+        if (!validation.allowed) {
+            val limit = validation.safeResolution.coerceAtLeast(minDim)
+            val largest = max(safeW, safeH).coerceAtLeast(1)
+            if (largest > limit) {
+                val scale = limit.toFloat() / largest.toFloat()
+                safeW = (safeW * scale).roundToInt().coerceAtLeast(minDim)
+                safeH = (safeH * scale).roundToInt().coerceAtLeast(minDim)
+            }
+        }
+        return safeW to safeH
+    }
+
     fun createBlankTexture(
         name: String,
         width: Int = 512,
@@ -53,9 +69,18 @@ object TextureAssetManager {
         channelHint: TextureMapChannel = TextureMapChannel.BASE_COLOR,
         purpose: TextureAssetPurpose = TextureAssetPurpose.PAINTED
     ): TextureAsset {
-        val safeW = width.coerceIn(32, 8192)
-        val safeH = height.coerceIn(32, 8192)
-        val pixels = IntArray(safeW * safeH) { fillArgb }
+        var (safeW, safeH) = clampDimensionsToBudget(width, height)
+        var pixels: IntArray
+        var flattened: IntArray
+        try {
+            pixels = IntArray(safeW * safeH) { fillArgb }
+            flattened = pixels.copyOf()
+        } catch (_: OutOfMemoryError) {
+            safeW = (safeW / 2).coerceAtLeast(32)
+            safeH = (safeH / 2).coerceAtLeast(32)
+            pixels = IntArray(safeW * safeH) { fillArgb }
+            flattened = pixels.copyOf()
+        }
         val layer = TextureLayer(
             id = "tlay_${UUID.randomUUID().toString().take(8)}",
             name = "Base Layer",
@@ -73,7 +98,7 @@ object TextureAssetManager {
             purpose = purpose,
             layers = listOf(layer),
             activeLayerId = layer.id,
-            flattenedArgb = pixels.copyOf(),
+            flattenedArgb = flattened,
             revision = 1L
         )
     }
@@ -88,36 +113,43 @@ object TextureAssetManager {
         recipe: ProceduralTextureRecipe? = null,
         idOverride: String? = null
     ): TextureAsset {
-        val expected = width * height
-        val px = if (argb.size == expected) argb.copyOf() else IntArray(expected) { i ->
+        val safeSrcW = width.coerceAtLeast(1)
+        val safeSrcH = height.coerceAtLeast(1)
+        val (targetW, targetH) = clampDimensionsToBudget(safeSrcW, safeSrcH, minDim = 1)
+        val expectedSrc = safeSrcW * safeSrcH
+        val basePx = if (argb.size == expectedSrc) argb else IntArray(expectedSrc) { i ->
             argb.getOrElse(i) { 0xFFFFFFFF.toInt() }
+        }
+        val finalPx = if (targetW != safeSrcW || targetH != safeSrcH) {
+            resampleArgb(basePx, safeSrcW, safeSrcH, targetW, targetH, bilinear = true)
+        } else {
+            basePx.copyOf()
         }
         val layer = TextureLayer(
             id = "tlay_${UUID.randomUUID().toString().take(8)}",
             name = "Layer 1",
-            width = width,
-            height = height,
-            pixelsArgb = px
+            width = targetW,
+            height = targetH,
+            pixelsArgb = finalPx
         )
         return TextureAsset(
             id = idOverride ?: "tex_${UUID.randomUUID().toString().take(8)}",
             name = name,
-            width = width,
-            height = height,
+            width = targetW,
+            height = targetH,
             channelHint = channelHint,
             colorSpace = if (channelHint.isLinear) TextureColorSpace.LINEAR else TextureColorSpace.SRGB,
             purpose = purpose,
             layers = listOf(layer),
             activeLayerId = layer.id,
-            flattenedArgb = px.copyOf(),
+            flattenedArgb = finalPx.copyOf(),
             revision = 1L,
             proceduralRecipe = recipe
         )
     }
 
     fun resizeTexture(asset: TextureAsset, newW: Int, newH: Int, bilinear: Boolean = true): TextureAsset {
-        val w = newW.coerceIn(32, 4096)
-        val h = newH.coerceIn(32, 4096)
+        val (w, h) = clampDimensionsToBudget(newW, newH, minDim = 32, maxDim = 4096)
         if (w == asset.width && h == asset.height) return asset
         val resizedLayers = asset.layers.map { l ->
             l.copy(

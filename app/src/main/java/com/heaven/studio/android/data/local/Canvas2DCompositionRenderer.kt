@@ -57,10 +57,70 @@ object Canvas2DCompositionRenderer {
     private val sampleCacheLock = Any()
     @Volatile
     private var lastSampleEntry: SampleCacheEntry? = null
-    private const val MAX_DECODED_IMAGE_CACHE = 32
+    private const val MAX_DECODED_IMAGE_CACHE = 16
+    private val maxCacheBytes: Long
+        get() = (Runtime.getRuntime().maxMemory() / 10L).coerceIn(12L * 1024L * 1024L, 64L * 1024L * 1024L)
+    private var decodedCacheBytes: Long = 0L
     private val decodedImageCache = object : LinkedHashMap<ImageCacheKey, Bitmap>(MAX_DECODED_IMAGE_CACHE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ImageCacheKey, Bitmap>?): Boolean {
-            return size > MAX_DECODED_IMAGE_CACHE
+            val shouldEvict = size > MAX_DECODED_IMAGE_CACHE || decodedCacheBytes > maxCacheBytes
+            if (shouldEvict && eldest != null) {
+                decodedCacheBytes = (decodedCacheBytes - eldest.value.allocationByteCount.toLong()).coerceAtLeast(0L)
+            }
+            return shouldEvict
+        }
+    }
+
+    @JvmStatic
+    fun trimMemory(aggressive: Boolean = false) {
+        synchronized(sampleCacheLock) {
+            lastSampleEntry = null
+        }
+        synchronized(decodedImageCache) {
+            if (aggressive) {
+                decodedImageCache.clear()
+                decodedCacheBytes = 0L
+            } else {
+                val targetBytes = maxCacheBytes / 2L
+                val it = decodedImageCache.entries.iterator()
+                while (decodedCacheBytes > targetBytes && it.hasNext()) {
+                    val entry = it.next()
+                    decodedCacheBytes = (decodedCacheBytes - entry.value.allocationByteCount.toLong()).coerceAtLeast(0L)
+                    it.remove()
+                }
+            }
+        }
+    }
+
+    private fun decodeSampledBitmap(path: String, maxDimPx: Int = 1536): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(path, boundsOpts) }.onFailure { return null }
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var sampleSize = 1
+        while ((rawW / sampleSize) > maxDimPx || (rawH / sampleSize) > maxDimPx) {
+            sampleSize *= 2
+        }
+
+        fun tryDecode(sample: Int): Bitmap? {
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            return BitmapFactory.decodeFile(path, opts)
+        }
+
+        return try {
+            tryDecode(sampleSize)
+        } catch (_: OutOfMemoryError) {
+            trimMemory(aggressive = true)
+            try {
+                tryDecode(sampleSize * 2)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
         }
     }
 
@@ -400,9 +460,14 @@ object Canvas2DCompositionRenderer {
                         val cacheKey = ImageCacheKey(key, f.lastModified(), f.length())
                         val cached = synchronized(decodedImageCache) {
                             decodedImageCache[cacheKey]?.takeIf { !it.isRecycled }
-                        } ?: BitmapFactory.decodeFile(key)?.also { decoded ->
+                        } ?: decodeSampledBitmap(key)?.also { decoded ->
                             synchronized(decodedImageCache) {
+                                val prev = decodedImageCache.remove(cacheKey)
+                                if (prev != null) {
+                                    decodedCacheBytes = (decodedCacheBytes - prev.allocationByteCount.toLong()).coerceAtLeast(0L)
+                                }
                                 decodedImageCache[cacheKey] = decoded
+                                decodedCacheBytes += decoded.allocationByteCount.toLong()
                             }
                         }
                         if (passBitmapCache != null && cached != null) {

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.heaven.studio.android.MemoryTrimDispatcher
 import com.heaven.studio.android.data.local.*
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.domain.service.ProjectCreationOutcome
@@ -112,9 +113,12 @@ data class ExportFlowUiState(
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = HeavenStudioDatabase.getInstance(application)
-    val projectRepository = ProjectRepository(db.projectDao())
+    val projectRepository = ProjectRepository(db.projectDao(), storageDir = application.filesDir)
     val settingsRepository = SettingsRepository(application)
     private val creationPipeline = ProjectCreationPipeline(projectRepository)
+    private val trimUnregister = MemoryTrimDispatcher.register { aggressive ->
+        projectRepository.trimMemory(aggressive)
+    }
 
     val deviceCapabilities: DeviceCapabilities
         get() = DeviceCapabilities.getCachedOrFallback()
@@ -145,8 +149,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _recoveryCandidates = MutableStateFlow<List<ProjectDocument>>(emptyList())
 
     val homeState: StateFlow<HomeUiState> = combine(
-        projectRepository.activeProjectsFlow,
-        projectRepository.archivedProjectsFlow,
+        projectRepository.activeProjectsFlow.catch { emit(emptyList()) },
+        projectRepository.archivedProjectsFlow.catch { emit(emptyList()) },
         _filter,
         _sort,
         _searchQuery,
@@ -223,8 +227,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshRecoveryCandidates() {
         viewModelScope.launch {
-            if (settings.value.recoveryPromptEnabled) {
-                _recoveryCandidates.value = projectRepository.getRecoveryCandidates()
+            runCatching {
+                if (settings.value.recoveryPromptEnabled) {
+                    _recoveryCandidates.value = projectRepository.getRecoveryCandidates()
+                }
             }
         }
     }
@@ -232,15 +238,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun recoverProject(projectId: String, onRecovered: (String) -> Unit) {
         viewModelScope.launch {
             val candidate = _recoveryCandidates.value.firstOrNull { it.metadata.id == projectId } ?: return@launch
-            projectRepository.saveProject(candidate)
-            _recoveryCandidates.value = _recoveryCandidates.value.filterNot { it.metadata.id == projectId }
-            onRecovered(projectId)
+            runCatching { projectRepository.saveProject(candidate) }
+                .onSuccess {
+                    _recoveryCandidates.value = _recoveryCandidates.value.filterNot { it.metadata.id == projectId }
+                    onRecovered(projectId)
+                }
         }
     }
 
     fun discardRecovery(projectId: String) {
         viewModelScope.launch {
-            projectRepository.discardRecoverySnapshot(projectId)
+            runCatching { projectRepository.discardRecoverySnapshot(projectId) }
             _recoveryCandidates.value = _recoveryCandidates.value.filterNot { it.metadata.id == projectId }
         }
     }
@@ -301,20 +309,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun archiveProjects(ids: Set<String>) {
         viewModelScope.launch {
-            ids.forEach { projectRepository.archiveProject(it, true) }
+            ids.forEach { runCatching { projectRepository.archiveProject(it, true) } }
             clearSelection()
         }
     }
 
     fun restoreProject(id: String) {
-        viewModelScope.launch { projectRepository.archiveProject(id, false) }
+        viewModelScope.launch { runCatching { projectRepository.archiveProject(id, false) } }
     }
 
     fun deleteProjects(ids: Set<String>) {
         val appFilesDir = getApplication<Application>().filesDir
         viewModelScope.launch {
             ids.forEach { id ->
-                projectRepository.deleteProject(id)
+                runCatching { projectRepository.deleteProject(id) }
                 withContext(Dispatchers.IO) {
                     val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
                     val assetDir = java.io.File(appFilesDir, "studio_assets/$safeId")
@@ -485,7 +493,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 onLoaded(fastDoc)
                 return@launch
             }
-            onLoaded(projectRepository.getProjectById(projectId))
+            val loaded = runCatching { projectRepository.getProjectById(projectId) }.getOrNull()
+            onLoaded(loaded)
         }
     }
 
@@ -858,5 +867,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             settingsRepository.resetAllSettings()
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        trimUnregister()
     }
 }

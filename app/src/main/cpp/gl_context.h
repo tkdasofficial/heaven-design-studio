@@ -27,6 +27,8 @@ public:
 
     bool isContextReady() const { return display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT; }
     bool hasSurface() const { return surface_ != EGL_NO_SURFACE; }
+    bool isContextLost() const { return contextLost_; }
+    void clearContextLost() { contextLost_ = false; }
     int width() const { return width_; }
     int height() const { return height_; }
 
@@ -35,6 +37,7 @@ private:
     EGLConfig config_ = nullptr;
     EGLContext context_ = EGL_NO_CONTEXT;
     EGLSurface surface_ = EGL_NO_SURFACE;
+    bool contextLost_ = false;
     int width_ = 1;
     int height_ = 1;
 };

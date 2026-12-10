@@ -67,6 +67,23 @@ internal fun LeftUvUnwrapStudioPage3D(
             .testTag("panel_uv_unwrap_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // UV Mode ON / OFF Control
+        UvSectionLabel("UV EDITING MODE")
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab(
+                label = "UV Mode: ON",
+                selected = ui3D.mode == Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
+            )
+        }
+
         // Editor Layout Mode (Split / Full UV / Full 3D)
         UvSectionLabel("UV VIEWPORT LAYOUT")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -411,6 +428,20 @@ internal fun LeftUvSeamsIslandsPage3D(
             .testTag("panel_uv_seams_islands"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab(
+                label = "UV Mode: ON",
+                selected = ui3D.mode == Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
+            )
+        }
         if (activeObj == null) {
             UvInfoCard("Select a 3D mesh to mark seams and edit UV islands.")
             return@Column
@@ -604,6 +635,20 @@ internal fun LeftUvPackDensityPage3D(
             .testTag("panel_uv_pack_density"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab(
+                label = "UV Mode: ON",
+                selected = ui3D.mode == Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
+            )
+        }
         if (activeObj == null) {
             UvInfoCard("Select a 3D mesh to pack UV islands and manage texel density.")
             return@Column
@@ -740,6 +785,20 @@ internal fun LeftUvValidationPrepPage3D(
             .testTag("panel_uv_validation_prep"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            StudioSegmentedTab(
+                label = "UV Mode: ON",
+                selected = ui3D.mode == Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
+            )
+            StudioSegmentedTab(
+                label = "Exit (Object)",
+                selected = ui3D.mode != Mode3D.UV_EDIT,
+                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
+            )
+        }
         if (activeObj == null) {
             UvInfoCard("Select a 3D mesh to validate UVs and inspect distortion.")
             return@Column
@@ -892,6 +951,11 @@ internal fun RightUvPropertiesPage3D(
             .testTag("panel_right_uv_properties"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (ui3D.mode == Mode3D.UV_EDIT) {
+            UvCompactBtn("Exit UV Mode (Object)", "right_uv_exit_mode_btn", Modifier.fillMaxWidth()) {
+                viewModel.set3DMode(Mode3D.OBJECT)
+            }
+        }
         if (activeObj == null) {
             UvInfoCard("Select a mesh object to inspect UV properties.")
             return@Column

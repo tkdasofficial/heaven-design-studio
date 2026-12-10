@@ -17,6 +17,17 @@ object ProjectJsonCodec {
 
     private const val SCHEMA_VERSION = 1
 
+    private fun Double.finite(fallback: Double = 0.0): Double = if (isFinite()) this else fallback
+    private fun Float.finiteD(fallback: Double = 0.0): Double = if (isFinite()) toDouble() else fallback
+    private fun JSONObject.optFiniteFloat(key: String, default: Float): Float {
+        val v = optDouble(key, default.toDouble())
+        return if (v.isFinite()) v.toFloat() else default
+    }
+    private fun JSONObject.optFiniteDouble(key: String, default: Double): Double {
+        val v = optDouble(key, default)
+        return if (v.isFinite()) v else default
+    }
+
     fun encode(doc: ProjectDocument): String {
         val root = JSONObject()
         root.put("schemaVersion", SCHEMA_VERSION)
@@ -51,7 +62,7 @@ object ProjectJsonCodec {
             put("units", doc.config3D.units.name)
             put("showGrid", doc.config3D.showGrid)
             put("showAxes", doc.config3D.showAxes)
-            put("gridSpacing", doc.config3D.gridSpacing.toDouble())
+            put("gridSpacing", doc.config3D.gridSpacing.finiteD(1.0))
             put("startupViewportMode", doc.config3D.startupViewportMode.name)
             put("starterPrimitive", doc.config3D.starterPrimitive?.name ?: JSONObject.NULL)
         }
@@ -64,10 +75,10 @@ object ProjectJsonCodec {
     fun decode(jsonString: String): ProjectDocument {
         val root = JSONObject(jsonString)
         val metaObj = root.getJSONObject("metadata")
-        val type = ProjectType.valueOf(metaObj.optString("type", ProjectType.DESIGN_2D.name))
+        val type = enumOrDefault(metaObj.optString("type", ProjectType.DESIGN_2D.name), ProjectType.DESIGN_2D)
         val metadata = ProjectMetadata(
-            id = metaObj.getString("id"),
-            name = metaObj.getString("name"),
+            id = metaObj.optString("id").ifEmpty { java.util.UUID.randomUUID().toString() },
+            name = metaObj.optString("name", "Untitled"),
             type = type,
             createdAt = metaObj.optLong("createdAt", System.currentTimeMillis()),
             modifiedAt = metaObj.optLong("modifiedAt", System.currentTimeMillis()),
@@ -91,7 +102,7 @@ object ProjectJsonCodec {
             )
         } else Canvas2DConfig()
 
-        val state2D = root.optJSONObject("state2D")?.let { decode2DState(it) } ?: Workspace2DDocument()
+        val state2D = root.optJSONObject("state2D")?.let { runCatching { decode2DState(it) }.getOrNull() } ?: Workspace2DDocument()
 
         val c3dObj = root.optJSONObject("config3D")
         val config3D = if (c3dObj != null) {
@@ -100,13 +111,13 @@ object ProjectJsonCodec {
                 units = enumOrDefault(c3dObj.optString("units"), SceneUnits.METRIC),
                 showGrid = c3dObj.optBoolean("showGrid", true),
                 showAxes = c3dObj.optBoolean("showAxes", true),
-                gridSpacing = c3dObj.optDouble("gridSpacing", 1.0).toFloat(),
+                gridSpacing = c3dObj.optFiniteFloat("gridSpacing", 1.0f),
                 startupViewportMode = enumOrDefault(c3dObj.optString("startupViewportMode"), ProjectionMode.PERSPECTIVE),
                 starterPrimitive = if (primStr.isNotEmpty() && primStr != "null") runCatching { PrimitiveType.valueOf(primStr) }.getOrNull() else null
             )
         } else Scene3DConfig()
 
-        val state3D = root.optJSONObject("state3D")?.let { decode3DState(it) } ?: Workspace3DDocument()
+        val state3D = root.optJSONObject("state3D")?.let { runCatching { decode3DState(it) }.getOrNull() } ?: Workspace3DDocument()
 
         return ProjectDocument(
             metadata = metadata,
@@ -126,7 +137,7 @@ object ProjectJsonCodec {
         put("snapToGrid", s.snapToGrid)
         put("onionSkinPrev", s.onionSkinPrev)
         put("onionSkinNext", s.onionSkinNext)
-        put("onionSkinOpacity", s.onionSkinOpacity.toDouble())
+        put("onionSkinOpacity", s.onionSkinOpacity.finiteD(0.35))
         put("playbackFps", s.playbackFps)
         put("loopPlayback", s.loopPlayback)
         put("frames", JSONArray().apply {
@@ -142,7 +153,7 @@ object ProjectJsonCodec {
                                 put("name", layer.name)
                                 put("isVisible", layer.isVisible)
                                 put("isLocked", layer.isLocked)
-                                put("opacity", layer.opacity.toDouble())
+                                put("opacity", layer.opacity.finiteD(1.0))
                                 put("blendMode", layer.blendMode.name)
                                 put("isGroup", layer.isGroup)
                                 put("isClippingMask", layer.isClippingMask)
@@ -151,13 +162,13 @@ object ProjectJsonCodec {
                                         put(JSONObject().apply {
                                             put("id", st.id)
                                             put("colorArgb", st.colorArgb)
-                                            put("width", st.width.toDouble())
-                                            put("opacity", st.opacity.toDouble())
-                                            put("hardness", st.hardness.toDouble())
+                                            put("width", st.width.finiteD(8.0))
+                                            put("opacity", st.opacity.finiteD(1.0))
+                                            put("hardness", st.hardness.finiteD(0.85))
                                             put("isEraser", st.isEraser)
                                             put("points", JSONArray().apply {
                                                 st.points.forEach { p ->
-                                                    put(JSONObject().put("x", p.x.toDouble()).put("y", p.y.toDouble()))
+                                                    put(JSONObject().put("x", p.x.finiteD()).put("y", p.y.finiteD()))
                                                 }
                                             })
                                         })
@@ -168,22 +179,22 @@ object ProjectJsonCodec {
                                         put(JSONObject().apply {
                                             put("id", sh.id)
                                             put("kind", sh.kind.name)
-                                            put("x", sh.x.toDouble())
-                                            put("y", sh.y.toDouble())
-                                            put("width", sh.width.toDouble())
-                                            put("height", sh.height.toDouble())
-                                            put("rotationDeg", sh.rotationDeg.toDouble())
+                                            put("x", sh.x.finiteD())
+                                            put("y", sh.y.finiteD())
+                                            put("width", sh.width.finiteD(120.0))
+                                            put("height", sh.height.finiteD(120.0))
+                                            put("rotationDeg", sh.rotationDeg.finiteD())
                                             put("fillArgb", sh.fillArgb)
                                             put("strokeArgb", sh.strokeArgb)
-                                            put("strokeWidth", sh.strokeWidth.toDouble())
-                                            put("cornerRadius", sh.cornerRadius.toDouble())
+                                            put("strokeWidth", sh.strokeWidth.finiteD(3.0))
+                                            put("cornerRadius", sh.cornerRadius.finiteD())
                                             put("sides", sh.sides)
-                                            put("opacity", sh.opacity.toDouble())
+                                            put("opacity", sh.opacity.finiteD(1.0))
                                             put("useGradient", sh.useGradient)
                                             put("gradientEndArgb", sh.gradientEndArgb)
                                             put("gradientType", sh.gradientType.name)
-                                            put("gradientAngleDeg", sh.gradientAngleDeg.toDouble())
-                                            put("innerRadiusRatio", sh.innerRadiusRatio.toDouble())
+                                            put("gradientAngleDeg", sh.gradientAngleDeg.finiteD(45.0))
+                                            put("innerRadiusRatio", sh.innerRadiusRatio.finiteD(0.45))
                                             if (sh.gradientStopsArgb.isNotEmpty()) {
                                                 put("gradientStopsArgb", JSONArray().apply {
                                                     sh.gradientStopsArgb.forEach { stop -> put(stop) }
@@ -197,15 +208,15 @@ object ProjectJsonCodec {
                                         put(JSONObject().apply {
                                             put("id", tx.id)
                                             put("text", tx.text)
-                                            put("x", tx.x.toDouble())
-                                            put("y", tx.y.toDouble())
-                                            put("fontSizeSp", tx.fontSizeSp.toDouble())
+                                            put("x", tx.x.finiteD())
+                                            put("y", tx.y.finiteD())
+                                            put("fontSizeSp", tx.fontSizeSp.finiteD(36.0))
                                             put("fontFamily", tx.fontFamily)
                                             put("bold", tx.bold)
                                             put("align", tx.align.name)
-                                            put("lineSpacing", tx.lineSpacing.toDouble())
+                                            put("lineSpacing", tx.lineSpacing.finiteD(1.2))
                                             put("colorArgb", tx.colorArgb)
-                                            put("rotationDeg", tx.rotationDeg.toDouble())
+                                            put("rotationDeg", tx.rotationDeg.finiteD())
                                         })
                                     }
                                 })
@@ -217,10 +228,10 @@ object ProjectJsonCodec {
                                             put("closed", bp.closed)
                                             put("strokeArgb", bp.strokeArgb)
                                             put("fillArgb", bp.fillArgb ?: JSONObject.NULL)
-                                            put("strokeWidth", bp.strokeWidth.toDouble())
+                                            put("strokeWidth", bp.strokeWidth.finiteD(3.0))
                                             put("nodes", JSONArray().apply {
                                                 bp.nodes.forEach { n ->
-                                                    put(JSONObject().put("x", n.x.toDouble()).put("y", n.y.toDouble()))
+                                                    put(JSONObject().put("x", n.x.finiteD()).put("y", n.y.finiteD()))
                                                 }
                                             })
                                         })
@@ -233,12 +244,12 @@ object ProjectJsonCodec {
                                                 put("id", img.id)
                                                 put("label", img.label)
                                                 put("filePath", img.filePath)
-                                                put("x", img.x.toDouble())
-                                                put("y", img.y.toDouble())
-                                                put("width", img.width.toDouble())
-                                                put("height", img.height.toDouble())
-                                                put("rotationDeg", img.rotationDeg.toDouble())
-                                                put("opacity", img.opacity.toDouble())
+                                                put("x", img.x.finiteD())
+                                                put("y", img.y.finiteD())
+                                                put("width", img.width.finiteD(256.0))
+                                                put("height", img.height.finiteD(256.0))
+                                                put("rotationDeg", img.rotationDeg.finiteD())
+                                                put("opacity", img.opacity.finiteD(1.0))
                                             })
                                         }
                                     })
@@ -419,29 +430,29 @@ object ProjectJsonCodec {
         put("pivotMode", s.pivotMode.name)
         put("snapMode", s.snapMode.name)
         put("camera", JSONObject().apply {
-            put("targetX", s.camera.targetX)
-            put("targetY", s.camera.targetY)
-            put("targetZ", s.camera.targetZ)
-            put("yawDeg", s.camera.yawDeg.toDouble())
-            put("pitchDeg", s.camera.pitchDeg.toDouble())
-            put("distance", s.camera.distance)
-            put("orthoScale", s.camera.orthoScale)
-            put("fovDeg", s.camera.fovDeg.toDouble())
+            put("targetX", s.camera.targetX.finite())
+            put("targetY", s.camera.targetY.finite())
+            put("targetZ", s.camera.targetZ.finite())
+            put("yawDeg", s.camera.yawDeg.finiteD(38.0))
+            put("pitchDeg", s.camera.pitchDeg.finiteD(26.0))
+            put("distance", s.camera.distance.finite(7.5))
+            put("orthoScale", s.camera.orthoScale.finite(4.5))
+            put("fovDeg", s.camera.fovDeg.finiteD(48.0))
             put("projection", s.camera.projection.name)
         })
         put("largeWorld", JSONObject().apply {
-            put("chunkSizeMeters", s.largeWorld.chunkSizeMeters)
+            put("chunkSizeMeters", s.largeWorld.chunkSizeMeters.finite(256.0))
             put("floatingOriginEnabled", s.largeWorld.floatingOriginEnabled)
-            put("originRebaseThresholdMeters", s.largeWorld.originRebaseThresholdMeters)
+            put("originRebaseThresholdMeters", s.largeWorld.originRebaseThresholdMeters.finite(512.0))
             put("frustumCullingEnabled", s.largeWorld.frustumCullingEnabled)
             put("occlusionCullingEnabled", s.largeWorld.occlusionCullingEnabled)
             put("lodEnabled", s.largeWorld.lodEnabled)
             put("gpuInstancingEnabled", s.largeWorld.gpuInstancingEnabled)
-            put("customRenderDistanceMeters", s.largeWorld.customRenderDistanceMeters ?: JSONObject.NULL)
+            put("customRenderDistanceMeters", s.largeWorld.customRenderDistanceMeters?.takeIf { it.isFinite() } ?: JSONObject.NULL)
         })
         put("environment", JSONObject().apply {
             put("backgroundArgb", s.environment.backgroundArgb)
-            put("ambientStrength", s.environment.ambientStrength.toDouble())
+            put("ambientStrength", s.environment.ambientStrength.finiteD(0.45))
             put("renderQuality", s.environment.renderQuality)
             put("renderResolution", s.environment.renderResolution)
             put("renderSamples", s.environment.renderSamples)
@@ -463,15 +474,15 @@ object ProjectJsonCodec {
                     put("id", kf.id)
                     put("objectId", kf.objectId)
                     put("frame", kf.frame)
-                    put("locX", kf.locX)
-                    put("locY", kf.locY)
-                    put("locZ", kf.locZ)
-                    put("rotX", kf.rotX.toDouble())
-                    put("rotY", kf.rotY.toDouble())
-                    put("rotZ", kf.rotZ.toDouble())
-                    put("scaleX", kf.scaleX)
-                    put("scaleY", kf.scaleY)
-                    put("scaleZ", kf.scaleZ)
+                    put("locX", kf.locX.finite())
+                    put("locY", kf.locY.finite())
+                    put("locZ", kf.locZ.finite())
+                    put("rotX", kf.rotX.finiteD())
+                    put("rotY", kf.rotY.finiteD())
+                    put("rotZ", kf.rotZ.finiteD())
+                    put("scaleX", kf.scaleX.finite(1.0))
+                    put("scaleY", kf.scaleY.finite(1.0))
+                    put("scaleZ", kf.scaleZ.finite(1.0))
                     put("interpolation", kf.interpolation.name)
                 })
             }
@@ -508,14 +519,14 @@ object ProjectJsonCodec {
         val camObj = obj.optJSONObject("camera")
         val camera = if (camObj != null) {
             Camera3DState(
-                targetX = camObj.optDouble("targetX", 0.0),
-                targetY = camObj.optDouble("targetY", 0.0),
-                targetZ = camObj.optDouble("targetZ", 0.0),
-                yawDeg = camObj.optDouble("yawDeg", 38.0).toFloat(),
-                pitchDeg = camObj.optDouble("pitchDeg", 26.0).toFloat(),
-                distance = camObj.optDouble("distance", 7.5),
-                orthoScale = camObj.optDouble("orthoScale", 4.5),
-                fovDeg = camObj.optDouble("fovDeg", 48.0).toFloat(),
+                targetX = camObj.optFiniteDouble("targetX", 0.0),
+                targetY = camObj.optFiniteDouble("targetY", 0.0),
+                targetZ = camObj.optFiniteDouble("targetZ", 0.0),
+                yawDeg = camObj.optFiniteFloat("yawDeg", 38.0f),
+                pitchDeg = camObj.optFiniteFloat("pitchDeg", 26.0f),
+                distance = camObj.optFiniteDouble("distance", 7.5),
+                orthoScale = camObj.optFiniteDouble("orthoScale", 4.5),
+                fovDeg = camObj.optFiniteFloat("fovDeg", 48.0f),
                 projection = enumOrDefault(camObj.optString("projection"), ProjectionMode.PERSPECTIVE)
             )
         } else Camera3DState()
@@ -523,14 +534,14 @@ object ProjectJsonCodec {
         val lwObj = obj.optJSONObject("largeWorld")
         val largeWorld = if (lwObj != null) {
             LargeWorldSettings(
-                chunkSizeMeters = lwObj.optDouble("chunkSizeMeters", 256.0),
+                chunkSizeMeters = lwObj.optFiniteDouble("chunkSizeMeters", 256.0),
                 floatingOriginEnabled = lwObj.optBoolean("floatingOriginEnabled", true),
-                originRebaseThresholdMeters = lwObj.optDouble("originRebaseThresholdMeters", 512.0),
+                originRebaseThresholdMeters = lwObj.optFiniteDouble("originRebaseThresholdMeters", 512.0),
                 frustumCullingEnabled = lwObj.optBoolean("frustumCullingEnabled", true),
                 occlusionCullingEnabled = lwObj.optBoolean("occlusionCullingEnabled", true),
                 lodEnabled = lwObj.optBoolean("lodEnabled", true),
                 gpuInstancingEnabled = lwObj.optBoolean("gpuInstancingEnabled", true),
-                customRenderDistanceMeters = if (lwObj.isNull("customRenderDistanceMeters")) null else lwObj.optDouble("customRenderDistanceMeters")
+                customRenderDistanceMeters = if (lwObj.isNull("customRenderDistanceMeters")) null else lwObj.optFiniteDouble("customRenderDistanceMeters", 2000.0)
             )
         } else LargeWorldSettings()
 
@@ -538,7 +549,7 @@ object ProjectJsonCodec {
         val environment = if (envObj != null) {
             Environment3DState(
                 backgroundArgb = envObj.optLong("backgroundArgb", 0xFF303030),
-                ambientStrength = envObj.optDouble("ambientStrength", 0.45).toFloat(),
+                ambientStrength = envObj.optFiniteFloat("ambientStrength", 0.45f),
                 renderQuality = envObj.optString("renderQuality", "Preview"),
                 renderResolution = envObj.optString("renderResolution", "1920x1080"),
                 renderSamples = envObj.optInt("renderSamples", 32),
@@ -547,41 +558,43 @@ object ProjectJsonCodec {
         } else Environment3DState()
 
         val matArr = obj.optJSONArray("materials") ?: JSONArray()
-        val materials = List(matArr.length()) { i ->
-            decodeMaterialSlot(matArr.getJSONObject(i), i)
+        val materials = (0 until matArr.length()).mapNotNull { i ->
+            matArr.optJSONObject(i)?.let { m -> runCatching { decodeMaterialSlot(m, i) }.getOrNull() }
         }
         val texArr = obj.optJSONArray("textures")
-        val textures = if (texArr != null) decodeTexturesArray(texArr) else emptyList()
+        val textures = if (texArr != null) runCatching { decodeTexturesArray(texArr) }.getOrElse { emptyList() } else emptyList()
         val previewChannel = enumOrDefault(obj.optString("materialPreviewChannel"), MaterialPreviewChannel.COMBINED_PBR)
 
         val objArr = obj.optJSONArray("objects") ?: JSONArray()
-        val objects = List(objArr.length()) { i -> decodeSceneObject(objArr.getJSONObject(i), i) }
+        val objects = (0 until objArr.length()).mapNotNull { i ->
+            objArr.optJSONObject(i)?.let { so -> runCatching { decodeSceneObject(so, i) }.getOrNull() }
+        }
 
         val kfArr = obj.optJSONArray("keyframes") ?: JSONArray()
-        val keyframes = List(kfArr.length()) { i ->
-            val k = kfArr.getJSONObject(i)
+        val keyframes = (0 until kfArr.length()).mapNotNull { i ->
+            val k = kfArr.optJSONObject(i) ?: return@mapNotNull null
             Keyframe3D(
-                id = k.getString("id"),
-                objectId = k.getString("objectId"),
-                frame = k.getInt("frame"),
-                locX = k.optDouble("locX", 0.0),
-                locY = k.optDouble("locY", 0.0),
-                locZ = k.optDouble("locZ", 0.0),
-                rotX = k.optDouble("rotX", 0.0).toFloat(),
-                rotY = k.optDouble("rotY", 0.0).toFloat(),
-                rotZ = k.optDouble("rotZ", 0.0).toFloat(),
-                scaleX = k.optDouble("scaleX", 1.0),
-                scaleY = k.optDouble("scaleY", 1.0),
-                scaleZ = k.optDouble("scaleZ", 1.0),
+                id = k.optString("id", "kf_$i"),
+                objectId = k.optString("objectId", ""),
+                frame = k.optInt("frame", 1),
+                locX = k.optFiniteDouble("locX", 0.0),
+                locY = k.optFiniteDouble("locY", 0.0),
+                locZ = k.optFiniteDouble("locZ", 0.0),
+                rotX = k.optFiniteFloat("rotX", 0.0f),
+                rotY = k.optFiniteFloat("rotY", 0.0f),
+                rotZ = k.optFiniteFloat("rotZ", 0.0f),
+                scaleX = k.optFiniteDouble("scaleX", 1.0),
+                scaleY = k.optFiniteDouble("scaleY", 1.0),
+                scaleZ = k.optFiniteDouble("scaleZ", 1.0),
                 interpolation = enumOrDefault(k.optString("interpolation"), KeyframeInterpolation.BEZIER)
             )
         }
 
         val clipsArr = obj.optJSONArray("clips") ?: JSONArray()
-        val clips = List(clipsArr.length()) { i ->
-            val c = clipsArr.getJSONObject(i)
+        val clips = (0 until clipsArr.length()).mapNotNull { i ->
+            val c = clipsArr.optJSONObject(i) ?: return@mapNotNull null
             AnimationClip3D(
-                id = c.getString("id"),
+                id = c.optString("id", "clip_$i"),
                 name = c.optString("name", "Action_${i + 1}"),
                 startFrame = c.optInt("startFrame", 1),
                 endFrame = c.optInt("endFrame", 120)
@@ -590,7 +603,9 @@ object ProjectJsonCodec {
 
         val animClipsArr = obj.optJSONArray("animationClips")
         val animationClips = if (animClipsArr != null && animClipsArr.length() > 0) {
-            List(animClipsArr.length()) { i -> AnimationJsonCodec.decodeClipData(animClipsArr.getJSONObject(i), i) }
+            (0 until animClipsArr.length()).mapNotNull { i ->
+                animClipsArr.optJSONObject(i)?.let { c -> runCatching { AnimationJsonCodec.decodeClipData(c, i) }.getOrNull() }
+            }.ifEmpty { clips.map { c -> AnimationClipData(c.id, c.name, c.startFrame, c.endFrame) } }
         } else {
             clips.map { c -> AnimationClipData(c.id, c.name, c.startFrame, c.endFrame) }
         }
@@ -645,7 +660,7 @@ object ProjectJsonCodec {
         put("name", o.name)
         put("kind", o.kind.name)
         put("primitiveType", o.primitiveType?.name ?: JSONObject.NULL)
-        put("paramA", o.paramA.toDouble())
+        put("paramA", o.paramA.finiteD(1.0))
         put("paramB", o.paramB)
         put("collection", o.collection)
         put("parentId", o.parentId ?: JSONObject.NULL)
@@ -658,33 +673,33 @@ object ProjectJsonCodec {
         o.faceMaterialIndices?.let { fmi ->
             put("faceMaterialIndicesB64", intArrayToBase64(fmi))
         }
-        put("vertexOffsetScale", o.vertexOffsetScale.toDouble())
-        put("taperFactor", o.taperFactor.toDouble())
+        put("vertexOffsetScale", o.vertexOffsetScale.finiteD())
+        put("taperFactor", o.taperFactor.finiteD())
         put("extraSubdivisions", o.extraSubdivisions)
         put("instanceCount", o.instanceCount)
-        put("instanceSpacing", o.instanceSpacing)
-        put("lodBias", o.lodBias.toDouble())
-        put("pivotX", o.pivotX.toDouble())
-        put("pivotY", o.pivotY.toDouble())
-        put("pivotZ", o.pivotZ.toDouble())
+        put("instanceSpacing", o.instanceSpacing.finite(4.0))
+        put("lodBias", o.lodBias.finiteD(1.0))
+        put("pivotX", o.pivotX.finiteD())
+        put("pivotY", o.pivotY.finiteD())
+        put("pivotZ", o.pivotZ.finiteD())
         put("isCompoundGroup", o.isCompoundGroup)
         if (o.joinedSourceSnapshots.isNotEmpty()) {
             put("joinedSourceSnapshots", JSONArray(o.joinedSourceSnapshots))
         }
         o.primitiveParams?.let { pp ->
             put("primitiveParams", JSONObject().apply {
-                put("width", pp.width.toDouble())
-                put("height", pp.height.toDouble())
-                put("depth", pp.depth.toDouble())
-                put("radius", pp.radius.toDouble())
-                put("innerRadius", pp.innerRadius.toDouble())
+                put("width", pp.width.finiteD(1.5))
+                put("height", pp.height.finiteD(1.5))
+                put("depth", pp.depth.finiteD(1.5))
+                put("radius", pp.radius.finiteD(1.0))
+                put("innerRadius", pp.innerRadius.finiteD(0.65))
                 put("segments", pp.segments)
                 put("rings", pp.rings)
                 put("resolution", pp.resolution)
                 put("subdivisions", pp.subdivisions)
                 put("sides", pp.sides)
                 if (pp.polygonPoints.isNotEmpty()) {
-                    put("polygonPoints", JSONArray(pp.polygonPoints.map { it.toDouble() }))
+                    put("polygonPoints", JSONArray(pp.polygonPoints.map { it.finiteD() }))
                 }
             })
         }
@@ -693,31 +708,31 @@ object ProjectJsonCodec {
                 put("splineType", cd.splineType.name)
                 put("closed", cd.closed)
                 put("resolution", cd.resolution)
-                put("extrudeDepth", cd.extrudeDepth.toDouble())
-                put("bevelRadius", cd.bevelRadius.toDouble())
+                put("extrudeDepth", cd.extrudeDepth.finiteD())
+                put("bevelRadius", cd.bevelRadius.finiteD(0.08))
                 put("bevelResolution", cd.bevelResolution)
                 put("points", JSONArray().apply {
                     cd.points.forEach { pt ->
                         put(JSONObject().apply {
-                            put("x", pt.x.toDouble()); put("y", pt.y.toDouble()); put("z", pt.z.toDouble())
-                            put("hInX", pt.handleInX.toDouble()); put("hInY", pt.handleInY.toDouble()); put("hInZ", pt.handleInZ.toDouble())
-                            put("hOutX", pt.handleOutX.toDouble()); put("hOutY", pt.handleOutY.toDouble()); put("hOutZ", pt.handleOutZ.toDouble())
-                            put("weight", pt.weight.toDouble())
+                            put("x", pt.x.finiteD()); put("y", pt.y.finiteD()); put("z", pt.z.finiteD())
+                            put("hInX", pt.handleInX.finiteD()); put("hInY", pt.handleInY.finiteD()); put("hInZ", pt.handleInZ.finiteD())
+                            put("hOutX", pt.handleOutX.finiteD()); put("hOutY", pt.handleOutY.finiteD()); put("hOutZ", pt.handleOutZ.finiteD())
+                            put("weight", pt.weight.finiteD(1.0))
                         })
                     }
                 })
             })
         }
         put("transform", JSONObject().apply {
-            put("locX", o.transform.locX)
-            put("locY", o.transform.locY)
-            put("locZ", o.transform.locZ)
-            put("rotX", o.transform.rotX.toDouble())
-            put("rotY", o.transform.rotY.toDouble())
-            put("rotZ", o.transform.rotZ.toDouble())
-            put("scaleX", o.transform.scaleX)
-            put("scaleY", o.transform.scaleY)
-            put("scaleZ", o.transform.scaleZ)
+            put("locX", o.transform.locX.finite())
+            put("locY", o.transform.locY.finite())
+            put("locZ", o.transform.locZ.finite())
+            put("rotX", o.transform.rotX.finiteD())
+            put("rotY", o.transform.rotY.finiteD())
+            put("rotZ", o.transform.rotZ.finiteD())
+            put("scaleX", o.transform.scaleX.finite(1.0))
+            put("scaleY", o.transform.scaleY.finite(1.0))
+            put("scaleZ", o.transform.scaleZ.finite(1.0))
         })
         put("modifiers", JSONArray().apply {
             o.modifiers.forEach { mod ->
@@ -726,9 +741,9 @@ object ProjectJsonCodec {
                     put("type", mod.type.name)
                     put("enabled", mod.enabled)
                     put("paramInt", mod.paramInt)
-                    put("paramFloat", mod.paramFloat.toDouble())
+                    put("paramFloat", mod.paramFloat.finiteD(0.25))
                     put("axis", mod.axis)
-                    put("paramFloat2", mod.paramFloat2.toDouble())
+                    put("paramFloat2", mod.paramFloat2.finiteD())
                     put("paramInt2", mod.paramInt2)
                     put("targetObjectId", mod.targetObjectId ?: JSONObject.NULL)
                     put("mode", mod.mode)
@@ -740,19 +755,19 @@ object ProjectJsonCodec {
             put("lightProps", JSONObject().apply {
                 put("lightType", lp.lightType.name)
                 put("colorArgb", lp.colorArgb)
-                put("intensity", lp.intensity.toDouble())
-                put("sizeRadius", lp.sizeRadius.toDouble())
-                put("spotAngleDeg", lp.spotAngleDeg.toDouble())
+                put("intensity", lp.intensity.finiteD(1.5))
+                put("sizeRadius", lp.sizeRadius.finiteD(0.5))
+                put("spotAngleDeg", lp.spotAngleDeg.finiteD(45.0))
                 put("castShadows", lp.castShadows)
             })
         }
         o.cameraProps?.let { cp ->
             put("cameraProps", JSONObject().apply {
                 put("projection", cp.projection.name)
-                put("focalLengthMm", cp.focalLengthMm.toDouble())
-                put("fovDeg", cp.fovDeg.toDouble())
-                put("clipNear", cp.clipNear.toDouble())
-                put("clipFar", cp.clipFar.toDouble())
+                put("focalLengthMm", cp.focalLengthMm.finiteD(35.0))
+                put("fovDeg", cp.fovDeg.finiteD(50.0))
+                put("clipNear", cp.clipNear.finiteD(0.1))
+                put("clipFar", cp.clipFar.finiteD(50_000.0))
             })
         }
         o.customMesh?.let { cm ->
@@ -938,7 +953,7 @@ object ProjectJsonCodec {
         put("doubleSided", cm.doubleSided)
         put("sourceSummary", cm.sourceSummary)
         put("symmetryAxis", cm.symmetryAxis)
-        put("symmetryScore", cm.symmetryScore.toDouble())
+        put("symmetryScore", cm.symmetryScore.finiteD(1.0))
         put("verticesB64", floatArrayToBase64(cm.vertices))
         put("normalsB64", floatArrayToBase64(cm.normals))
         put("triangleIndicesB64", shortArrayToBase64(cm.triangleIndices))
@@ -977,7 +992,7 @@ object ProjectJsonCodec {
             doubleSided = obj.optBoolean("doubleSided", false),
             sourceSummary = obj.optString("sourceSummary", ""),
             symmetryAxis = obj.optString("symmetryAxis", "X"),
-            symmetryScore = obj.optDouble("symmetryScore", 1.0).toFloat(),
+            symmetryScore = obj.optFiniteFloat("symmetryScore", 1.0f),
             uvs = uvs?.takeIf { it.size == (verts.size / 3) * 2 },
             polyCounts = polyCounts,
             polyIndices = polyIndices,
@@ -995,14 +1010,14 @@ object ProjectJsonCodec {
         return Base64.getEncoder().encodeToString(bb.array())
     }
 
-    private fun base64ToFloatArray(b64: String): FloatArray {
-        if (b64.isEmpty()) return FloatArray(0)
+    private fun base64ToFloatArray(b64: String): FloatArray = runCatching {
+        if (b64.isEmpty()) return@runCatching FloatArray(0)
         val bytes = Base64.getDecoder().decode(b64)
         val fb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val out = FloatArray(fb.remaining())
         fb.get(out)
-        return out
-    }
+        out
+    }.getOrDefault(FloatArray(0))
 
     private fun shortArrayToBase64(arr: ShortArray): String {
         val bb = ByteBuffer.allocate(arr.size * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -1010,14 +1025,14 @@ object ProjectJsonCodec {
         return Base64.getEncoder().encodeToString(bb.array())
     }
 
-    private fun base64ToShortArray(b64: String): ShortArray {
-        if (b64.isEmpty()) return ShortArray(0)
+    private fun base64ToShortArray(b64: String): ShortArray = runCatching {
+        if (b64.isEmpty()) return@runCatching ShortArray(0)
         val bytes = Base64.getDecoder().decode(b64)
         val sb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val out = ShortArray(sb.remaining())
         sb.get(out)
-        return out
-    }
+        out
+    }.getOrDefault(ShortArray(0))
 
     private fun intArrayToBase64(arr: IntArray): String {
         val bb = ByteBuffer.allocate(arr.size * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -1025,14 +1040,14 @@ object ProjectJsonCodec {
         return Base64.getEncoder().encodeToString(bb.array())
     }
 
-    private fun base64ToIntArray(b64: String): IntArray {
-        if (b64.isEmpty()) return IntArray(0)
+    private fun base64ToIntArray(b64: String): IntArray = runCatching {
+        if (b64.isEmpty()) return@runCatching IntArray(0)
         val bytes = Base64.getDecoder().decode(b64)
         val ib = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
         val out = IntArray(ib.remaining())
         ib.get(out)
-        return out
-    }
+        out
+    }.getOrDefault(IntArray(0))
 
     private fun longArrayToBase64(arr: LongArray): String {
         val bb = ByteBuffer.allocate(arr.size * 8).order(ByteOrder.LITTLE_ENDIAN)
@@ -1040,14 +1055,14 @@ object ProjectJsonCodec {
         return Base64.getEncoder().encodeToString(bb.array())
     }
 
-    private fun base64ToLongArray(b64: String): LongArray {
-        if (b64.isEmpty()) return LongArray(0)
+    private fun base64ToLongArray(b64: String): LongArray = runCatching {
+        if (b64.isEmpty()) return@runCatching LongArray(0)
         val bytes = Base64.getDecoder().decode(b64)
         val lb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer()
         val out = LongArray(lb.remaining())
         lb.get(out)
-        return out
-    }
+        out
+    }.getOrDefault(LongArray(0))
 
     private fun deflateBytesToBase64(raw: ByteArray): String {
         val deflater = Deflater(Deflater.BEST_SPEED)
@@ -1067,15 +1082,18 @@ object ProjectJsonCodec {
         if (b64.isEmpty()) return ByteArray(0)
         val compressed = Base64.getDecoder().decode(b64)
         val inflater = Inflater()
-        inflater.setInput(compressed)
-        val out = ByteArrayOutputStream(compressed.size * 2)
-        val buf = ByteArray(4096)
-        while (!inflater.finished()) {
-            val n = inflater.inflate(buf)
-            if (n > 0) out.write(buf, 0, n) else if (inflater.needsInput() || inflater.needsDictionary()) break
+        return try {
+            inflater.setInput(compressed)
+            val out = ByteArrayOutputStream(compressed.size * 2)
+            val buf = ByteArray(4096)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n > 0) out.write(buf, 0, n) else if (inflater.needsInput() || inflater.needsDictionary()) break
+            }
+            out.toByteArray()
+        } finally {
+            inflater.end()
         }
-        inflater.end()
-        return out.toByteArray()
     }
 
     private fun deflateIntArrayToBase64(arr: IntArray): String {
@@ -1113,8 +1131,8 @@ object ProjectJsonCodec {
         arm.generationReport?.let { rep ->
             put("generationReport", JSONObject().apply {
                 put("profile", rep.profile.name)
-                put("confidence", rep.confidence.toDouble())
-                put("symmetryScore", rep.symmetryScore.toDouble())
+                put("confidence", rep.confidence.finiteD(0.85))
+                put("symmetryScore", rep.symmetryScore.finiteD(0.95))
                 put("detectedLandmarks", JSONArray(rep.detectedLandmarks))
                 put("uncertainRegions", JSONArray(rep.uncertainRegions))
                 put("warnings", JSONArray(rep.warnings))
@@ -1126,7 +1144,9 @@ object ProjectJsonCodec {
 
     private fun decodeArmatureData(obj: JSONObject): ArmatureData {
         val bonesArr = obj.optJSONArray("bones") ?: JSONArray()
-        val bones = List(bonesArr.length()) { i -> decodeBone3D(bonesArr.getJSONObject(i)) }
+        val bones = (0 until bonesArr.length()).mapNotNull { i ->
+            bonesArr.optJSONObject(i)?.let { b -> runCatching { decodeBone3D(b) }.getOrNull() }
+        }
         val selArr = obj.optJSONArray("selectedBoneIds") ?: JSONArray()
         val selected = (0 until selArr.length()).map { selArr.optString(it) }.filter { it.isNotEmpty() }.toSet()
         val colArr = obj.optJSONArray("collections")
@@ -1142,8 +1162,8 @@ object ProjectJsonCodec {
             }
             SkeletonGenerationReport(
                 profile = enumOrDefault(r.optString("profile"), SkeletonProfile.HUMAN),
-                confidence = r.optDouble("confidence", 0.85).toFloat(),
-                symmetryScore = r.optDouble("symmetryScore", 0.95).toFloat(),
+                confidence = r.optFiniteFloat("confidence", 0.85f),
+                symmetryScore = r.optFiniteFloat("symmetryScore", 0.95f),
                 detectedLandmarks = arrList("detectedLandmarks"),
                 uncertainRegions = arrList("uncertainRegions"),
                 warnings = arrList("warnings"),
@@ -1178,12 +1198,12 @@ object ProjectJsonCodec {
         put("name", b.name)
         put("parentId", b.parentId ?: JSONObject.NULL)
         put("connectedToParent", b.connectedToParent)
-        put("headX", b.headX.toDouble()); put("headY", b.headY.toDouble()); put("headZ", b.headZ.toDouble())
-        put("tailX", b.tailX.toDouble()); put("tailY", b.tailY.toDouble()); put("tailZ", b.tailZ.toDouble())
-        put("rollDeg", b.rollDeg.toDouble())
-        put("poseLocX", b.poseLocX.toDouble()); put("poseLocY", b.poseLocY.toDouble()); put("poseLocZ", b.poseLocZ.toDouble())
-        put("poseRotX", b.poseRotX.toDouble()); put("poseRotY", b.poseRotY.toDouble()); put("poseRotZ", b.poseRotZ.toDouble())
-        put("poseScaleX", b.poseScaleX.toDouble()); put("poseScaleY", b.poseScaleY.toDouble()); put("poseScaleZ", b.poseScaleZ.toDouble())
+        put("headX", b.headX.finiteD()); put("headY", b.headY.finiteD()); put("headZ", b.headZ.finiteD())
+        put("tailX", b.tailX.finiteD()); put("tailY", b.tailY.finiteD(0.5)); put("tailZ", b.tailZ.finiteD())
+        put("rollDeg", b.rollDeg.finiteD())
+        put("poseLocX", b.poseLocX.finiteD()); put("poseLocY", b.poseLocY.finiteD()); put("poseLocZ", b.poseLocZ.finiteD())
+        put("poseRotX", b.poseRotX.finiteD()); put("poseRotY", b.poseRotY.finiteD()); put("poseRotZ", b.poseRotZ.finiteD())
+        put("poseScaleX", b.poseScaleX.finiteD(1.0)); put("poseScaleY", b.poseScaleY.finiteD(1.0)); put("poseScaleZ", b.poseScaleZ.finiteD(1.0))
         put("isDeformBone", b.isDeformBone)
         put("isControlBone", b.isControlBone)
         put("useIk", b.useIk)
@@ -1191,10 +1211,10 @@ object ProjectJsonCodec {
         put("ikPoleBoneId", b.ikPoleBoneId ?: JSONObject.NULL)
         put("ikChainLength", b.ikChainLength)
         put("ikIterations", b.ikIterations)
-        put("ikFkBlend", b.ikFkBlend.toDouble())
-        put("envelopeRadius", b.envelopeRadius.toDouble())
-        put("weightMultiplier", b.weightMultiplier.toDouble())
-        put("twistFactor", b.twistFactor.toDouble())
+        put("ikFkBlend", b.ikFkBlend.finiteD(1.0))
+        put("envelopeRadius", b.envelopeRadius.finiteD(0.22))
+        put("weightMultiplier", b.weightMultiplier.finiteD(1.0))
+        put("twistFactor", b.twistFactor.finiteD())
         put("isTwistBone", b.isTwistBone)
         put("bendySegments", b.bendySegments)
         put("mechanicalJoint", b.mechanicalJoint.name)
@@ -1204,18 +1224,18 @@ object ProjectJsonCodec {
         put("isLocked", b.isLocked)
         put("isIsolated", b.isIsolated)
         put("controlShape", b.controlShape.name)
-        put("controlSize", b.controlSize.toDouble())
+        put("controlSize", b.controlSize.finiteD(0.14))
         put("colorArgb", b.colorArgb)
         put("rotationLimits", JSONObject().apply {
             put("enabledX", b.rotationLimits.enabledX)
             put("enabledY", b.rotationLimits.enabledY)
             put("enabledZ", b.rotationLimits.enabledZ)
-            put("minDegX", b.rotationLimits.minDegX.toDouble())
-            put("maxDegX", b.rotationLimits.maxDegX.toDouble())
-            put("minDegY", b.rotationLimits.minDegY.toDouble())
-            put("maxDegY", b.rotationLimits.maxDegY.toDouble())
-            put("minDegZ", b.rotationLimits.minDegZ.toDouble())
-            put("maxDegZ", b.rotationLimits.maxDegZ.toDouble())
+            put("minDegX", b.rotationLimits.minDegX.finiteD(-160.0))
+            put("maxDegX", b.rotationLimits.maxDegX.finiteD(160.0))
+            put("minDegY", b.rotationLimits.minDegY.finiteD(-120.0))
+            put("maxDegY", b.rotationLimits.maxDegY.finiteD(120.0))
+            put("minDegZ", b.rotationLimits.minDegZ.finiteD(-160.0))
+            put("maxDegZ", b.rotationLimits.maxDegZ.finiteD(160.0))
         })
         put("constraints", JSONArray().apply {
             b.constraints.forEach { c ->
@@ -1227,10 +1247,10 @@ object ProjectJsonCodec {
                     put("targetBoneId", c.targetBoneId ?: JSONObject.NULL)
                     put("poleBoneId", c.poleBoneId ?: JSONObject.NULL)
                     put("chainLength", c.chainLength)
-                    put("influence", c.influence.toDouble())
-                    put("minX", c.minX.toDouble()); put("minY", c.minY.toDouble()); put("minZ", c.minZ.toDouble())
-                    put("maxX", c.maxX.toDouble()); put("maxY", c.maxY.toDouble()); put("maxZ", c.maxZ.toDouble())
-                    put("offsetX", c.offsetX.toDouble()); put("offsetY", c.offsetY.toDouble()); put("offsetZ", c.offsetZ.toDouble())
+                    put("influence", c.influence.finiteD(1.0))
+                    put("minX", c.minX.finiteD(-180.0)); put("minY", c.minY.finiteD(-180.0)); put("minZ", c.minZ.finiteD(-180.0))
+                    put("maxX", c.maxX.finiteD(180.0)); put("maxY", c.maxY.finiteD(180.0)); put("maxZ", c.maxZ.finiteD(180.0))
+                    put("offsetX", c.offsetX.finiteD()); put("offsetY", c.offsetY.finiteD()); put("offsetZ", c.offsetZ.finiteD())
                     put("trackAxis", c.trackAxis)
                 })
             }
@@ -1338,7 +1358,7 @@ object ProjectJsonCodec {
         put("skinningMethod", rb.skinningMethod.name)
         put("rigidAttachedBoneId", rb.rigidAttachedBoneId ?: JSONObject.NULL)
         put("maxInfluencesPerVertex", rb.maxInfluencesPerVertex)
-        put("weightThreshold", rb.weightThreshold.toDouble())
+        put("weightThreshold", rb.weightThreshold.finiteD(0.001))
         put("preserveVolume", rb.preserveVolume)
         put("isBound", rb.isBound)
         rb.restVertices?.let { put("restVerticesB64", floatArrayToBase64(it)) }
@@ -1420,41 +1440,41 @@ object ProjectJsonCodec {
         put("id", m.id)
         put("name", m.name)
         put("baseColorArgb", m.baseColorArgb)
-        put("alpha", m.alpha.toDouble())
-        put("metallic", m.metallic.toDouble())
-        put("roughness", m.roughness.toDouble())
-        put("specular", m.specular.toDouble())
+        put("alpha", m.alpha.finiteD(1.0))
+        put("metallic", m.metallic.finiteD(0.1))
+        put("roughness", m.roughness.finiteD(0.55))
+        put("specular", m.specular.finiteD(0.5))
         put("emissionArgb", m.emissionArgb)
-        put("emissionStrength", m.emissionStrength.toDouble())
+        put("emissionStrength", m.emissionStrength.finiteD())
         put("normalMapLabel", m.normalMapLabel)
         put("textureResolution", m.textureResolution)
         put("uvChannel", m.uvChannel)
         put("workflow", m.workflow.name)
         put("specularTintArgb", m.specularTintArgb)
-        put("glossiness", m.glossiness.toDouble())
-        put("ior", m.ior.toDouble())
-        put("transmission", m.transmission.toDouble())
-        put("clearcoat", m.clearcoat.toDouble())
-        put("clearcoatRoughness", m.clearcoatRoughness.toDouble())
-        put("sheen", m.sheen.toDouble())
+        put("glossiness", m.glossiness.finiteD(0.45))
+        put("ior", m.ior.finiteD(1.5))
+        put("transmission", m.transmission.finiteD())
+        put("clearcoat", m.clearcoat.finiteD())
+        put("clearcoatRoughness", m.clearcoatRoughness.finiteD(0.1))
+        put("sheen", m.sheen.finiteD())
         put("sheenTintArgb", m.sheenTintArgb)
-        put("sheenRoughness", m.sheenRoughness.toDouble())
-        put("aoStrength", m.aoStrength.toDouble())
-        put("normalScale", m.normalScale.toDouble())
-        put("heightScale", m.heightScale.toDouble())
-        put("displacementStrength", m.displacementStrength.toDouble())
+        put("sheenRoughness", m.sheenRoughness.finiteD(0.5))
+        put("aoStrength", m.aoStrength.finiteD(1.0))
+        put("normalScale", m.normalScale.finiteD(1.0))
+        put("heightScale", m.heightScale.finiteD(0.05))
+        put("displacementStrength", m.displacementStrength.finiteD())
         put("doubleSided", m.doubleSided)
         put("alphaMode", m.alphaMode.name)
-        put("alphaCutoff", m.alphaCutoff.toDouble())
+        put("alphaCutoff", m.alphaCutoff.finiteD(0.5))
         put("useShaderGraph", m.useShaderGraph)
         m.presetId?.let { put("presetId", it) }
         put("category", m.category.name)
         put("uvTransform", JSONObject().apply {
-            put("offsetU", m.uvTransform.offsetU.toDouble())
-            put("offsetV", m.uvTransform.offsetV.toDouble())
-            put("scaleU", m.uvTransform.scaleU.toDouble())
-            put("scaleV", m.uvTransform.scaleV.toDouble())
-            put("rotationDeg", m.uvTransform.rotationDeg.toDouble())
+            put("offsetU", m.uvTransform.offsetU.finiteD())
+            put("offsetV", m.uvTransform.offsetV.finiteD())
+            put("scaleU", m.uvTransform.scaleU.finiteD(1.0))
+            put("scaleV", m.uvTransform.scaleV.finiteD(1.0))
+            put("rotationDeg", m.uvTransform.rotationDeg.finiteD())
             put("tilingEnabled", m.uvTransform.tilingEnabled)
             put("wrapMode", m.uvTransform.wrapMode.name)
             put("filterMode", m.uvTransform.filterMode.name)
@@ -1466,7 +1486,7 @@ object ProjectJsonCodec {
                     put(JSONObject().apply {
                         put("channel", b.channel.name)
                         put("textureId", b.textureId)
-                        put("strength", b.strength.toDouble())
+                        put("strength", b.strength.finiteD(1.0))
                         put("uvChannelIndex", b.uvChannelIndex)
                         put("colorSpace", b.colorSpace.name)
                     })
@@ -1481,14 +1501,14 @@ object ProjectJsonCodec {
                         put("name", l.name)
                         put("enabled", l.enabled)
                         put("blendMode", l.blendMode.name)
-                        put("opacity", l.opacity.toDouble())
+                        put("opacity", l.opacity.finiteD(0.75))
                         put("baseColorArgb", l.baseColorArgb)
-                        put("metallic", l.metallic.toDouble())
-                        put("roughness", l.roughness.toDouble())
-                        put("normalStrength", l.normalStrength.toDouble())
+                        put("metallic", l.metallic.finiteD(0.2))
+                        put("roughness", l.roughness.finiteD(0.65))
+                        put("normalStrength", l.normalStrength.finiteD(1.0))
                         l.maskTextureId?.let { put("maskTextureId", it) }
-                        put("heightThreshold", l.heightThreshold.toDouble())
-                        put("heightContrast", l.heightContrast.toDouble())
+                        put("heightThreshold", l.heightThreshold.finiteD(0.5))
+                        put("heightContrast", l.heightContrast.finiteD(0.3))
                         put("proceduralMaskSeed", l.proceduralMaskSeed)
                     })
                 }
@@ -1624,17 +1644,17 @@ object ProjectJsonCodec {
                     put("proceduralRecipe", JSONObject().apply {
                         put("patternType", r.patternType.name)
                         put("seed", r.seed)
-                        put("scale", r.scale.toDouble())
+                        put("scale", r.scale.finiteD(6.0))
                         put("detailOctaves", r.detailOctaves)
-                        put("roughness", r.roughness.toDouble())
-                        put("distortion", r.distortion.toDouble())
-                        put("angleDeg", r.angleDeg.toDouble())
+                        put("roughness", r.roughness.finiteD(0.55))
+                        put("distortion", r.distortion.finiteD(0.25))
+                        put("angleDeg", r.angleDeg.finiteD())
                         put("colorAArgb", r.colorAArgb)
                         put("colorBArgb", r.colorBArgb)
                         put("seamless", r.seamless)
-                        put("contrast", r.contrast.toDouble())
-                        put("balance", r.balance.toDouble())
-                        put("normalStrength", r.normalStrength.toDouble())
+                        put("contrast", r.contrast.finiteD(1.0))
+                        put("balance", r.balance.finiteD(0.5))
+                        put("normalStrength", r.normalStrength.finiteD(2.0))
                     })
                 }
                 if (t.groups.isNotEmpty()) {
@@ -1645,7 +1665,7 @@ object ProjectJsonCodec {
                                 put("name", g.name)
                                 put("isVisible", g.isVisible)
                                 put("isExpanded", g.isExpanded)
-                                put("opacity", g.opacity.toDouble())
+                                put("opacity", g.opacity.finiteD(1.0))
                             })
                         }
                     })
@@ -1658,7 +1678,7 @@ object ProjectJsonCodec {
                             put("width", l.width)
                             put("height", l.height)
                             put("isVisible", l.isVisible)
-                            put("opacity", l.opacity.toDouble())
+                            put("opacity", l.opacity.finiteD(1.0))
                             put("blendMode", l.blendMode.name)
                             put("isLocked", l.isLocked)
                             l.groupId?.let { put("groupId", it) }

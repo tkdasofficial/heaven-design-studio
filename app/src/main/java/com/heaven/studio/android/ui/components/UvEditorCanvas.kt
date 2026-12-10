@@ -198,6 +198,13 @@ fun UvEditorPane(
                 val next = if (layoutMode == UvEditorLayoutMode.SPLIT) UvEditorLayoutMode.UV_ONLY else UvEditorLayoutMode.SPLIT
                 onLayoutModeChange(next)
             }
+            UvMiniChip(
+                label = "3D Only",
+                active = layoutMode == UvEditorLayoutMode.VIEWPORT_ONLY,
+                tag = "uv_layout_viewport_only_btn"
+            ) {
+                onLayoutModeChange(UvEditorLayoutMode.VIEWPORT_ONLY)
+            }
             Box(Modifier.width(1.dp).height(18.dp).background(sc.hairlineBorder))
             // Selection Mode: V / E / F / Isl
             listOf(

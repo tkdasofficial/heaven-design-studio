@@ -538,5 +538,15 @@ private fun buildLocalToolSearchItems(
             vm.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
         }
     )
+    if (mode3D != Mode3D.OBJECT) {
+        list += ToolSearchItem(
+            id = "mode_exit_to_object",
+            name = "Exit ${mode3D.label} Mode (Switch to Object Mode)",
+            category = "3D Workspace",
+            availabilityLabel = "Available",
+            availableInCurrentMode = true,
+            onSelect = { vm.set3DMode(Mode3D.OBJECT) }
+        )
+    }
     return list
 }

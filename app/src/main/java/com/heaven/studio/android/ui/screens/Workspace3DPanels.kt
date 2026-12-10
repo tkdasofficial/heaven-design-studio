@@ -794,12 +794,27 @@ private fun LeftMeshEditingPage3D(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (selected == null || selected.kind != ObjectKind3D.MESH) {
+        val isMesh = selected != null && selected.kind == ObjectKind3D.MESH
+        if (isMesh || ui3D.mode == Mode3D.EDIT) {
+            StudioSectionLabel("Mesh Edit Mode")
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioSegmentedTab(
+                    label = "Edit Mode: ON",
+                    selected = ui3D.mode == Mode3D.EDIT,
+                    onClick = { if (isMesh) viewModel.set3DMode(Mode3D.EDIT) },
+                    modifier = Modifier.weight(1f).testTag("mesh_edit_mode_on")
+                )
+                StudioSegmentedTab(
+                    label = "Edit Mode: OFF",
+                    selected = ui3D.mode != Mode3D.EDIT,
+                    onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                    modifier = Modifier.weight(1f).testTag("mesh_edit_mode_off")
+                )
+            }
+        }
+        if (!isMesh) {
             Text("Select a mesh object to use mesh editing tools.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
-        }
-        if (ui3D.mode != Mode3D.EDIT) {
-            PanelActionButton3D("Enter Edit Mode", Icons.Outlined.Edit, { viewModel.set3DMode(Mode3D.EDIT) }, Modifier.fillMaxWidth())
         }
         Text("Tool Amount: ${String.format(Locale.US, "%.2f", ui3D.editAmount)} · Cuts / Segments: ${ui3D.editSegments}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = ui3D.editAmount.coerceIn(-1f, 1.5f), onValueChange = { viewModel.updateEditToolParams(amount = it) }, valueRange = -1f..1.5f)
@@ -843,8 +858,22 @@ private fun LeftSculptingPage3D(
             Text("Sculpt Brushes (${SculptBrushType.entries.size})", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
             CapabilityBadge("Live", tone = BadgeTone.SUCCESS)
         }
-        if (selected != null && selected.kind == ObjectKind3D.MESH && ui3D.mode != Mode3D.SCULPT) {
-            PanelActionButton3D("Switch to Sculpt Mode", Icons.Outlined.Gesture, { viewModel.set3DMode(Mode3D.SCULPT) }, Modifier.fillMaxWidth())
+        val isMesh = selected != null && selected.kind == ObjectKind3D.MESH
+        if (isMesh || ui3D.mode == Mode3D.SCULPT) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StudioSegmentedTab(
+                    label = "Sculpt: ON",
+                    selected = ui3D.mode == Mode3D.SCULPT,
+                    onClick = { if (isMesh) viewModel.set3DMode(Mode3D.SCULPT) },
+                    modifier = Modifier.weight(1f).testTag("sculpt_mode_on")
+                )
+                StudioSegmentedTab(
+                    label = "Sculpt: OFF",
+                    selected = ui3D.mode != Mode3D.SCULPT,
+                    onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
+                    modifier = Modifier.weight(1f).testTag("sculpt_mode_off")
+                )
+            }
         }
         SculptBrushType.entries.chunked(2).forEach { pair ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -968,6 +997,14 @@ private fun LeftOrganizationPage3D(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (ui3D.isolatedObjectIds.isNotEmpty()) {
+            PanelActionButton3D(
+                label = "Exit Isolate View",
+                icon = Icons.Outlined.Visibility,
+                onClick = { viewModel.toggleIsolateSelected3D() },
+                modifier = Modifier.fillMaxWidth().testTag("exit_isolate_view_button")
+            )
+        }
         if (selectedObjects.isEmpty()) {
             Text("Select one or more objects to organize.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
@@ -975,12 +1012,14 @@ private fun LeftOrganizationPage3D(
         PanelActionButton3D("Duplicate Selected", Icons.Outlined.ContentCopy, { viewModel.duplicateSelected3D() }, Modifier.fillMaxWidth())
         PanelActionButton3D("Align to Origin", Icons.Outlined.MyLocation, { viewModel.alignSelectedToOrigin3D() }, Modifier.fillMaxWidth())
         PanelActionButton3D("Origin to Geometry", Icons.Outlined.CenterFocusWeak, { viewModel.setOriginToGeometry3D() }, Modifier.fillMaxWidth())
-        PanelActionButton3D(
-            label = if (ui3D.isolatedObjectIds.isNotEmpty()) "Exit Isolate View" else "Isolate Selected",
-            icon = Icons.Outlined.Visibility,
-            onClick = { viewModel.toggleIsolateSelected3D() },
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (ui3D.isolatedObjectIds.isEmpty()) {
+            PanelActionButton3D(
+                label = "Isolate Selected",
+                icon = Icons.Outlined.Visibility,
+                onClick = { viewModel.toggleIsolateSelected3D() },
+                modifier = Modifier.fillMaxWidth().testTag("isolate_selected_button")
+            )
+        }
         PanelActionButton3D("Separate Loose Parts", Icons.Outlined.CallSplit, { viewModel.separateLooseParts3D() }, Modifier.fillMaxWidth())
 
         if (selectedObjects.size > 1) {

@@ -226,9 +226,9 @@ fun Viewport3DView(
                             }
                         } while (event.changes.any { it.pressed })
                     } finally {
-                        if (dragMode == 1 && boxDragStart != null && boxDragEnd != null) {
-                            val s = boxDragStart!!
-                            val e = boxDragEnd!!
+                        val s = boxDragStart
+                        val e = boxDragEnd
+                        if (dragMode == 1 && s != null && e != null) {
                             if (abs(e.x - s.x) > 8f || abs(e.y - s.y) > 8f) {
                                 latestOnBoxSelect(
                                     min(s.x, e.x), min(s.y, e.y),
@@ -256,7 +256,8 @@ fun Viewport3DView(
                 }
             }
     ) {
-        if (isRobolectric) {
+        var useFallbackCanvas by remember(isRobolectric) { mutableStateOf(isRobolectric) }
+        if (useFallbackCanvas) {
             Fallback3DViewportCanvas(
                 renderState = latestState,
                 liveCameraFlow = liveCameraFlow,
@@ -296,7 +297,8 @@ fun Viewport3DView(
                     val host = NativeViewportHost(
                         context = ctx,
                         initialState = latestState,
-                        onTelemetry = { telemetry -> latestOnTelemetry(telemetry) }
+                        onTelemetry = { telemetry -> latestOnTelemetry(telemetry) },
+                        onNativeFatalError = { useFallbackCanvas = true }
                     )
                     liveCameraFlow?.value?.let { host.updateCamera(it) }
                     hostRef.value = host
@@ -442,6 +444,9 @@ private fun ViewportEditAndOverlayCanvasContent(
             true
         }
     }
+    val halfExtentsById = remember(renderState.scene.objects) {
+        renderState.scene.objects.associate { it.id to estimateLocalHalfExtents(it) }
+    }
 
     Canvas(modifier = modifier) {
         val liveCam = liveCamState?.value ?: renderState.scene.camera
@@ -544,7 +549,7 @@ private fun ViewportEditAndOverlayCanvasContent(
                 val accent = if (isPrimary) sc.selectionPrimary else sc.selectionSecondary
                 val strokeW = if (isPrimary) 2.5f else 1.9f
                 val contrastW = strokeW + 2.2f
-                val (hx, hy, hz) = estimateLocalHalfExtents(obj)
+                val (hx, hy, hz) = halfExtentsById[obj.id] ?: estimateLocalHalfExtents(obj)
 
                 var minX = Float.POSITIVE_INFINITY
                 var minY = Float.POSITIVE_INFINITY
@@ -930,12 +935,14 @@ private fun estimateLocalHalfExtents(obj: SceneObject3D): Triple<Float, Float, F
         var maxX = 0.25f
         var maxY = 0.25f
         var maxZ = 0.25f
+        val vertCount = cm.vertices.size / 3
+        val strideFloats = maxOf(1, vertCount / 192) * 3
         var i = 0
         while (i + 2 < cm.vertices.size) {
             maxX = max(maxX, abs(cm.vertices[i]))
             maxY = max(maxY, abs(cm.vertices[i + 1]))
             maxZ = max(maxZ, abs(cm.vertices[i + 2]))
-            i += 3
+            i += strideFloats
         }
         return Triple(maxX, maxY, maxZ)
     }
@@ -1185,9 +1192,9 @@ private fun Fallback3DViewportCanvas(
                 }
                 var i = 0
                 while (i + 1 < wire.size) {
-                    val ia = wire[i].toInt() * 3
-                    val ib = wire[i + 1].toInt() * 3
-                    if (ia + 2 < verts.size && ib + 2 < verts.size) {
+                    val ia = (wire[i].toInt() and 0xFFFF) * 3
+                    val ib = (wire[i + 1].toInt() and 0xFFFF) * 3
+                    if (ia >= 0 && ib >= 0 && ia + 2 < verts.size && ib + 2 < verts.size) {
                         if (projectPointXY(verts[ia], verts[ia + 1], verts[ia + 2], scratchMvp, w, h, scratchXY1) &&
                             projectPointXY(verts[ib], verts[ib + 1], verts[ib + 2], scratchMvp, w, h, scratchXY2)
                         ) {

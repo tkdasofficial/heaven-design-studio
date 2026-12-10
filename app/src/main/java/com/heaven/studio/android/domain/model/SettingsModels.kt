@@ -140,12 +140,13 @@ data class DeviceCapabilities(
             am?.getMemoryInfo(memInfo)
             val totalMb = (memInfo.totalMem / (1024L * 1024L)).coerceAtLeast(512L)
             val isLowRam = am?.isLowRamDevice ?: (totalMb <= 2048L)
+            val memClass = am?.memoryClass ?: 256
             val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
             val configInfo: ConfigurationInfo? = am?.deviceConfigurationInfo
             val glVersion = configInfo?.glEsVersion ?: "2.0"
             val tier = when {
-                isLowRam || totalMb < 2800L || cores <= 4 -> DevicePerformanceTier.LOW
-                totalMb < 5600L || cores <= 6 -> DevicePerformanceTier.MID
+                isLowRam || totalMb < 3600L || memClass <= 192 || cores <= 4 -> DevicePerformanceTier.LOW
+                totalMb < 6000L || memClass <= 384 || cores <= 6 -> DevicePerformanceTier.MID
                 else -> DevicePerformanceTier.HIGH
             }
             val recommended = when (tier) {

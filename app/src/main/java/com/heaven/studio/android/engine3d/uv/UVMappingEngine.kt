@@ -699,6 +699,12 @@ object UVRiggingCompatibility {
  */
 object UVDataSerializer {
 
+    private fun Float.finiteD(fallback: Double = 0.0): Double = if (isFinite()) toDouble() else fallback
+    private fun JSONObject.optFiniteFloat(key: String, default: Float): Float {
+        val v = optDouble(key, default.toDouble())
+        return if (v.isFinite()) v.toFloat() else default
+    }
+
     fun encodeMeshUvData(uvData: MeshUvData): JSONObject {
         val mapsArr = JSONArray()
         for (m in uvData.maps) {
@@ -711,16 +717,16 @@ object UVDataSerializer {
                         .put("group", isl.groupName)
                         .put("faces", encodeInts(isl.faceIndices))
                         .put("uvVerts", encodeInts(isl.uvVertexIndices))
-                        .put("minU", isl.minU.toDouble())
-                        .put("minV", isl.minV.toDouble())
-                        .put("maxU", isl.maxU.toDouble())
-                        .put("maxV", isl.maxV.toDouble())
-                        .put("areaUv", isl.areaUv.toDouble())
-                        .put("area3D", isl.area3D.toDouble())
-                        .put("td", isl.texelDensity.toDouble())
+                        .put("minU", isl.minU.finiteD())
+                        .put("minV", isl.minV.finiteD())
+                        .put("maxU", isl.maxU.finiteD(1.0))
+                        .put("maxV", isl.maxV.finiteD(1.0))
+                        .put("areaUv", isl.areaUv.finiteD())
+                        .put("area3D", isl.area3D.finiteD())
+                        .put("td", isl.texelDensity.finiteD())
                         .put("udim", isl.udimTile)
                         .put("mirrored", isl.isMirrored)
-                        .put("avgStretch", isl.averageStretch.toDouble())
+                        .put("avgStretch", isl.averageStretch.finiteD(1.0))
                 )
             }
             val intentArr = JSONArray()
@@ -759,8 +765,8 @@ object UVDataSerializer {
             .put("invalidationReason", uvData.invalidationReason)
             .put("materialChannelBinding", bindObj)
             .put("bakeMarginPx", uvData.bakeMarginPx)
-            .put("bakeCageExtrusion", uvData.bakeCageExtrusion.toDouble())
-            .put("targetTexelDensity", uvData.targetTexelDensity.toDouble())
+            .put("bakeCageExtrusion", uvData.bakeCageExtrusion.finiteD(0.05))
+            .put("targetTexelDensity", uvData.targetTexelDensity.finiteD(512.0))
             .put("lightmapMapId", uvData.lightmapMapId ?: JSONObject.NULL)
     }
 
@@ -768,33 +774,36 @@ object UVDataSerializer {
         val mapsArr = obj.optJSONArray("maps") ?: JSONArray()
         val maps = ArrayList<UvMapData>(mapsArr.length())
         for (i in 0 until mapsArr.length()) {
-            val mo = mapsArr.getJSONObject(i)
+            val mo = mapsArr.optJSONObject(i) ?: continue
             val islArr = mo.optJSONArray("islands") ?: JSONArray()
             val islands = ArrayList<UvIslandInfo>(islArr.length())
             for (j in 0 until islArr.length()) {
-                val io = islArr.getJSONObject(j)
+                val io = islArr.optJSONObject(j) ?: continue
                 islands += UvIslandInfo(
                     id = io.optString("id", "isl_${j + 1}"),
                     name = io.optString("name", "Island ${j + 1}"),
                     groupName = io.optString("group", "Default"),
                     faceIndices = decodeInts(io.optString("faces", "")),
                     uvVertexIndices = decodeInts(io.optString("uvVerts", "")),
-                    minU = io.optDouble("minU", 0.0).toFloat(),
-                    minV = io.optDouble("minV", 0.0).toFloat(),
-                    maxU = io.optDouble("maxU", 1.0).toFloat(),
-                    maxV = io.optDouble("maxV", 1.0).toFloat(),
-                    areaUv = io.optDouble("areaUv", 0.0).toFloat(),
-                    area3D = io.optDouble("area3D", 0.0).toFloat(),
-                    texelDensity = io.optDouble("td", 0.0).toFloat(),
+                    minU = io.optFiniteFloat("minU", 0.0f),
+                    minV = io.optFiniteFloat("minV", 0.0f),
+                    maxU = io.optFiniteFloat("maxU", 1.0f),
+                    maxV = io.optFiniteFloat("maxV", 1.0f),
+                    areaUv = io.optFiniteFloat("areaUv", 0.0f),
+                    area3D = io.optFiniteFloat("area3D", 0.0f),
+                    texelDensity = io.optFiniteFloat("td", 0.0f),
                     udimTile = io.optInt("udim", 1001),
                     isMirrored = io.optBoolean("mirrored", false),
-                    averageStretch = io.optDouble("avgStretch", 1.0).toFloat()
+                    averageStretch = io.optFiniteFloat("avgStretch", 1.0f)
                 )
             }
             val intentSet = LinkedHashSet<String>()
             val intentArr = mo.optJSONArray("intentionalOverlap")
             if (intentArr != null) {
-                for (k in 0 until intentArr.length()) intentSet.add(intentArr.getString(k))
+                for (k in 0 until intentArr.length()) {
+                    val s = intentArr.optString(k, "")
+                    if (s.isNotEmpty()) intentSet.add(s)
+                }
             }
             val purpose = runCatching { UvMapPurpose.valueOf(mo.optString("purpose", "MATERIAL")) }
                 .getOrDefault(UvMapPurpose.MATERIAL)
@@ -836,8 +845,8 @@ object UVDataSerializer {
             invalidationReason = obj.optString("invalidationReason", ""),
             materialChannelBinding = bind,
             bakeMarginPx = obj.optInt("bakeMarginPx", 8),
-            bakeCageExtrusion = obj.optDouble("bakeCageExtrusion", 0.05).toFloat(),
-            targetTexelDensity = obj.optDouble("targetTexelDensity", 512.0).toFloat(),
+            bakeCageExtrusion = obj.optFiniteFloat("bakeCageExtrusion", 0.05f),
+            targetTexelDensity = obj.optFiniteFloat("targetTexelDensity", 512.0f),
             lightmapMapId = lm
         )
     }

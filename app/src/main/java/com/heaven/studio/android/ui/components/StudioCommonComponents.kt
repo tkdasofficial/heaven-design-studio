@@ -1008,59 +1008,77 @@ fun ProjectContentThumbnail(
                 )
             } else {
                 val projected = remember(doc.metadata.id, doc.metadata.modifiedAt, doc.state3D.camera, objects) {
-                    val cam = doc.state3D.camera
-                    val origin = Vec3d(cam.targetX, cam.targetY, cam.targetZ)
-                    val eyeRel = Math3D.cameraEyeD(
-                        cam.targetX, cam.targetY, cam.targetZ,
-                        cam.yawDeg, cam.pitchDeg, cam.distance
-                    ) - origin
-                    val view = Math3D.lookAt(eyeRel.toVec3(), Vec3(0f, 0f, 0f), Vec3(0f, 1f, 0f))
-                    val (nearP, farP) = Math3D.computeDynamicNearFar(cam.distance, 10_000.0)
-                    val proj = Math3D.perspective(45f, 1.75f, nearP, farP)
-                    val vp = Math3D.multiply(proj, view)
+                    runCatching {
+                        val cam = doc.state3D.camera
+                        val origin = Vec3d(cam.targetX, cam.targetY, cam.targetZ)
+                        val eyeRel = Math3D.cameraEyeD(
+                            cam.targetX, cam.targetY, cam.targetZ,
+                            cam.yawDeg, cam.pitchDeg, cam.distance
+                        ) - origin
+                        val view = Math3D.lookAt(eyeRel.toVec3(), Vec3(0f, 0f, 0f), Vec3(0f, 1f, 0f))
+                        val (nearP, farP) = Math3D.computeDynamicNearFar(cam.distance, 10_000.0)
+                        val proj = Math3D.perspective(45f, 1.75f, nearP, farP)
+                        val vp = Math3D.multiply(proj, view)
 
-                    val gridOut = ArrayList<Float>(20)
-                    for (g in -2..2) {
-                        val a = Math3D.projectPoint(Vec3(g.toFloat(), 0f, -2f), vp, 1f, 1f)
-                        val b = Math3D.projectPoint(Vec3(g.toFloat(), 0f, 2f), vp, 1f, 1f)
-                        if (a != null && b != null) {
-                            gridOut.add(a.first); gridOut.add(a.second)
-                            gridOut.add(b.first); gridOut.add(b.second)
-                        }
-                    }
-
-                    val wireOut = ArrayList<Float>(512)
-                    val mvpScratch = FloatArray(16)
-                    for (obj in objects.take(8)) {
-                        val mesh = PrimitiveMeshGenerator.generateForObject(obj, 12, LodTier.LOD2_LOW)
-                        val model = Math3D.trsMatrixRelative(
-                            obj.transform.locX, obj.transform.locY, obj.transform.locZ,
-                            origin,
-                            obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ,
-                            obj.transform.scaleX, obj.transform.scaleY, obj.transform.scaleZ
-                        )
-                        Math3D.multiplyInto(mvpScratch, vp, model)
-                        var idx = 0
-                        while (idx + 1 < mesh.wireIndices.size) {
-                            val ia = mesh.wireIndices[idx].toInt() * 3
-                            val ib = mesh.wireIndices[idx + 1].toInt() * 3
-                            if (ia + 2 < mesh.vertices.size && ib + 2 < mesh.vertices.size) {
-                                val pa = Math3D.projectPoint(Vec3(mesh.vertices[ia], mesh.vertices[ia + 1], mesh.vertices[ia + 2]), mvpScratch, 1f, 1f)
-                                val pb = Math3D.projectPoint(Vec3(mesh.vertices[ib], mesh.vertices[ib + 1], mesh.vertices[ib + 2]), mvpScratch, 1f, 1f)
-                                if (pa != null && pb != null) {
-                                    wireOut.add(pa.first); wireOut.add(pa.second)
-                                    wireOut.add(pb.first); wireOut.add(pb.second)
-                                }
+                        val gridOut = ArrayList<Float>(20)
+                        for (g in -2..2) {
+                            val a = Math3D.projectPoint(Vec3(g.toFloat(), 0f, -2f), vp, 1f, 1f)
+                            val b = Math3D.projectPoint(Vec3(g.toFloat(), 0f, 2f), vp, 1f, 1f)
+                            if (a != null && b != null &&
+                                a.first.isFinite() && a.second.isFinite() &&
+                                b.first.isFinite() && b.second.isFinite()
+                            ) {
+                                gridOut.add(a.first); gridOut.add(a.second)
+                                gridOut.add(b.first); gridOut.add(b.second)
                             }
-                            idx += 2
                         }
+
+                        val wireOut = ArrayList<Float>(512)
+                        val mvpScratch = FloatArray(16)
+                        val maxTotalSegments = 240
+                        var totalSegments = 0
+                        for (obj in objects.take(5)) {
+                            if (totalSegments >= maxTotalSegments) break
+                            val mesh = PrimitiveMeshGenerator.generateForObject(obj, 12, LodTier.LOD2_LOW)
+                            val model = Math3D.trsMatrixRelative(
+                                obj.transform.locX, obj.transform.locY, obj.transform.locZ,
+                                origin,
+                                obj.transform.rotX, obj.transform.rotY, obj.transform.rotZ,
+                                obj.transform.scaleX, obj.transform.scaleY, obj.transform.scaleZ
+                            )
+                            Math3D.multiplyInto(mvpScratch, vp, model)
+                            val segCount = mesh.wireIndices.size / 2
+                            if (segCount <= 0) continue
+                            val stride = maxOf(1, segCount / 64) * 2
+                            var idx = 0
+                            while (idx + 1 < mesh.wireIndices.size && totalSegments < maxTotalSegments) {
+                                val ia = (mesh.wireIndices[idx].toInt() and 0xFFFF) * 3
+                                val ib = (mesh.wireIndices[idx + 1].toInt() and 0xFFFF) * 3
+                                if (ia >= 0 && ib >= 0 && ia + 2 < mesh.vertices.size && ib + 2 < mesh.vertices.size) {
+                                    val pa = Math3D.projectPoint(Vec3(mesh.vertices[ia], mesh.vertices[ia + 1], mesh.vertices[ia + 2]), mvpScratch, 1f, 1f)
+                                    val pb = Math3D.projectPoint(Vec3(mesh.vertices[ib], mesh.vertices[ib + 1], mesh.vertices[ib + 2]), mvpScratch, 1f, 1f)
+                                    if (pa != null && pb != null &&
+                                        pa.first.isFinite() && pa.second.isFinite() &&
+                                        pb.first.isFinite() && pb.second.isFinite()
+                                    ) {
+                                        wireOut.add(pa.first); wireOut.add(pa.second)
+                                        wireOut.add(pb.first); wireOut.add(pb.second)
+                                        totalSegments++
+                                    }
+                                }
+                                idx += stride
+                            }
+                        }
+                        PreprojectedWireThumbnail(gridOut.toFloatArray(), wireOut.toFloatArray())
+                    }.getOrElse {
+                        PreprojectedWireThumbnail(FloatArray(0), FloatArray(0))
                     }
-                    PreprojectedWireThumbnail(gridOut.toFloatArray(), wireOut.toFloatArray())
                 }
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
+                    if (!w.isFinite() || !h.isFinite() || w <= 0f || h <= 0f) return@Canvas
                     val gLines = projected.gridLines
                     val gridColor = neutral.copy(alpha = 0.22f)
                     var gi = 0
@@ -1106,9 +1124,11 @@ fun ProjectContentThumbnail(
                     val ch = doc.canvas2D.heightPx.toFloat().coerceAtLeast(1f)
                     val sx = size.width / cw
                     val sy = size.height / ch
-                    frame!!.layers.asReversed().forEach { layer ->
+                    if (!sx.isFinite() || !sy.isFinite()) return@Canvas
+                    frame!!.layers.asReversed().take(4).forEach { layer ->
                         if (!layer.isVisible) return@forEach
-                        layer.shapes.forEach { sh ->
+                        layer.shapes.take(24).forEach { sh ->
+                            if (!sh.x.isFinite() || !sh.y.isFinite() || !sh.width.isFinite() || !sh.height.isFinite()) return@forEach
                             val c = Color(sh.fillArgb)
                             when (sh.kind) {
                                 ShapeKind2D.ELLIPSE -> drawOval(c, topLeft = Offset(sh.x * sx, sh.y * sy), size = Size(sh.width * sx, sh.height * sy))
@@ -1116,18 +1136,31 @@ fun ProjectContentThumbnail(
                                 else -> drawRect(c, topLeft = Offset(sh.x * sx, sh.y * sy), size = Size(sh.width * sx, sh.height * sy))
                             }
                         }
-                        layer.strokes.forEach { st ->
+                        layer.strokes.take(20).forEach { st ->
                             if (st.points.size >= 2) {
+                                val step = maxOf(1, st.points.size / 20)
+                                val p0 = st.points.first()
+                                if (!p0.x.isFinite() || !p0.y.isFinite()) return@forEach
                                 scratchPath.rewind()
-                                scratchPath.moveTo(st.points.first().x * sx, st.points.first().y * sy)
-                                for (i in 1 until st.points.size) {
+                                scratchPath.moveTo(p0.x * sx, p0.y * sy)
+                                var i = step
+                                while (i < st.points.size) {
                                     val pt = st.points[i]
-                                    scratchPath.lineTo(pt.x * sx, pt.y * sy)
+                                    if (pt.x.isFinite() && pt.y.isFinite()) {
+                                        scratchPath.lineTo(pt.x * sx, pt.y * sy)
+                                    }
+                                    i += step
                                 }
-                                drawPath(scratchPath, color = Color(st.colorArgb), style = Stroke(width = (st.width * sx).coerceAtLeast(1.5f)))
+                                val pLast = st.points.last()
+                                if (pLast.x.isFinite() && pLast.y.isFinite()) {
+                                    scratchPath.lineTo(pLast.x * sx, pLast.y * sy)
+                                }
+                                val sw = if (st.width.isFinite()) (st.width * sx).coerceIn(1.5f, 12f) else 2f
+                                drawPath(scratchPath, color = Color(st.colorArgb), style = Stroke(width = sw))
                             }
                         }
-                        layer.texts.forEach { tx ->
+                        layer.texts.take(20).forEach { tx ->
+                            if (!tx.x.isFinite() || !tx.y.isFinite()) return@forEach
                             drawRect(
                                 color = primaryWire.copy(alpha = 0.7f),
                                 topLeft = Offset(tx.x * sx, tx.y * sy),

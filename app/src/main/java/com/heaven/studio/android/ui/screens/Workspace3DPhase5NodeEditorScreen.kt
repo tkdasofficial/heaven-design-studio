@@ -1,6 +1,7 @@
 package com.heaven.studio.android.ui.screens
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -69,6 +70,8 @@ internal fun ShaderNodeEditorOverlay(
         val px = ShaderNodeEngine.renderMaterialPreviewSphere(activeMat, texturesById, 48)
         Bitmap.createBitmap(px, 48, 48, Bitmap.Config.ARGB_8888).asImageBitmap()
     }
+
+    BackHandler { viewModel.closeShaderNodeEditor() }
 
     Surface(
         modifier = Modifier

@@ -135,6 +135,18 @@ struct RenderFramePacket {
     std::vector<float> instanceMatrices;
 };
 
+struct CameraUpdatePacket {
+    uint64_t sequence = 0;
+    float viewMatrix[16]{};
+    float projMatrix[16]{};
+    float cameraEyeRel[3]{0.0f, 3.0f, 6.0f};
+    float cameraTargetRel[3]{0.0f, 0.0f, 0.0f};
+    double cameraTargetWorldX = 0.0;
+    double cameraTargetWorldZ = 0.0;
+    double cameraDistance = 7.5;
+    float gizmoScale = 1.0f;
+};
+
 class StudioRenderer {
 public:
     StudioRenderer();
@@ -152,16 +164,20 @@ public:
     void queueMeshUpload(PendingMeshData&& mesh);
     void queueTextureUpload(PendingTextureData&& texture);
     void submitFrame(RenderFramePacket&& packet);
+    void submitCameraUpdate(CameraUpdatePacket&& cam);
 
     void shutdown();
 
     bool hasPresentedFirstFrame() const { return firstFramePresented_.load(std::memory_order_acquire); }
+    bool hasFatalError() const { return fatalError_.load(std::memory_order_acquire); }
+    uint64_t contextResetGeneration() const { return contextResetGeneration_.load(std::memory_order_acquire); }
     int64_t lastFrameRenderUs() const { return lastFrameRenderUs_.load(std::memory_order_acquire); }
 
 private:
     void renderLoop();
     bool ensureGlResources();
     void destroyGlResources();
+    void invalidateGlResourcesAfterContextLoss();
     void ensureFramebuffers(int width, int height, float resScale, int qualityTier);
     void destroyFramebuffers();
     void ensureShadowMap(int size);
@@ -194,6 +210,8 @@ private:
     bool framePending_ = false;
     RenderFramePacket latestFrame_;
     bool hasLatestFrame_ = false;
+    CameraUpdatePacket latestCamUpdate_;
+    bool hasLatestCamUpdate_ = false;
     RenderFramePacket activeFrame_;
     bool hasActiveFrame_ = false;
 
@@ -202,7 +220,10 @@ private:
     std::deque<PendingTextureData> pendingTextures_;
 
     std::atomic<bool> firstFramePresented_{false};
+    std::atomic<bool> fatalError_{false};
+    std::atomic<uint64_t> contextResetGeneration_{0};
     std::atomic<int64_t> lastFrameRenderUs_{0};
+    int consecutiveSurfaceErrors_ = 0;
 
     // GL-thread-only state
     GlContext gl_;
@@ -234,6 +255,7 @@ private:
     GLint pbrEmissionLoc_ = -1;
     GLint pbrUseVcLoc_ = -1;
     GLint pbrDoubleSidedLoc_ = -1;
+    GLint pbrQualityTierLoc_ = -1;
     GLint pbrPreviewChannelLoc_ = -1;
     GLint pbrAlphaModeLoc_ = -1;
     GLint pbrAlphaCutoffLoc_ = -1;
@@ -275,6 +297,7 @@ private:
     GLint pbrHasClearcoatLoc_ = -1;
     GLint pbrClearcoatTexLoc_ = -1;
     GLint maxVertTexUnits_ = 0;
+    GLint maxFragTexUnits_ = 16;
 
     // Cached Uniform Locations - Shadow
     GLint shadowLightSpaceLoc_ = -1;
@@ -321,6 +344,11 @@ private:
     GLuint shadowTex_ = 0;
     int shadowSize_ = 0;
     bool shadowAvailable_ = false;
+    bool shadowDirty_ = true;
+    double lastShadowDist_ = -1.0;
+    float lastShadowTargetRel_[3]{0.0f, 0.0f, 0.0f};
+    Vec3 lastShadowKeyDir_{0.0f, 0.0f, 0.0f};
+    Mat4 cachedLightSpaceMatrix_ = Mat4::identity();
 
     // Dynamic Grid, Axes & Gizmo Geometry
     static constexpr int kGridRange = 10;
