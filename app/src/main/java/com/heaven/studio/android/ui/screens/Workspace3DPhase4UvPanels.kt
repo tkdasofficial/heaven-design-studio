@@ -1,6 +1,7 @@
 package com.heaven.studio.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,7 +52,8 @@ import kotlin.math.roundToInt
 internal fun LeftUvUnwrapStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeObj = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -64,7 +66,7 @@ internal fun LeftUvUnwrapStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_uv_unwrap_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -403,7 +405,8 @@ internal fun LeftUvUnwrapStudioPage3D(
 internal fun LeftUvSeamsIslandsPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeObj = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -416,7 +419,7 @@ internal fun LeftUvSeamsIslandsPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_uv_seams_islands"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -601,7 +604,8 @@ internal fun LeftUvSeamsIslandsPage3D(
 internal fun LeftUvPackDensityPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeObj = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -615,7 +619,7 @@ internal fun LeftUvPackDensityPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_uv_pack_density"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -746,7 +750,8 @@ internal fun LeftUvPackDensityPage3D(
 internal fun LeftUvValidationPrepPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeObj = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -757,7 +762,7 @@ internal fun LeftUvValidationPrepPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_uv_validation_prep"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -900,7 +905,8 @@ internal fun LeftUvValidationPrepPage3D(
 internal fun RightUvPropertiesPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeObj = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -915,7 +921,7 @@ internal fun RightUvPropertiesPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_right_uv_properties"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

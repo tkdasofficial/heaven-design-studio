@@ -1,5 +1,6 @@
 package com.heaven.studio.android.engine3d
 
+import com.heaven.studio.android.domain.model.EditSelectionMode
 import kotlin.math.*
 
 /**
@@ -214,7 +215,19 @@ object MeshTopologyEngine {
         }
         val a = extractOrderedVerts(loopEdgesA)
         val b = extractOrderedVerts(loopEdgesB)
-        if (a.size < 2 || b.size < 2) return out
+        return bridgeVertexSets(out, a, b)
+    }
+
+    fun bridgeVertexSets(mesh: EditableMesh, rawA: List<Int>, rawB: List<Int>): EditableMesh {
+        val out = mesh.copy()
+        val validA = rawA.filter { it in out.vertices.indices }.distinct()
+        val validB = rawB.filter { it in out.vertices.indices }.distinct()
+        if (validA.size < 2 || validB.size < 2) return out
+        val ca = validA.fold(Vec3(0f, 0f, 0f)) { acc, v -> acc + out.vertices[v] } * (1f / validA.size)
+        val cb = validB.fold(Vec3(0f, 0f, 0f)) { acc, v -> acc + out.vertices[v] } * (1f / validB.size)
+        val axis = (cb - ca).let { if (it.length() > 1e-4f) it.normalized() else Vec3(0f, 1f, 0f) }
+        val a = MeshEditingEngine.sortPolygonPointsAroundNormal(validA, out.vertices, ca, axis)
+        val b = MeshEditingEngine.sortPolygonPointsAroundNormal(validB, out.vertices, cb, axis)
 
         // Align loop B start to closest vertex in loop A
         val startPos = out.vertices[a[0]]
@@ -244,26 +257,50 @@ object MeshTopologyEngine {
     }
 
     fun fillHole(mesh: EditableMesh, edgeKeys: Set<Long>): EditableMesh {
-        val out = mesh.copy()
         val verts = edgeKeys.flatMap { listOf(EditableMesh.edgeA(it), EditableMesh.edgeB(it)) }.distinct()
+        return fillFromVertices(mesh, verts.toSet())
+    }
+
+    fun fillFromVertices(mesh: EditableMesh, vertIndices: Set<Int>): EditableMesh {
+        val out = mesh.copy()
+        val verts = vertIndices.filter { it in out.vertices.indices }.distinct()
         if (verts.size < 3) return out
         val center = verts.fold(Vec3(0f, 0f, 0f)) { acc, v -> acc + out.vertices[v] } * (1f / verts.size)
         var avgN = Vec3(0f, 0f, 0f)
         for (v in verts) avgN += out.normals.getOrElse(v) { Vec3(0f, 1f, 0f) }
-        val sorted = MeshEditingEngine.sortPolygonPointsAroundNormal(verts, out.vertices, center, avgN.normalized())
-        out.faces.add(sorted.toIntArray())
+        val sorted = MeshEditingEngine.sortPolygonPointsAroundNormal(
+            verts,
+            out.vertices,
+            center,
+            if (avgN.length() > 1e-4f) avgN.normalized() else Vec3(0f, 1f, 0f)
+        )
+        val poly = sorted.toIntArray()
+        out.faces.add(poly)
+        for (k in poly.indices) {
+            out.looseEdges.remove(EditableMesh.edgeKey(poly[k], poly[(k + 1) % poly.size]))
+        }
         out.recomputeNormals()
         return out
     }
 
     fun gridFill(mesh: EditableMesh, edgeKeys: Set<Long>): EditableMesh {
-        val out = mesh.copy()
         val verts = edgeKeys.flatMap { listOf(EditableMesh.edgeA(it), EditableMesh.edgeB(it)) }.distinct()
-        if (verts.size < 4) return fillHole(out, edgeKeys)
+        return gridFillFromVertices(mesh, verts.toSet())
+    }
+
+    fun gridFillFromVertices(mesh: EditableMesh, vertIndices: Set<Int>): EditableMesh {
+        val out = mesh.copy()
+        val verts = vertIndices.filter { it in out.vertices.indices }.distinct()
+        if (verts.size < 4) return fillFromVertices(out, verts.toSet())
         val center = verts.fold(Vec3(0f, 0f, 0f)) { acc, v -> acc + out.vertices[v] } * (1f / verts.size)
         var avgN = Vec3(0f, 0f, 0f)
         for (v in verts) avgN += out.normals.getOrElse(v) { Vec3(0f, 1f, 0f) }
-        val ring = MeshEditingEngine.sortPolygonPointsAroundNormal(verts, out.vertices, center, avgN.normalized())
+        val ring = MeshEditingEngine.sortPolygonPointsAroundNormal(
+            verts,
+            out.vertices,
+            center,
+            if (avgN.length() > 1e-4f) avgN.normalized() else Vec3(0f, 1f, 0f)
+        )
 
         // Create inner shrunk ring + center hub for clean quad topology fill
         val innerRing = IntArray(ring.size) { i ->
@@ -274,6 +311,7 @@ object MeshTopologyEngine {
         for (i in ring.indices) {
             val ni = (i + 1) % ring.size
             out.faces.add(intArrayOf(ring[i], ring[ni], innerRing[ni], innerRing[i]))
+            out.looseEdges.remove(EditableMesh.edgeKey(ring[i], ring[ni]))
             if (ring.size % 2 == 0 && i % 2 == 0) {
                 val n2 = (i + 2) % ring.size
                 out.faces.add(intArrayOf(innerRing[i], innerRing[ni], innerRing[n2], hub))
@@ -283,6 +321,242 @@ object MeshTopologyEngine {
         }
         out.recomputeNormals()
         return out
+    }
+
+    private fun connectVerticesInPlace(out: EditableMesh, vertA: Int, vertB: Int): Boolean {
+        if (vertA !in out.vertices.indices || vertB !in out.vertices.indices || vertA == vertB) return false
+        for (fi in out.faces.indices) {
+            val poly = out.faces[fi]
+            val ia = poly.indexOf(vertA)
+            val ib = poly.indexOf(vertB)
+            if (ia >= 0 && ib >= 0) {
+                val diff = abs(ia - ib)
+                if (diff <= 1 || diff == poly.size - 1) continue // Already connected by polygon edge
+                val path1 = ArrayList<Int>(poly.size)
+                var cur = ia
+                while (true) {
+                    path1.add(poly[cur])
+                    if (cur == ib) break
+                    cur = (cur + 1) % poly.size
+                }
+                val path2 = ArrayList<Int>(poly.size)
+                cur = ib
+                while (true) {
+                    path2.add(poly[cur])
+                    if (cur == ia) break
+                    cur = (cur + 1) % poly.size
+                }
+                if (path1.size >= 3 && path2.size >= 3) {
+                    out.faces[fi] = path1.toIntArray()
+                    out.faces.add(path2.toIntArray())
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    fun connectVertices(mesh: EditableMesh, vertA: Int, vertB: Int): EditableMesh {
+        val out = mesh.copy()
+        if (connectVerticesInPlace(out, vertA, vertB)) {
+            out.recomputeNormals()
+        }
+        return out
+    }
+
+    fun connectSelection(mesh: EditableMesh, selection: MeshSelectionSet, mode: EditSelectionMode): EditableMesh {
+        val cur = mesh.copy()
+        when (mode) {
+            EditSelectionMode.VERTEX -> {
+                val verts = selection.resolvedVertices(cur, EditSelectionMode.VERTEX).toList()
+                if (verts.size < 2) return cur
+                var connectedAny = false
+                for (i in 0 until verts.size) {
+                    for (j in i + 1 until verts.size) {
+                        if (connectVerticesInPlace(cur, verts[i], verts[j])) {
+                            connectedAny = true
+                        }
+                    }
+                }
+                if (connectedAny) {
+                    cur.recomputeNormals()
+                } else {
+                    for (i in 0 until verts.size - 1) {
+                        cur.looseEdges.add(EditableMesh.edgeKey(verts[i], verts[i + 1]))
+                    }
+                }
+            }
+            EditSelectionMode.EDGE -> {
+                val edges = selection.resolvedEdges(cur, EditSelectionMode.EDGE).toList()
+                if (edges.size < 2) return cur
+                // Subdivide each selected edge at midpoint and split shared faces across midpoints
+                val midByEdge = HashMap<Long, Int>(edges.size)
+                for (ek in edges) {
+                    val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
+                    if (a !in cur.vertices.indices || b !in cur.vertices.indices) continue
+                    val p = (cur.vertices[a] + cur.vertices[b]) * 0.5f
+                    val uv = cur.uvs.getOrNull(a)?.let { uva ->
+                        val uvb = cur.uvs.getOrNull(b) ?: uva
+                        (uva.first + uvb.first) * 0.5f to (uva.second + uvb.second) * 0.5f
+                    }
+                    val col = cur.vertexColors.getOrNull(a)?.let { ca ->
+                        val cb = cur.vertexColors.getOrNull(b) ?: ca
+                        (ca + cb) * 0.5f
+                    }
+                    midByEdge[ek] = cur.addVertex(p, uv, col)
+                }
+                val newFaces = ArrayList<IntArray>(cur.faces.size + edges.size)
+                for (poly in cur.faces) {
+                    val expanded = ArrayList<Int>(poly.size + 2)
+                    val faceMids = ArrayList<Int>(2)
+                    for (k in poly.indices) {
+                        val u = poly[k]; val v = poly[(k + 1) % poly.size]
+                        expanded.add(u)
+                        val mid = midByEdge[EditableMesh.edgeKey(u, v)]
+                        if (mid != null) {
+                            expanded.add(mid)
+                            faceMids.add(mid)
+                        }
+                    }
+                    if (faceMids.size == 2) {
+                        val m0 = faceMids[0]; val m1 = faceMids[1]
+                        val i0 = expanded.indexOf(m0); val i1 = expanded.indexOf(m1)
+                        val pA = ArrayList<Int>(); var c = i0
+                        while (true) { pA.add(expanded[c]); if (c == i1) break; c = (c + 1) % expanded.size }
+                        val pB = ArrayList<Int>(); c = i1
+                        while (true) { pB.add(expanded[c]); if (c == i0) break; c = (c + 1) % expanded.size }
+                        if (pA.size >= 3 && pB.size >= 3) {
+                            newFaces.add(pA.toIntArray())
+                            newFaces.add(pB.toIntArray())
+                        } else {
+                            newFaces.add(expanded.toIntArray())
+                        }
+                    } else {
+                        newFaces.add(expanded.toIntArray())
+                    }
+                }
+                cur.faces.clear()
+                cur.faces.addAll(newFaces)
+                cur.recomputeNormals()
+            }
+            EditSelectionMode.FACE -> {
+                val faces = selection.resolvedFaces(cur, EditSelectionMode.FACE)
+                if (faces.size < 2) return cur
+                // Poking selected faces and bridging adjacent edge midpoints simplifies/connects cleanly
+                val verts = selection.resolvedVertices(cur, EditSelectionMode.FACE).toList()
+                var changed = false
+                for (i in 0 until verts.size) {
+                    for (j in i + 1 until min(i + 3, verts.size)) {
+                        if (connectVerticesInPlace(cur, verts[i], verts[j])) {
+                            changed = true
+                        }
+                    }
+                }
+                if (changed) cur.recomputeNormals()
+            }
+        }
+        return cur
+    }
+
+    fun unsubdivide(mesh: EditableMesh, iterations: Int = 1): EditableMesh {
+        var cur = mesh.copy()
+        repeat(iterations.coerceIn(1, 3)) {
+            if (cur.faces.size < 4) return cur
+            val vToF = cur.buildVertexToFaces()
+            val adj = cur.buildVertexNeighbors()
+            // Candidate grid centers: interior vertices surrounded by exactly 4 quad faces
+            val candidates = ArrayList<Int>()
+            for (v in cur.vertices.indices) {
+                val fList = vToF[v]
+                if (fList.size == 4 && adj[v].size == 4 && fList.all { cur.faces[it].size == 4 }) {
+                    // Prefer face-center poles whose diagonal corners differ or lower valence exists
+                    candidates.add(v)
+                }
+            }
+            if (candidates.isEmpty()) {
+                val q = quadrangulate(cur, maxNormalAngleCos = 0.88f)
+                return if (q.faces.size < cur.faces.size) q else cur
+            }
+            // Prioritize vertices whose opposite quad corners aren't all degree 4 (e.g. cube corners have degree 3!)
+            candidates.sortBy { v ->
+                var lowValenceCorners = 0
+                for (fi in vToF[v]) {
+                    val poly = cur.faces[fi]
+                    val idx = poly.indexOf(v)
+                    val opp = poly[(idx + 2) % 4]
+                    if (adj[opp].size != 4) lowValenceCorners++
+                }
+                -lowValenceCorners
+            }
+
+            // Pick a maximal independent set (no two selected centers share any face)
+            val usedFace = BooleanArray(cur.faces.size)
+            val mergedPolys = ArrayList<IntArray>()
+            val removedCenterVerts = HashSet<Int>()
+            for (c in candidates) {
+                val fList = vToF[c]
+                if (fList.any { usedFace[it] }) continue
+                // Walk the 4 quads in cyclic order around center c to extract the 8-vertex outer ring
+                val ringVerts = ArrayList<Int>(8)
+                var prevEdgeV = -1
+                val firstQuad = cur.faces[fList[0]]
+                val cIdx0 = firstQuad.indexOf(c)
+                var curEdgeV = firstQuad[(cIdx0 + 1) % 4]
+                val visitedQ = HashSet<Int>(4)
+                var ok = true
+                for (step in 0 until 4) {
+                    val nextQ = fList.firstOrNull { fi -> fi !in visitedQ && curEdgeV in cur.faces[fi] }
+                    if (nextQ == null) { ok = false; break }
+                    visitedQ.add(nextQ)
+                    val q = cur.faces[nextQ]
+                    val ci = q.indexOf(c)
+                    val ei = q.indexOf(curEdgeV)
+                    val dir = if ((ci + 1) % 4 == ei) 1 else -1
+                    val eIn = q[(ci + dir + 4) % 4]
+                    val corner = q[(ci + 2 * dir + 4) % 4]
+                    val eOut = q[(ci + 3 * dir + 4) % 4]
+                    if (step == 0) ringVerts.add(eIn)
+                    ringVerts.add(corner)
+                    ringVerts.add(eOut)
+                    prevEdgeV = eIn
+                    curEdgeV = eOut
+                }
+                if (ok && ringVerts.size >= 8) {
+                    // Drop duplicate closing midpoint (last == first)
+                    if (ringVerts.last() == ringVerts.first()) ringVerts.removeAt(ringVerts.lastIndex)
+                    for (fi in fList) usedFace[fi] = true
+                    removedCenterVerts.add(c)
+                    mergedPolys.add(ringVerts.toIntArray())
+                }
+            }
+            if (removedCenterVerts.isEmpty()) return cur
+
+            val combined = ArrayList<IntArray>(cur.faces.size)
+            for (fi in cur.faces.indices) if (!usedFace[fi]) combined.add(cur.faces[fi])
+            combined.addAll(mergedPolys)
+
+            // Build vertex incidence in combined faces to collapse valence-2 midpoint vertices along merged boundaries
+            val vertFaceCount = IntArray(cur.vertices.size)
+            for (poly in combined) for (v in poly.distinct()) if (v in vertFaceCount.indices) vertFaceCount[v]++
+            val simplified = ArrayList<IntArray>(combined.size)
+            for (poly in combined) {
+                val filtered = ArrayList<Int>(poly.size)
+                for (v in poly) {
+                    // Keep if vertex is a true corner (appears in >= 3 faces or boundary corner whose 2 incident faces differ cleanly)
+                    val isEdgeMid = v !in removedCenterVerts &&
+                        vertFaceCount[v] == 2 &&
+                        poly.size > 4 &&
+                        v in candidates // was an interior 4-valence midpoint between subdivided faces
+                    if (!isEdgeMid) filtered.add(v)
+                }
+                val finalPoly = if (filtered.size >= 3) filtered else poly.toList()
+                simplified.add(finalPoly.toIntArray())
+            }
+            cur.faces.clear()
+            cur.faces.addAll(simplified)
+            cur = cleanupMesh(cur, weldThreshold = 0f)
+        }
+        return cur
     }
 
     fun pokeFaces(mesh: EditableMesh, faceIndices: Set<Int>, offset: Float = 0f): EditableMesh {
@@ -456,27 +730,41 @@ object MeshTopologyEngine {
     fun dissolveEdges(mesh: EditableMesh, edgeKeys: Set<Long>): EditableMesh {
         if (edgeKeys.isEmpty()) return mesh.copy()
         val out = mesh.copy()
-        val edgeMap = out.buildEdgeToFaces()
-        val removed = HashSet<Int>()
-        val merged = ArrayList<IntArray>()
-
-        for (ek in edgeKeys) {
-            val adj = edgeMap[ek].orEmpty()
-            if (adj.size == 2 && adj[0] !in removed && adj[1] !in removed) {
-                val f0 = out.faces[adj[0]]
-                val f1 = out.faces[adj[1]]
+        out.looseEdges.removeAll(edgeKeys)
+        val faceCount = out.faces.size
+        if (faceCount >= 2) {
+            val edgeMap = out.buildEdgeToFaces()
+            val removed = BooleanArray(faceCount)
+            val redirect = IntArray(faceCount) { it }
+            fun resolveFace(idx: Int): Int {
+                var r = idx
+                while (redirect[r] != r) {
+                    redirect[r] = redirect[redirect[r]]
+                    r = redirect[r]
+                }
+                return r
+            }
+            for (ek in edgeKeys) {
+                val adj = edgeMap[ek] ?: continue
+                if (adj.size < 2) continue
+                val f0Idx = resolveFace(adj[0])
+                val f1Idx = resolveFace(adj[1])
+                if (f0Idx == f1Idx || removed[f0Idx] || removed[f1Idx]) continue
                 val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
-                val combined = mergeTwoFacesAcrossEdge(f0, f1, a, b)
+                val combined = mergeTwoFacesAcrossEdge(out.faces[f0Idx], out.faces[f1Idx], a, b)
                 if (combined.size >= 3) {
-                    removed.add(adj[0]); removed.add(adj[1])
-                    merged.add(combined)
+                    out.faces[f0Idx] = combined
+                    removed[f1Idx] = true
+                    redirect[f1Idx] = f0Idx
                 }
             }
+            val kept = ArrayList<IntArray>(faceCount)
+            for (fi in 0 until faceCount) {
+                if (!removed[fi]) kept.add(out.faces[fi])
+            }
+            out.faces.clear()
+            out.faces.addAll(kept)
         }
-        val remaining = out.faces.filterIndexed { i, _ -> i !in removed }
-        out.faces.clear()
-        out.faces.addAll(remaining)
-        out.faces.addAll(merged)
         return cleanupMesh(out, weldThreshold = 0f)
     }
 

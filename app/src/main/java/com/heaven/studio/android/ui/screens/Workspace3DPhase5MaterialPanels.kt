@@ -1,6 +1,7 @@
 package com.heaven.studio.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,7 +38,8 @@ internal fun LeftMaterialStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var selectedCategory by remember { mutableStateOf(MaterialPresetCategory.METALS) }
@@ -53,7 +55,7 @@ internal fun LeftMaterialStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_material_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -277,7 +279,7 @@ internal fun LeftMaterialStudioPage3D(
                         Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(Color(tpl.material.baseColorArgb)))
                         Text(tpl.name, style = MaterialTheme.typography.labelSmall, color = sc.textPrimary, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         OpStepButton("Load", "mat_lib_load_${tpl.id}") { viewModel.applyUserLibraryTemplate(tpl) }
-                        IconButton(onClick = { viewModel.deleteUserLibraryTemplate(tpl.id) }, modifier = Modifier.size(26.dp)) {
+                        IconButton(onClick = { viewModel.deleteUserLibraryTemplate(tpl.id) }, modifier = Modifier.size(26.dp).clip(CircleShape)) {
                             Icon(Icons.Outlined.Close, contentDescription = "Remove Template", modifier = Modifier.size(14.dp), tint = sc.danger)
                         }
                     }

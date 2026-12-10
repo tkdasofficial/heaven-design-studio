@@ -35,6 +35,7 @@ class EditableMesh(
     val sculptMasks: MutableList<Float> = ArrayList(),
     val vertexCreases: MutableList<Float> = ArrayList(),
     val edgeCreases: HashMap<Long, Float> = HashMap(),
+    val looseEdges: MutableSet<Long> = LinkedHashSet(),
     var doubleSided: Boolean = false,
     var sourceSummary: String = ""
 ) {
@@ -122,6 +123,27 @@ class EditableMesh(
                 }
             }
 
+            val loose = LinkedHashSet<Long>()
+            if (cm.wireIndices.size >= 2 && vCount > 0) {
+                val faceEdges = HashSet<Long>(faceList.size * 4)
+                for (poly in faceList) {
+                    for (k in poly.indices) {
+                        val pa = poly[k]; val pb = poly[(k + 1) % poly.size]
+                        if (pa != pb) faceEdges.add(edgeKey(pa, pb))
+                    }
+                }
+                var w = 0
+                while (w + 1 < cm.wireIndices.size) {
+                    val wa = cm.wireIndices[w].toInt() and 0xFFFF
+                    val wb = cm.wireIndices[w + 1].toInt() and 0xFFFF
+                    if (wa in 0 until vCount && wb in 0 until vCount && wa != wb) {
+                        val ek = edgeKey(wa, wb)
+                        if (ek !in faceEdges) loose.add(ek)
+                    }
+                    w += 2
+                }
+            }
+
             return EditableMesh(
                 vertices = verts,
                 faces = faceList,
@@ -131,6 +153,7 @@ class EditableMesh(
                 sculptMasks = masks,
                 vertexCreases = vCreases,
                 edgeCreases = creases,
+                looseEdges = loose,
                 doubleSided = cm.doubleSided,
                 sourceSummary = cm.sourceSummary
             ).also {
@@ -187,6 +210,7 @@ class EditableMesh(
         sculptMasks = ArrayList(sculptMasks),
         vertexCreases = ArrayList(vertexCreases),
         edgeCreases = HashMap(edgeCreases),
+        looseEdges = LinkedHashSet(looseEdges),
         doubleSided = doubleSided,
         sourceSummary = sourceSummary
     )
@@ -354,7 +378,17 @@ class EditableMesh(
         return adj
     }
 
-    fun uniqueEdges(): List<Long> = buildEdgeToFaces().keys.toList()
+    fun uniqueEdges(): List<Long> {
+        val faceKeys = buildEdgeToFaces().keys
+        if (looseEdges.isEmpty()) return faceKeys.toList()
+        val combined = LinkedHashSet<Long>(faceKeys.size + looseEdges.size)
+        combined.addAll(faceKeys)
+        for (ek in looseEdges) {
+            val a = edgeA(ek); val b = edgeB(ek)
+            if (a in vertices.indices && b in vertices.indices && a != b) combined.add(ek)
+        }
+        return combined.toList()
+    }
 
     fun bounds(): Pair<Vec3, Vec3> {
         if (vertices.isEmpty()) return Vec3(0f, 0f, 0f) to Vec3(0f, 0f, 0f)
@@ -455,8 +489,19 @@ class EditableMesh(
         }
 
         val edgeKeys = edgeMapOpt?.keys ?: buildEdgeToFaces().keys
-        val wireList = ArrayList<Short>(edgeKeys.size * 2)
-        for (k in edgeKeys) {
+        val allEdgeKeys = if (looseEdges.isEmpty()) {
+            edgeKeys
+        } else {
+            LinkedHashSet<Long>(edgeKeys.size + looseEdges.size).apply {
+                addAll(edgeKeys)
+                for (ek in looseEdges) {
+                    val a = edgeA(ek); val b = edgeB(ek)
+                    if (a in 0 until vc && b in 0 until vc && a != b) add(ek)
+                }
+            }
+        }
+        val wireList = ArrayList<Short>(allEdgeKeys.size * 2)
+        for (k in allEdgeKeys) {
             val a = edgeA(k); val b = edgeB(k)
             if (a in 0 until vc && b in 0 until vc && a < 65535 && b < 65535) {
                 wireList.add(a.toShort())
@@ -470,7 +515,7 @@ class EditableMesh(
             triangleIndices = triList.toShortArray(),
             wireIndices = wireList.toShortArray(),
             vertexCount = vc,
-            edgeCount = edgeKeys.size,
+            edgeCount = allEdgeKeys.size,
             faceCount = faces.size,
             triangleCount = triList.size / 3,
             vertexColors = colsArr

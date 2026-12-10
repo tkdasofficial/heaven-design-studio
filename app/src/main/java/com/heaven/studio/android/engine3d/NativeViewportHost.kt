@@ -116,6 +116,10 @@ class NativeViewportHost(
     private var lastPlannedTargetZ = 0.0
     private var lastPlannedCulledCount = 0
     private var lastPlannedHasLightObject = false
+    private var lastRigSyncObjectsRef: List<SceneObject3D>? = null
+    private var lastRigSyncPoseRevision = -1L
+    private var lastRigSyncHeatmap = false
+    private var lastRigSyncBoneId: String? = null
 
     private val choreographer = Choreographer.getInstance()
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -410,17 +414,29 @@ class NativeViewportHost(
             effectiveScene.copy(objects = cachedIsolatedObjects)
         } else effectiveScene
 
-        com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry.syncScene(
-            objects = effectiveScene.objects,
-            showWeightHeatmap = curState.showWeightHeatmap,
-            activeWeightBoneId = curState.activeWeightBoneId
-        )
+        if (effectiveScene.objects !== lastRigSyncObjectsRef ||
+            curState.rigPoseRevision != lastRigSyncPoseRevision ||
+            curState.showWeightHeatmap != lastRigSyncHeatmap ||
+            curState.activeWeightBoneId != lastRigSyncBoneId
+        ) {
+            lastRigSyncObjectsRef = effectiveScene.objects
+            lastRigSyncPoseRevision = curState.rigPoseRevision
+            lastRigSyncHeatmap = curState.showWeightHeatmap
+            lastRigSyncBoneId = curState.activeWeightBoneId
+            com.heaven.studio.android.engine3d.rigging.RigRenderPoseRegistry.syncScene(
+                objects = effectiveScene.objects,
+                showWeightHeatmap = curState.showWeightHeatmap,
+                activeWeightBoneId = curState.activeWeightBoneId
+            )
+        }
 
+        val primaryId = curState.primarySelectedObjectId ?: curState.selectedObjectIds.firstOrNull()
         val plan = largeWorldEngine.planFrame(
             scene = visibleScene,
             selectedIds = curState.selectedObjectIds,
             aspect = aspect,
-            adaptive = curState.adaptiveConfig
+            adaptive = curState.adaptiveConfig,
+            primarySelectedId = primaryId
         )
         if (plan.telemetry != lastDispatchedTelemetry) {
             lastDispatchedTelemetry = plan.telemetry
@@ -576,7 +592,7 @@ class NativeViewportHost(
                 val drawPoints = (subIdx == 0) && isMesh &&
                     isSelected &&
                     curState.activeMode == Mode3D.EDIT &&
-                    curState.editSelectionMode == EditSelectionMode.VERTEX
+                    (curState.editSelectionMode == EditSelectionMode.VERTEX || (proto.customMesh?.triangleCount ?: 1) == 0)
                 val drawNormals = (subIdx == 0) && isMesh && effectiveScene.showNormals
 
                 var flags = 0
@@ -592,8 +608,7 @@ class NativeViewportHost(
                 val showMaterialTextures = displayMode == ViewportDisplayMode.MATERIAL_PREVIEW || displayMode == ViewportDisplayMode.RENDERED_PREVIEW
                 batchSigScratch[outBatchIdx] = meshSig
 
-                val primaryId = curState.primarySelectedObjectId ?: curState.selectedObjectIds.firstOrNull()
-                val isPrimarySelected = isSelected && instances.any { it.objectId == primaryId }
+                val isPrimarySelected = isSelected && (instances.firstOrNull()?.isPrimarySelected == true || instances.any { it.objectId == primaryId })
                 val wireR: Float
                 val wireG: Float
                 val wireB: Float

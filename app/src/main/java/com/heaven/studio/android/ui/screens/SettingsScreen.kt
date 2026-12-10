@@ -54,7 +54,6 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIconButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back to Home", "settings_back_button", onBack)
                     Text("Settings", style = MaterialTheme.typography.titleLarge)
-                    CapabilityBadge("100% Offline Preferences")
                 }
                 statusNotice?.let {
                     Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)

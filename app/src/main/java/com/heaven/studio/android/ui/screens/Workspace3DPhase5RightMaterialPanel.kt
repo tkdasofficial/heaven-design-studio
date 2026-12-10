@@ -3,6 +3,7 @@ package com.heaven.studio.android.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.materials.ShaderNodeEngine
+import com.heaven.studio.android.ui.components.StudioColorSwatchStrip
 import com.heaven.studio.android.ui.components.StudioPrimaryButton
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
@@ -45,7 +47,8 @@ internal fun RightMaterialPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var expandAdvancedPbr by remember { mutableStateOf(false) }
@@ -56,28 +59,18 @@ internal fun RightMaterialPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_right_material"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (scene.materials.isEmpty()) {
             Text("No Material Slots", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
-            Text("Create a PBR material or choose from 22 presets in Material Studio.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             StudioPrimaryButton(
                 label = "Create PBR Material",
                 icon = Icons.Outlined.Add,
                 onClick = { viewModel.createMaterialAndAssign() },
                 testTag = "create_material_button",
                 modifier = Modifier.fillMaxWidth()
-            )
-            PanelActionButton3D(
-                label = "Open Material Studio Presets",
-                icon = Icons.Outlined.Palette,
-                onClick = {
-                    viewModel.toggle3DLeftPanel()
-                    viewModel.navigateLeft3D(LeftPanelPage3D.MATERIAL_STUDIO)
-                },
-                modifier = Modifier.fillMaxWidth().testTag("open_mat_studio_from_right")
             )
             return
         }
@@ -382,18 +375,14 @@ internal fun RightMaterialPage3D(
 internal fun RightShaderNodesSummaryPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeMat = viewModel.resolvePhase5ActiveMaterial(scene)
     val graph = activeMat?.shaderGraph
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Shader Node System", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
-        Text(
-            "Build procedural PBR shaders visually with 25 node types (Noise, Voronoi, ColorRamp, Math, Normal/Bump, Principled BSDF).",
-            style = MaterialTheme.typography.bodySmall,
-            color = sc.textSecondary
-        )
         StudioPrimaryButton(
             label = "Open Interactive Node Graph",
             icon = Icons.Outlined.Hub,
@@ -427,20 +416,12 @@ internal fun ColorSwatchStrip(
     testTagPrefix: String,
     onSelect: (Long) -> Unit
 ) {
-    val sc = LocalStudioColors.current
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Phase5QuickColorSwatches.forEachIndexed { idx, argb ->
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color(argb))
-                    .border(if (selectedArgb == argb) 2.5.dp else 1.dp, if (selectedArgb == argb) sc.activeFill else sc.hairlineBorder, CircleShape)
-                    .clickable { onSelect(argb) }
-                    .testTag("${testTagPrefix}_$idx")
-            )
-        }
-    }
+    StudioColorSwatchStrip(
+        colors = Phase5QuickColorSwatches,
+        selectedArgb = selectedArgb,
+        testTagPrefix = testTagPrefix,
+        onSelect = onSelect
+    )
 }
 
 @Composable

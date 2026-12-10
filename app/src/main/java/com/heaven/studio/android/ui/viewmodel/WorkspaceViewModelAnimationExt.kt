@@ -48,7 +48,8 @@ fun WorkspaceViewModel.insertSmartKeyframe3D(
 ) {
     val ui = _ui3D.value
     val scene = _shell.value.project?.state3D ?: return
-    val selObj = ui.selectedObjectIds.firstOrNull()?.let { id -> scene.objects.firstOrNull { it.id == id } }
+    val activeSelId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull()
+    val selObj = activeSelId?.let { id -> scene.objects.firstOrNull { it.id == id } }
         ?: scene.objects.firstOrNull()
     val selMat = scene.materials.firstOrNull { it.id == selObj?.materialId }
     val frame = ui.subFrame
@@ -456,7 +457,7 @@ fun WorkspaceViewModel.updateManualBoneMapping3D(profileId: String, sourceBoneNa
 
 fun WorkspaceViewModel.refreshFacialCapabilities3D() {
     val scene = _shell.value.project?.state3D ?: return
-    val selId = _ui3D.value.selectedObjectIds.firstOrNull()
+    val selId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull()
     val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, selId)
     _ui3D.update { it.copy(activeFacialCapabilities = caps) }
 }
@@ -464,7 +465,9 @@ fun WorkspaceViewModel.refreshFacialCapabilities3D() {
 fun WorkspaceViewModel.createShapeKey3D(name: String, presetKind: String = "CUSTOM_EXPAND") {
     val ui = _ui3D.value
     val scene = _shell.value.project?.state3D ?: return
-    val obj = ui.selectedObjectIds.firstOrNull()?.let { id -> scene.objects.firstOrNull { it.id == id && it.kind == ObjectKind3D.MESH } }
+    val activeSelId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull()
+    val obj = activeSelId?.let { id -> scene.objects.firstOrNull { it.id == id && it.kind == ObjectKind3D.MESH } }
+        ?: scene.objects.firstOrNull { it.id in ui.selectedObjectIds && it.kind == ObjectKind3D.MESH }
         ?: scene.objects.firstOrNull { it.kind == ObjectKind3D.MESH }
         ?: return
     mutateProject(statusMsg = "Added shape key '$name'") { doc ->
@@ -476,7 +479,8 @@ fun WorkspaceViewModel.createShapeKey3D(name: String, presetKind: String = "CUST
 fun WorkspaceViewModel.addFacialBlendshapePack3D() {
     val ui = _ui3D.value
     val scene = _shell.value.project?.state3D ?: return
-    val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, ui.selectedObjectIds.firstOrNull())
+    val activeSelId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull()
+    val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, activeSelId)
     val meshId = caps.targetMeshId ?: scene.objects.firstOrNull { it.kind == ObjectKind3D.MESH }?.id ?: return
     mutateProject(statusMsg = "Added 6 Facial Blendshapes") { doc ->
         doc.copy(state3D = Workspace3DPhase6AnimationController.addFacialBlendshapePackToObject(doc.state3D, meshId))
@@ -513,7 +517,8 @@ fun WorkspaceViewModel.deleteShapeKey3D(objId: String, shapeKeyId: String) {
 
 fun WorkspaceViewModel.applyExpressionPreset3D(preset: ExpressionPreset, insertKeyAtFrame: Boolean = true) {
     val scene = _shell.value.project?.state3D ?: return
-    val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, _ui3D.value.selectedObjectIds.firstOrNull())
+    val ui = _ui3D.value
+    val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull())
     if (!caps.supportsFacialAnimation) {
         _shell.update { it.copy(statusHint = caps.capabilityMessage) }
         return
@@ -587,7 +592,8 @@ fun WorkspaceViewModel.setSelectedViseme3D(viseme: VisemeId) {
 
 fun WorkspaceViewModel.addVisemeAtCurrentFrame3D(viseme: VisemeId = _ui3D.value.selectedVisemeId, holdFrames: Float = 3f) {
     val scene = _shell.value.project?.state3D ?: return
-    val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, _ui3D.value.selectedObjectIds.firstOrNull())
+    val ui = _ui3D.value
+    val caps = FacialAndLipSyncEngine.inspectFacialRigCapabilities(scene.objects, ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull())
     val targetId = caps.targetMeshId ?: caps.armatureId ?: return
     val frame = _ui3D.value.subFrame
     mutateProject(statusMsg = "Placed viseme ${viseme.name} @ ${frame.roundToInt()}") { doc ->
@@ -626,7 +632,9 @@ fun WorkspaceViewModel.autoDetectMechanicalDrivers3D() {
 
 fun WorkspaceViewModel.addCustomMechanicalDriver3D(kind: MechanicalDriverKind) {
     val scene = _shell.value.project?.state3D ?: return
-    val target = _ui3D.value.selectedObjectIds.firstOrNull()?.let { id -> scene.objects.firstOrNull { it.id == id } }
+    val ui = _ui3D.value
+    val activeSelId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull()
+    val target = activeSelId?.let { id -> scene.objects.firstOrNull { it.id == id } }
         ?: scene.objects.firstOrNull()
         ?: return
     val drv = MechanicalAnimationEngine.newCustomDriver(

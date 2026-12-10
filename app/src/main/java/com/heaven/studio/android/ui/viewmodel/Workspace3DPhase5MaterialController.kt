@@ -26,7 +26,10 @@ fun WorkspaceViewModel.resolvePhase5ActiveMaterial(scene: Workspace3DDocument? =
     ui.activeNodeGraphMaterialId?.let { id ->
         s.materials.firstOrNull { it.id == id }?.let { return it }
     }
-    val selObj = s.objects.firstOrNull { it.id in ui.selectedObjectIds && (it.kind == ObjectKind3D.MESH || it.kind == ObjectKind3D.CURVE) }
+    val activeSelId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull()
+    val selObj = (activeSelId?.let { aid ->
+        s.objects.firstOrNull { it.id == aid && (it.kind == ObjectKind3D.MESH || it.kind == ObjectKind3D.CURVE) }
+    }) ?: s.objects.firstOrNull { it.id in ui.selectedObjectIds && (it.kind == ObjectKind3D.MESH || it.kind == ObjectKind3D.CURVE) }
     selObj?.materialId?.let { mid ->
         s.materials.firstOrNull { it.id == mid }?.let { return it }
     }

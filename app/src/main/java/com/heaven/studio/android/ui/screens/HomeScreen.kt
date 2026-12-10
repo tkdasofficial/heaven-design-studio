@@ -492,8 +492,8 @@ fun HomeScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = if (hasFilters) "Adjust your search or filter to view local projects."
-                                        else "Create a new 2D or 3D project, or import an existing file.",
+                                        text = if (hasFilters) "No matching projects found."
+                                        else "Create a new project or import an existing file.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
@@ -882,7 +882,7 @@ private fun ProjectGridCard(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.size(36.dp).testTag("project_menu_${doc.metadata.id}")
+                        modifier = Modifier.size(36.dp).clip(CircleShape).testTag("project_menu_${doc.metadata.id}")
                     ) {
                         Icon(Icons.Outlined.MoreVert, contentDescription = "Project Actions", tint = MaterialTheme.colorScheme.onSurface)
                     }
@@ -959,7 +959,7 @@ private fun ProjectListRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Box {
-                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(36.dp).clip(CircleShape)) {
                     Icon(Icons.Outlined.MoreVert, contentDescription = "Project Actions", tint = MaterialTheme.colorScheme.onSurface)
                 }
                 ProjectContextMenu(
@@ -1035,7 +1035,7 @@ private fun ArchiveProjectsDialog(
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Outlined.Inbox, contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("No archived projects", style = MaterialTheme.typography.titleSmall)
-                            Text("Projects you archive stay locally on your device and can be restored anytime.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Archived local projects appear here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } else {

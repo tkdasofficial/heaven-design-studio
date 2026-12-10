@@ -1976,6 +1976,7 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     if (pbrQualityTierLoc_ >= 0) {
         glUniform1i(pbrQualityTierLoc_, frame.qualityTier);
     }
+    lastBoundVao = 0;
     for (const auto& batch : frame.batches) {
         if (!batch.drawTriangles || !batch.isTransparent || batch.instanceCount <= 0) continue;
         GpuMesh* mesh = meshCache_.find(batch.meshSignature);
@@ -1985,7 +1986,10 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         bindBatchPbrUniforms(batch, 1);
 
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-        glBindVertexArray(mesh->triVao);
+        if (lastBoundVao != mesh->triVao) {
+            glBindVertexArray(mesh->triVao);
+            lastBoundVao = mesh->triVao;
+        }
         GLsizei drawCount = (batch.triDrawCount > 0) ? std::min(batch.triDrawCount, mesh->triIndexCount - batch.triStartIndex) : mesh->triIndexCount;
         if (drawCount > 0 && batch.triStartIndex >= 0 && batch.triStartIndex < mesh->triIndexCount) {
             const void* indexOffset = reinterpret_cast<const void*>(static_cast<uintptr_t>(batch.triStartIndex) * sizeof(uint16_t));
@@ -1998,16 +2002,28 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
     glUniform1i(unlitUseInstLoc_, 1);
     glLineWidth(1.5f);
 
+    lastBoundVao = 0;
+    float lastWireR = -1.0f, lastWireG = -1.0f, lastWireB = -1.0f, lastWireA = -1.0f;
+    float lastUnlitUseVc = -1.0f;
     for (const auto& batch : frame.batches) {
         if (!batch.drawWire || batch.instanceCount <= 0) continue;
         GpuMesh* mesh = meshCache_.find(batch.meshSignature);
         if (!mesh || mesh->wireVao == 0 || mesh->wireIndexCount <= 0) continue;
         if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
 
-        glUniform4f(unlitTintLoc_, batch.wireR, batch.wireG, batch.wireB, batch.wireA);
-        glUniform1f(unlitUseVcLoc_, 0.0f);
+        if (batch.wireR != lastWireR || batch.wireG != lastWireG || batch.wireB != lastWireB || batch.wireA != lastWireA) {
+            glUniform4f(unlitTintLoc_, batch.wireR, batch.wireG, batch.wireB, batch.wireA);
+            lastWireR = batch.wireR; lastWireG = batch.wireG; lastWireB = batch.wireB; lastWireA = batch.wireA;
+        }
+        if (lastUnlitUseVc != 0.0f) {
+            glUniform1f(unlitUseVcLoc_, 0.0f);
+            lastUnlitUseVc = 0.0f;
+        }
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-        glBindVertexArray(mesh->wireVao);
+        if (lastBoundVao != mesh->wireVao) {
+            glBindVertexArray(mesh->wireVao);
+            lastBoundVao = mesh->wireVao;
+        }
         glDrawElementsInstanced(GL_LINES, mesh->wireIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
     }
 
@@ -2018,10 +2034,19 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         if (mesh->normVao == 0 || mesh->normIndexCount <= 0) continue;
         if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
 
-        glUniform4f(unlitTintLoc_, 1.0f, 1.0f, 1.0f, 1.0f);
-        glUniform1f(unlitUseVcLoc_, 1.0f);
+        if (lastWireR != 1.0f || lastWireG != 1.0f || lastWireB != 1.0f || lastWireA != 1.0f) {
+            glUniform4f(unlitTintLoc_, 1.0f, 1.0f, 1.0f, 1.0f);
+            lastWireR = 1.0f; lastWireG = 1.0f; lastWireB = 1.0f; lastWireA = 1.0f;
+        }
+        if (lastUnlitUseVc != 1.0f) {
+            glUniform1f(unlitUseVcLoc_, 1.0f);
+            lastUnlitUseVc = 1.0f;
+        }
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-        glBindVertexArray(mesh->normVao);
+        if (lastBoundVao != mesh->normVao) {
+            glBindVertexArray(mesh->normVao);
+            lastBoundVao = mesh->normVao;
+        }
         glDrawElementsInstanced(GL_LINES, mesh->normIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
     }
 
@@ -2035,10 +2060,19 @@ void StudioRenderer::renderFrameInternal(const RenderFramePacket& frame) {
         if (mesh->pointVao == 0 || mesh->pointIndexCount <= 0) continue;
         if (batch.matrixFloatOffset + static_cast<size_t>(batch.instanceCount) * 16 > frame.instanceMatrices.size()) continue;
 
-        glUniform4f(unlitTintLoc_, 0.96f, 0.62f, 0.04f, 1.0f);
-        glUniform1f(unlitUseVcLoc_, 0.0f);
+        if (lastWireR != 0.96f || lastWireG != 0.62f || lastWireB != 0.04f || lastWireA != 1.0f) {
+            glUniform4f(unlitTintLoc_, 0.96f, 0.62f, 0.04f, 1.0f);
+            lastWireR = 0.96f; lastWireG = 0.62f; lastWireB = 0.04f; lastWireA = 1.0f;
+        }
+        if (lastUnlitUseVc != 0.0f) {
+            glUniform1f(unlitUseVcLoc_, 0.0f);
+            lastUnlitUseVc = 0.0f;
+        }
         uploadInstanceMatrices(frame.instanceMatrices.data() + batch.matrixFloatOffset, batch.instanceCount);
-        glBindVertexArray(mesh->pointVao);
+        if (lastBoundVao != mesh->pointVao) {
+            glBindVertexArray(mesh->pointVao);
+            lastBoundVao = mesh->pointVao;
+        }
         glDrawElementsInstanced(GL_POINTS, mesh->pointIndexCount, GL_UNSIGNED_SHORT, nullptr, batch.instanceCount);
     }
 

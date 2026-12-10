@@ -3,6 +3,7 @@ package com.heaven.studio.android.ui.screens
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,7 +45,8 @@ import com.heaven.studio.android.ui.viewmodel.*
 internal fun LeftTexturePaintStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val paint = ui3D.paintSettings
@@ -62,7 +64,7 @@ internal fun LeftTexturePaintStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_texture_paint_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -235,7 +237,8 @@ internal fun LeftTexturePaintStudioPage3D(
 internal fun LeftTextureBakeStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val bake = ui3D.bakeSettings
@@ -245,7 +248,7 @@ internal fun LeftTextureBakeStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .testTag("panel_texture_bake_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {

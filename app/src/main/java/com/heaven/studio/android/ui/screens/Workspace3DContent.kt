@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -111,7 +113,14 @@ fun Workspace3DScreen(
     val selectedObjects = remember(scene.objects, ui3D.selectedObjectIds) {
         scene.objects.filter { it.id in ui3D.selectedObjectIds }
     }
-    val primarySelected = selectedObjects.firstOrNull()
+    val primarySelected = remember(selectedObjects, ui3D.primarySelectedObjectId) {
+        selectedObjects.firstOrNull { it.id == ui3D.primarySelectedObjectId } ?: selectedObjects.firstOrNull()
+    }
+    val leftScrollStates = remember { LeftPanelPage3D.entries.associateWith { ScrollState(0) } }
+    val rightScrollStates = remember { RightPanelPage3D.entries.associateWith { ScrollState(0) } }
+    val animTabScrollStates = remember { AnimWorkspaceSubTab.entries.associateWith { ScrollState(0) } }
+    val hierarchyListState = rememberLazyListState()
+    val organizeScrollState = rememberScrollState()
 
     val manualRebaseNonce by viewModel.manualRebaseNonce.collectAsStateWithLifecycle()
     val adaptiveConfig = remember(
@@ -131,7 +140,11 @@ fun Workspace3DScreen(
     var nameDialogError by remember { mutableStateOf<String?>(null) }
 
     val handleLeaveRequest = {
-        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED || shellState.saveState == SaveState.SAVING) {
+        if (shellState.saveState == SaveState.MODIFIED ||
+            shellState.saveState == SaveState.SAVE_FAILED ||
+            shellState.saveState == SaveState.SAVING ||
+            shellState.saveState == SaveState.RECOVERED
+        ) {
             showUnsavedDialog = true
         } else {
             onLeaveConfirmed()
@@ -142,6 +155,7 @@ fun Workspace3DScreen(
         when {
             ui3D.nodeEditorOpen -> viewModel.closeShaderNodeEditor()
             ui3D.texture2DEditorOpen -> viewModel.setTexture2DEditorOpen(false)
+            ui3D.organizePanelOpen -> viewModel.closeOrganizePanel3D()
             ui3D.activeSidePanel == SidePanel3D.LEFT && ui3D.leftNavStack.size > 1 -> viewModel.navigateLeftBack3D()
             ui3D.activeSidePanel == SidePanel3D.RIGHT && ui3D.rightNavStack.size > 1 -> viewModel.navigateRightBack3D()
             ui3D.activeSidePanel != SidePanel3D.NONE -> viewModel.close3DPanels()
@@ -165,6 +179,9 @@ fun Workspace3DScreen(
     val showRight = ui3D.activeSidePanel == SidePanel3D.RIGHT
     val canClearLeft = showLeft && (maxWidth - panelWidth - 28.dp) >= 240.dp
     val canClearRight = showRight && (maxWidth - panelWidth - 28.dp) >= 240.dp
+    val orgStartPad = if (showLeft) panelWidth + 32.dp else 10.dp
+    val orgEndPad = if (showRight) panelWidth + 32.dp else 10.dp
+    val orgMaxWidth = (workspaceMaxW - orgStartPad - orgEndPad).coerceAtLeast(180.dp)
 
     val activeHeaderFeatures = remember(ui3D, scene.snapMode) {
         viewModel.activeFeatures3D(scene)
@@ -298,10 +315,20 @@ fun Workspace3DScreen(
                                         viewModel = viewModel
                                     )
 
+                                    val leftOverlayEdge = when {
+                                        ui3D.organizePanelOpen -> orgStartPad + minOf(panelWidth, orgMaxWidth)
+                                        showLeft -> panelWidth + 28.dp
+                                        else -> 0.dp
+                                    }
+                                    val vpLeftInWorkspace = ((workspaceMaxW - vpWidth) * 0.5f).coerceAtLeast(0.dp)
+                                    val hudTopStartAvoidPad = (leftOverlayEdge - vpLeftInWorkspace + 6.dp)
+                                        .coerceIn(0.dp, (vpWidth - 150.dp).coerceAtLeast(0.dp))
+
                                     Viewport3DOverlayHUD(
                                         scene = scene,
                                         ui3D = ui3D,
                                         liveCameraFlow = viewModel.liveCamera3D,
+                                        topStartAvoidPad = hudTopStartAvoidPad,
                                         onFrameAll = { viewModel.frameAll3D() },
                                         onExitIsolate = { viewModel.toggleIsolateSelected3D() },
                                         onExitBoxSelect = { viewModel.toggleBoxSelectMode3D() },
@@ -482,7 +509,9 @@ fun Workspace3DScreen(
                 primarySelected = primarySelected,
                 reducedMotion = settings.reducedMotion,
                 viewModel = viewModel,
-                onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
+                leftScrollStates = leftScrollStates,
+                hierarchyListState = hierarchyListState,
+                animTabScrollStates = animTabScrollStates
             )
             PanelEdgeCloseHandle3D(
                 isLeftPanel = true,
@@ -535,9 +564,32 @@ fun Workspace3DScreen(
                 reducedMotion = settings.reducedMotion,
                 viewModel = viewModel,
                 onUpdateSetting = onUpdateSetting,
-                onRequestDeleteConfirm = { showDeleteObjectConfirm = true }
+                onRequestDeleteConfirm = { showDeleteObjectConfirm = true },
+                rightScrollStates = rightScrollStates
             )
         }
+    }
+
+    // Independent Organize Panel (never mutates Left or Right Panel state)
+    androidx.compose.animation.AnimatedVisibility(
+        visible = ui3D.organizePanelOpen,
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(start = orgStartPad, top = 52.dp, end = orgEndPad),
+        enter = if (settings.reducedMotion) fadeIn(snap()) else fadeIn(tween(150)),
+        exit = if (settings.reducedMotion) fadeOut(snap()) else fadeOut(tween(120)),
+        label = "organizePanelFloat"
+    ) {
+        OrganizePanelContainer3D(
+            width = minOf(panelWidth, orgMaxWidth),
+            maxHeight = (workspaceMaxH - 124.dp).coerceAtLeast(160.dp),
+            ui3D = ui3D,
+            selectedObjects = selectedObjects,
+            viewModel = viewModel,
+            onClose = { viewModel.closeOrganizePanel3D() },
+            onRequestDeleteConfirm = { showDeleteObjectConfirm = true },
+            scrollState = organizeScrollState
+        )
     }
 
     if (ui3D.precisionController.enabled) {
@@ -585,6 +637,7 @@ fun Workspace3DScreen(
                 }
             },
             onLeaveWithoutSaving = {
+                viewModel.discardRecoverySnapshotForCurrentProject()
                 showUnsavedDialog = false
                 onLeaveConfirmed()
             },
@@ -674,8 +727,7 @@ private fun MinimalTopBar3D(
     onOpenHelp: () -> Unit
 ) {
     val sc = LocalStudioColors.current
-    val organizeOpen = ui3D.activeSidePanel == SidePanel3D.LEFT &&
-        ui3D.currentLeftPage == LeftPanelPage3D.OBJECT_ORGANIZATION
+    val organizeOpen = ui3D.organizePanelOpen
     val leftPanelOpen = ui3D.activeSidePanel == SidePanel3D.LEFT
     val rightPanelOpen = ui3D.activeSidePanel == SidePanel3D.RIGHT
 
@@ -1401,6 +1453,7 @@ private fun Viewport3DOverlayHUD(
     scene: Workspace3DDocument,
     ui3D: Workspace3DUiState,
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    topStartAvoidPad: androidx.compose.ui.unit.Dp = 0.dp,
     onFrameAll: () -> Unit,
     onExitIsolate: () -> Unit,
     onExitBoxSelect: () -> Unit,
@@ -1465,7 +1518,7 @@ private fun Viewport3DOverlayHUD(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(end = 52.dp)
+                    .padding(start = topStartAvoidPad, end = 52.dp)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically

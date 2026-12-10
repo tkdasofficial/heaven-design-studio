@@ -9,6 +9,7 @@ import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +83,7 @@ import com.heaven.studio.android.ui.components.AiCreatePanel
 import com.heaven.studio.android.ui.components.DynamicHeaderToolButton
 import com.heaven.studio.android.ui.components.FloatingPrecisionController
 import com.heaven.studio.android.ui.components.StudioIconButton
+import com.heaven.studio.android.ui.components.StudioSliderRow
 import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.StudioColors
 import com.heaven.studio.android.ui.theme.StudioMonoTextStyle
@@ -120,6 +123,11 @@ fun Workspace2DScreen(
 
     var showTextInsertDialog by remember { mutableStateOf<Offset?>(null) }
     var textInsertContent by remember { mutableStateOf("Heaven Studio") }
+    val leftToolsScrollState = rememberScrollState()
+    val layersListState = rememberLazyListState()
+    val leftShapesScrollState = rememberScrollState()
+    val leftColorsScrollState = rememberScrollState()
+    val rightTabScrollStates = remember { List(3) { ScrollState(0) } }
 
     WorkspaceShell(
         shellState = shellState,
@@ -204,7 +212,7 @@ fun Workspace2DScreen(
             when (ui2D.activeLeftTab) {
                 0 -> {
                     Column(
-                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        modifier = Modifier.weight(1f).verticalScroll(leftToolsScrollState),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Tool2D.entries.forEach { tool ->
@@ -285,7 +293,7 @@ fun Workspace2DScreen(
                             }
                         }
                     } else {
-                        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LazyColumn(state = layersListState, modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(layers, key = { it.id }) { layer ->
                                 val isActive = layer.id == state2D.activeLayerId
                                 var menuOpen by remember { mutableStateOf(false) }
@@ -345,7 +353,7 @@ fun Workspace2DScreen(
                     }
                 }
                 2 -> {
-                    Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.weight(1f).verticalScroll(leftShapesScrollState), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         ShapeKind2D.entries.forEach { kind ->
                             OutlinedButton(
                                 onClick = {
@@ -368,7 +376,10 @@ fun Workspace2DScreen(
                         0xFFF59E0BL, 0xFFEF4444L, 0xFFE6EDF3L, 0xFF94A3B8L,
                         0xFF334155L, 0xFF0F172AL, 0xFFFFFFFFL, 0xFF000000L
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f).verticalScroll(leftColorsScrollState),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         palette.chunked(4).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 row.forEach { argb ->
@@ -452,26 +463,40 @@ fun Workspace2DScreen(
                 }
                 Spacer(Modifier.height(6.dp))
 
+                val activeRightScroll = rightTabScrollStates.getOrElse(ui2D.activeRightTab) { rightTabScrollStates[0] }
                 Column(
-                    modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(1f).verticalScroll(activeRightScroll),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                 when (ui2D.activeRightTab) {
-                    0 -> {
+                    0 -> if (!ui2D.toolActive2D) {
+                        Text(
+                            "Tool paused",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.select2DTool(ui2D.activeTool) },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 40.dp)
+                        ) {
+                            Text("Resume ${ui2D.activeTool.label}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    } else {
                         val s = ui2D.toolSettings
                         when (ui2D.activeTool) {
                             Tool2D.BRUSH, Tool2D.PENCIL, Tool2D.FREEHAND_PATH, Tool2D.LINE_DRAW -> {
-                                SliderRow("Size", s.brushSize, 2f..64f, "${s.brushSize.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(brushSize = v) } }
-                                SliderRow("Hardness", s.hardness, 0.1f..1f, "${(s.hardness * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(hardness = v) } }
-                                SliderRow("Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
-                                SliderRow("Flow", s.flow, 0.1f..1f, "${(s.flow * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(flow = v) } }
-                                SliderRow("Spacing", s.spacing, 0.05f..1f, "${(s.spacing * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(spacing = v) } }
-                                SliderRow("Smoothing", s.smoothing, 0f..1f, "${(s.smoothing * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(smoothing = v) } }
+                                StudioSliderRow("Size", "${s.brushSize.toInt()} px", s.brushSize, 2f..64f, { v -> viewModel.update2DToolSettings { it.copy(brushSize = v) } })
+                                StudioSliderRow("Hardness", "${(s.hardness * 100).toInt()}%", s.hardness, 0.1f..1f, { v -> viewModel.update2DToolSettings { it.copy(hardness = v) } })
+                                StudioSliderRow("Opacity", "${(s.opacity * 100).toInt()}%", s.opacity, 0.05f..1f, { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } })
+                                StudioSliderRow("Flow", "${(s.flow * 100).toInt()}%", s.flow, 0.1f..1f, { v -> viewModel.update2DToolSettings { it.copy(flow = v) } })
+                                StudioSliderRow("Spacing", "${(s.spacing * 100).toInt()}%", s.spacing, 0.05f..1f, { v -> viewModel.update2DToolSettings { it.copy(spacing = v) } })
+                                StudioSliderRow("Smoothing", "${(s.smoothing * 100).toInt()}%", s.smoothing, 0f..1f, { v -> viewModel.update2DToolSettings { it.copy(smoothing = v) } })
                             }
                             Tool2D.ERASER -> {
-                                SliderRow("Size", s.brushSize, 2f..80f, "${s.brushSize.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(brushSize = v) } }
-                                SliderRow("Hardness", s.hardness, 0.1f..1f, "${(s.hardness * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(hardness = v) } }
-                                SliderRow("Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
+                                StudioSliderRow("Size", "${s.brushSize.toInt()} px", s.brushSize, 2f..80f, { v -> viewModel.update2DToolSettings { it.copy(brushSize = v) } })
+                                StudioSliderRow("Hardness", "${(s.hardness * 100).toInt()}%", s.hardness, 0.1f..1f, { v -> viewModel.update2DToolSettings { it.copy(hardness = v) } })
+                                StudioSliderRow("Opacity", "${(s.opacity * 100).toInt()}%", s.opacity, 0.05f..1f, { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } })
                             }
                             Tool2D.SHAPE_CIRCLE, Tool2D.SHAPE_RECT, Tool2D.SHAPE_TRIANGLE, Tool2D.SHAPE_POLYGON, Tool2D.SHAPE_STAR, Tool2D.SHAPE_LINE, Tool2D.SHAPE_ARROW -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -479,22 +504,26 @@ fun Workspace2DScreen(
                                     FilterChip(selected = s.useStroke, onClick = { viewModel.update2DToolSettings { it.copy(useStroke = !it.useStroke) } }, shape = CircleShape, label = { Text("Stroke") })
                                     FilterChip(selected = s.aspectLock, onClick = { viewModel.update2DToolSettings { it.copy(aspectLock = !it.aspectLock) } }, shape = CircleShape, label = { Text("1:1") })
                                 }
-                                SliderRow("Stroke Width", s.strokeWidth, 0f..24f, "${s.strokeWidth.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } }
-                                SliderRow("Corner Radius", s.shapeCornerRadius, 0f..48f, "${s.shapeCornerRadius.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(shapeCornerRadius = v) } }
+                                StudioSliderRow("Stroke Width", "${s.strokeWidth.toInt()} px", s.strokeWidth, 0f..24f, { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } })
+                                StudioSliderRow("Corner Radius", "${s.shapeCornerRadius.toInt()} px", s.shapeCornerRadius, 0f..48f, { v -> viewModel.update2DToolSettings { it.copy(shapeCornerRadius = v) } })
                                 if (ui2D.activeTool == Tool2D.SHAPE_POLYGON || ui2D.activeTool == Tool2D.SHAPE_STAR) {
-                                    SliderRow(if (ui2D.activeTool == Tool2D.SHAPE_STAR) "Star Points" else "Polygon Sides", s.polygonSides.toFloat(), 3f..12f, "${s.polygonSides}") { v ->
-                                        viewModel.update2DToolSettings { it.copy(polygonSides = v.toInt()) }
-                                    }
+                                    StudioSliderRow(
+                                        label = if (ui2D.activeTool == Tool2D.SHAPE_STAR) "Star Points" else "Polygon Sides",
+                                        valueText = "${s.polygonSides}",
+                                        value = s.polygonSides.toFloat(),
+                                        valueRange = 3f..12f,
+                                        onValueChange = { v -> viewModel.update2DToolSettings { it.copy(polygonSides = v.toInt()) } }
+                                    )
                                 }
                                 if (ui2D.activeTool == Tool2D.SHAPE_STAR) {
-                                    SliderRow("Inner Radius", s.starInnerRatio, 0.15f..0.85f, "${(s.starInnerRatio * 100).toInt()}%") { v ->
+                                    StudioSliderRow("Inner Radius", "${(s.starInnerRatio * 100).toInt()}%", s.starInnerRatio, 0.15f..0.85f, { v ->
                                         viewModel.update2DToolSettings { it.copy(starInnerRatio = v) }
-                                    }
+                                    })
                                 }
                             }
                             Tool2D.TEXT_TOOL -> {
-                                SliderRow("Font Size", s.textSize, 12f..96f, "${s.textSize.toInt()} sp") { v -> viewModel.update2DToolSettings { it.copy(textSize = v) } }
-                                SliderRow("Line Spacing", s.textLineSpacing, 0.8f..2.2f, String.format(Locale.US, "%.1fx", s.textLineSpacing)) { v -> viewModel.update2DToolSettings { it.copy(textLineSpacing = v) } }
+                                StudioSliderRow("Font Size", "${s.textSize.toInt()} sp", s.textSize, 12f..96f, { v -> viewModel.update2DToolSettings { it.copy(textSize = v) } })
+                                StudioSliderRow("Line Spacing", String.format(Locale.US, "%.1fx", s.textLineSpacing), s.textLineSpacing, 0.8f..2.2f, { v -> viewModel.update2DToolSettings { it.copy(textLineSpacing = v) } })
                                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     FilterChip(selected = s.textBold, onClick = { viewModel.update2DToolSettings { it.copy(textBold = !it.textBold) } }, shape = CircleShape, label = { Text("Bold") })
                                     TextAlign2D.entries.forEach { al ->
@@ -516,12 +545,7 @@ fun Workspace2DScreen(
                                         }
                                     }
                                 }
-                                SliderRow("Stroke Width", s.strokeWidth, 1f..20f, "${s.strokeWidth.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } }
-                                Text(
-                                    if (ui2D.activeTool == Tool2D.NODE_SELECT) "Tap & drag any path node handle to reposition it." else "Tap canvas to append vector path nodes.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                StudioSliderRow("Stroke Width", "${s.strokeWidth.toInt()} px", s.strokeWidth, 1f..20f, { v -> viewModel.update2DToolSettings { it.copy(strokeWidth = v) } })
                             }
                             Tool2D.EYEDROPPER -> {
                                 val swatchArgb = ui2D.eyedropperSampledArgb ?: s.foregroundArgb
@@ -539,7 +563,6 @@ fun Workspace2DScreen(
                                         Text(hexLabel, style = StudioMonoTextStyle)
                                     }
                                 }
-                                Text("Tap or drag anywhere on the artboard to pick composite pixel color.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Tool2D.SOLID_FILL -> {
                                 val hexLabel = String.format(Locale.US, "#%06X", (s.foregroundArgb.toInt() and 0x00FFFFFF))
@@ -553,8 +576,7 @@ fun Workspace2DScreen(
                                     )
                                     Text("Fill: $hexLabel", style = StudioMonoTextStyle)
                                 }
-                                SliderRow("Fill Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
-                                Text("Tap any shape/path or empty region to apply solid fill.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                StudioSliderRow("Fill Opacity", "${(s.opacity * 100).toInt()}%", s.opacity, 0.05f..1f, { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } })
                             }
                             Tool2D.GRADIENT_FILL -> {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -562,8 +584,8 @@ fun Workspace2DScreen(
                                         FilterChip(selected = s.gradientType == gt, onClick = { viewModel.syncGradientSettingsToSelected2D { it.copy(gradientType = gt) } }, shape = CircleShape, label = { Text(gt.label) })
                                     }
                                 }
-                                SliderRow("Angle", s.gradientAngleDeg, 0f..360f, "${s.gradientAngleDeg.toInt()}°") { v -> viewModel.syncGradientSettingsToSelected2D { it.copy(gradientAngleDeg = v) } }
-                                SliderRow("Opacity", s.opacity, 0.05f..1f, "${(s.opacity * 100).toInt()}%") { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } }
+                                StudioSliderRow("Angle", "${s.gradientAngleDeg.toInt()}°", s.gradientAngleDeg, 0f..360f, { v -> viewModel.syncGradientSettingsToSelected2D { it.copy(gradientAngleDeg = v) } })
+                                StudioSliderRow("Opacity", "${(s.opacity * 100).toInt()}%", s.opacity, 0.05f..1f, { v -> viewModel.update2DToolSettings { it.copy(opacity = v) } })
                                 Text("Stops (tap to set to FG color)", style = MaterialTheme.typography.labelSmall)
                                 Row(
                                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -609,27 +631,26 @@ fun Workspace2DScreen(
                                         ) { Text("- Stop", style = MaterialTheme.typography.labelSmall) }
                                     }
                                 }
-                                Text("Drag across canvas or shape to set gradient direction.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Tool2D.CROP -> {
                                 val cw = doc.canvas2D.widthPx.toFloat().coerceAtLeast(16f)
                                 val ch = doc.canvas2D.heightPx.toFloat().coerceAtLeast(16f)
                                 val crop = ui2D.cropRect ?: Rect2D(0f, 0f, cw, ch)
                                 Text("Crop Region: ${crop.width.toInt()}×${crop.height.toInt()} px at (${crop.x.toInt()}, ${crop.y.toInt()})", style = MaterialTheme.typography.labelSmall)
-                                SliderRow("Inset X", crop.x, 0f..(cw - 16f).coerceAtLeast(1f), "${crop.x.toInt()} px") { nx ->
+                                StudioSliderRow("Inset X", "${crop.x.toInt()} px", crop.x, 0f..(cw - 16f).coerceAtLeast(1f), { nx ->
                                     val nw = crop.width.coerceAtMost(cw - nx).coerceAtLeast(16f)
                                     viewModel.set2DCropRect(crop.copy(x = nx, width = nw))
-                                }
-                                SliderRow("Inset Y", crop.y, 0f..(ch - 16f).coerceAtLeast(1f), "${crop.y.toInt()} px") { ny ->
+                                })
+                                StudioSliderRow("Inset Y", "${crop.y.toInt()} px", crop.y, 0f..(ch - 16f).coerceAtLeast(1f), { ny ->
                                     val nh = crop.height.coerceAtMost(ch - ny).coerceAtLeast(16f)
                                     viewModel.set2DCropRect(crop.copy(y = ny, height = nh))
-                                }
-                                SliderRow("Crop Width", crop.width, 16f..(cw - crop.x).coerceAtLeast(16f), "${crop.width.toInt()} px") { nw ->
+                                })
+                                StudioSliderRow("Crop Width", "${crop.width.toInt()} px", crop.width, 16f..(cw - crop.x).coerceAtLeast(16f), { nw ->
                                     viewModel.set2DCropRect(crop.copy(width = nw))
-                                }
-                                SliderRow("Crop Height", crop.height, 16f..(ch - crop.y).coerceAtLeast(16f), "${crop.height.toInt()} px") { nh ->
+                                })
+                                StudioSliderRow("Crop Height", "${crop.height.toInt()} px", crop.height, 16f..(ch - crop.y).coerceAtLeast(16f), { nh ->
                                     viewModel.set2DCropRect(crop.copy(height = nh))
-                                }
+                                })
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Button(
                                         onClick = { viewModel.apply2DCrop(crop) },
@@ -714,9 +735,9 @@ fun Workspace2DScreen(
                                 val selPath = selId?.let { id -> currentFrame?.layers?.asSequence()?.flatMap { it.paths.asSequence() }?.firstOrNull { it.id == id } }
                                 val curRotDeg = selShape?.rotationDeg ?: selText?.rotationDeg ?: selImage?.rotationDeg
                                 if (curRotDeg != null) {
-                                    SliderRow("Rotation", curRotDeg, 0f..360f, "${curRotDeg.toInt()}°") { deg ->
+                                    StudioSliderRow("Rotation", "${curRotDeg.toInt()}°", curRotDeg, 0f..360f, { deg ->
                                         viewModel.setSelected2DRotation(deg)
-                                    }
+                                    })
                                 }
                                 if (selShape != null || selText != null || selImage != null || selPath != null) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -759,12 +780,12 @@ fun Workspace2DScreen(
                             }
                             else -> {
                                 if (ui2D.activeTool == Tool2D.MAGIC_WAND) {
-                                    SliderRow("Tolerance", s.magicWandTolerance, 0f..128f, "${s.magicWandTolerance.toInt()}") { v ->
+                                    StudioSliderRow("Tolerance", "${s.magicWandTolerance.toInt()}", s.magicWandTolerance, 0f..128f, { v ->
                                         viewModel.update2DToolSettings { it.copy(magicWandTolerance = v) }
-                                    }
+                                    })
                                 }
-                                SliderRow("Feather", s.feather, 0f..40f, "${s.feather.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(feather = v) } }
-                                SliderRow("Expand / Contract", s.expandContract, -20f..20f, "${s.expandContract.toInt()} px") { v -> viewModel.update2DToolSettings { it.copy(expandContract = v) } }
+                                StudioSliderRow("Feather", "${s.feather.toInt()} px", s.feather, 0f..40f, { v -> viewModel.update2DToolSettings { it.copy(feather = v) } })
+                                StudioSliderRow("Expand / Contract", "${s.expandContract.toInt()} px", s.expandContract, -20f..20f, { v -> viewModel.update2DToolSettings { it.copy(expandContract = v) } })
                                 if (ui2D.selectionRect != null || ui2D.selectedElementIds.isNotEmpty()) {
                                     val count = ui2D.selectedElementIds.size
                                     Text("Active Selection ($count element(s))", style = MaterialTheme.typography.labelSmall)
@@ -781,9 +802,9 @@ fun Workspace2DScreen(
                     }
                     1 -> {
                         if (activeLayer != null) {
-                            SliderRow("Layer Opacity", activeLayer.opacity, 0f..1f, "${(activeLayer.opacity * 100).toInt()}%") { v ->
+                            StudioSliderRow("Layer Opacity", "${(activeLayer.opacity * 100).toInt()}%", activeLayer.opacity, 0f..1f, { v ->
                                 viewModel.updateLayerProps2D(activeLayer.id) { it.copy(opacity = v) }
-                            }
+                            })
                             FilterChip(
                                 selected = activeLayer.isClippingMask,
                                 onClick = { viewModel.updateLayerProps2D(activeLayer.id) { it.copy(isClippingMask = !it.isClippingMask) } },
@@ -924,6 +945,10 @@ fun Workspace2DScreen(
         onOpenSettings = onOpenSettings,
         onOpenHelp = onOpenHelp,
         onLeaveConfirmed = onLeaveConfirmed,
+        onDiscardAndLeave = {
+            viewModel.discardRecoverySnapshotForCurrentProject()
+            onLeaveConfirmed()
+        },
         workspaceOverlay = {
             if (ui2D.precisionController.enabled) {
                 FloatingPrecisionController(
@@ -2457,23 +2482,6 @@ private fun DrawScope.draw2DSingleLayer(
         }) {
             drawText(measured, topLeft = txPos)
         }
-    }
-}
-
-@Composable
-private fun SliderRow(
-    label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    valueLabel: String,
-    onValueChange: (Float) -> Unit
-) {
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.labelSmall)
-            Text(valueLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-        }
-        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onValueChange, valueRange = range)
     }
 }
 

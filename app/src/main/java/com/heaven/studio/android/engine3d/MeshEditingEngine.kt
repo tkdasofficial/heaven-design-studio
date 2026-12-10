@@ -140,14 +140,13 @@ object MeshEditingEngine {
 
         if (individual) {
             val newFaces = LinkedHashSet<Int>()
-            val removed = HashSet<Int>(validFaces)
-            val kept = ArrayList<IntArray>()
-            for (fi in out.faces.indices) {
-                if (fi !in removed) kept.add(out.faces[fi])
-            }
-            val origFaces = out.faces.toList()
+            val removed = BooleanArray(out.faces.size)
+            for (fi in validFaces) removed[fi] = true
+            val origFaces = ArrayList(out.faces)
             out.faces.clear()
-            out.faces.addAll(kept)
+            for (fi in origFaces.indices) {
+                if (!removed[fi]) out.faces.add(origFaces[fi])
+            }
 
             for (fi in validFaces) {
                 val poly = origFaces[fi]
@@ -276,13 +275,13 @@ object MeshEditingEngine {
         val newCapFaces = LinkedHashSet<Int>()
 
         if (individual || valid.size == 1) {
-            val origFaces = out.faces.toList()
-            val kept = ArrayList<IntArray>()
-            for (fi in origFaces.indices) {
-                if (fi !in valid) kept.add(origFaces[fi])
-            }
+            val origFaces = ArrayList(out.faces)
+            val removed = BooleanArray(origFaces.size)
+            for (fi in valid) removed[fi] = true
             out.faces.clear()
-            out.faces.addAll(kept)
+            for (fi in origFaces.indices) {
+                if (!removed[fi]) out.faces.add(origFaces[fi])
+            }
 
             for (fi in valid) {
                 val poly = origFaces[fi]
@@ -909,10 +908,17 @@ object MeshEditingEngine {
         return MeshTopologyEngine.cleanupMesh(out, weldThreshold = 0f)
     }
 
+    private inline fun packedGridKey(gx: Int, gy: Int, gz: Int): Long {
+        return (gx.toLong() and 0x1FFFFFL) or
+            ((gy.toLong() and 0x1FFFFFL) shl 21) or
+            ((gz.toLong() and 0x1FFFFFL) shl 42)
+    }
+
     fun weldByDistance(mesh: EditableMesh, threshold: Float = 0.008f, targetVerts: Set<Int>? = null): Pair<EditableMesh, Int> {
         val out = mesh.copy()
         val cell = threshold.coerceAtLeast(1e-5f)
-        val grid = HashMap<Triple<Int, Int, Int>, MutableList<Int>>()
+        val cellSq = cell * cell
+        val grid = HashMap<Long, MutableList<Int>>(out.vertices.size.coerceAtLeast(16))
         val remap = IntArray(out.vertices.size) { it }
         var mergedCount = 0
 
@@ -924,9 +930,13 @@ object MeshEditingEngine {
             val gz = floor(p.z / cell).toInt()
             var matchIdx = -1
             loop@ for (dx in -1..1) for (dy in -1..1) for (dz in -1..1) {
-                val bucket = grid[Triple(gx + dx, gy + dy, gz + dz)] ?: continue
+                val bucket = grid[packedGridKey(gx + dx, gy + dy, gz + dz)] ?: continue
                 for (cand in bucket) {
-                    if ((out.vertices[cand] - p).length() <= cell) {
+                    val cp = out.vertices[cand]
+                    val ex = cp.x - p.x
+                    val ey = cp.y - p.y
+                    val ez = cp.z - p.z
+                    if (ex * ex + ey * ey + ez * ez <= cellSq) {
                         matchIdx = cand
                         break@loop
                     }
@@ -936,7 +946,7 @@ object MeshEditingEngine {
                 remap[i] = matchIdx
                 mergedCount++
             } else {
-                grid.getOrPut(Triple(gx, gy, gz)) { ArrayList(2) }.add(i)
+                grid.getOrPut(packedGridKey(gx, gy, gz)) { ArrayList(2) }.add(i)
             }
         }
 
@@ -956,6 +966,75 @@ object MeshEditingEngine {
         return clean to mergedCount
     }
 
+    fun addVertex(mesh: EditableMesh, position: Vec3): Pair<EditableMesh, Int> {
+        val out = mesh.copy()
+        val idx = out.addVertex(
+            p = position,
+            uv = if (out.uvs.isNotEmpty()) 0.5f to 0.5f else null,
+            color = if (out.vertexColors.isNotEmpty()) Vec3(0.75f, 0.75f, 0.78f) else null
+        )
+        return out to idx
+    }
+
+    fun addEdgeOrFace(mesh: EditableMesh, vertIndices: Set<Int>): Triple<EditableMesh, MeshSelectionSet, String> {
+        val valid = vertIndices.filter { it in mesh.vertices.indices }
+        val out = mesh.copy()
+        return when {
+            valid.size >= 3 -> {
+                val center = valid.fold(Vec3(0f, 0f, 0f)) { acc, v -> acc + out.vertices[v] } * (1f / valid.size)
+                var avgN = Vec3(0f, 0f, 0f)
+                for (v in valid) avgN += out.normals.getOrElse(v) { Vec3(0f, 1f, 0f) }
+                if (avgN.length() < 1e-4f) {
+                    val p0 = out.vertices[valid[0]]
+                    val p1 = out.vertices[valid[1]]
+                    val p2 = out.vertices[valid[2]]
+                    avgN = (p1 - p0).cross(p2 - p0)
+                }
+                val sorted = sortPolygonPointsAroundNormal(
+                    valid,
+                    out.vertices,
+                    center,
+                    if (avgN.length() > 1e-4f) avgN.normalized() else Vec3(0f, 1f, 0f)
+                )
+                val newPoly = sorted.toIntArray()
+                val newIdx = out.faces.size
+                out.faces.add(newPoly)
+                for (k in newPoly.indices) {
+                    out.looseEdges.remove(EditableMesh.edgeKey(newPoly[k], newPoly[(k + 1) % newPoly.size]))
+                }
+                out.recomputeNormals()
+                Triple(out, MeshSelectionSet(faces = setOf(newIdx)), "Created face (${newPoly.size}v)")
+            }
+            valid.size == 2 -> {
+                val a = valid[0]
+                val b = valid[1]
+                val splitMesh = MeshTopologyEngine.connectVertices(out, a, b)
+                val ek = EditableMesh.edgeKey(a, b)
+                if (splitMesh.faces.size > out.faces.size) {
+                    Triple(splitMesh, MeshSelectionSet(edges = setOf(ek)), "Split face with edge")
+                } else {
+                    out.looseEdges.add(ek)
+                    Triple(out, MeshSelectionSet(edges = setOf(ek)), "Added edge")
+                }
+            }
+            valid.size == 1 -> {
+                val a = valid[0]
+                val n = out.normals.getOrElse(a) { Vec3(0f, 1f, 0f) }
+                val step = if (n.length() > 1e-4f) n.normalized() * 0.45f else Vec3(0.45f, 0f, 0f)
+                val b = out.addVertex(out.vertices[a] + step)
+                val ek = EditableMesh.edgeKey(a, b)
+                out.looseEdges.add(ek)
+                Triple(out, MeshSelectionSet(vertices = setOf(b), edges = setOf(ek)), "Added connected vertex")
+            }
+            else -> {
+                val basePos = if (out.vertices.isEmpty()) Vec3(0f, 0f, 0f)
+                else out.centerOfBounds() + Vec3(0.45f + out.vertices.size * 0.05f, 0f, 0f)
+                val vIdx = out.addVertex(basePos)
+                Triple(out, MeshSelectionSet(vertices = setOf(vIdx)), "Added vertex #$vIdx")
+            }
+        }
+    }
+
     fun deleteSelected(mesh: EditableMesh, selection: MeshSelectionSet, mode: EditSelectionMode): EditableMesh {
         val out = mesh.copy()
         when (mode) {
@@ -967,6 +1046,7 @@ object MeshEditingEngine {
             }
             EditSelectionMode.EDGE -> {
                 val delE = selection.resolvedEdges(out, EditSelectionMode.EDGE)
+                out.looseEdges.removeAll(delE)
                 val kept = out.faces.filter { poly ->
                     poly.indices.none { k -> EditableMesh.edgeKey(poly[k], poly[(k + 1) % poly.size]) in delE }
                 }
@@ -975,12 +1055,110 @@ object MeshEditingEngine {
             }
             EditSelectionMode.VERTEX -> {
                 val delV = selection.resolvedVertices(out, EditSelectionMode.VERTEX)
+                if (delV.isEmpty()) return out
+                out.looseEdges.removeAll { ek ->
+                    EditableMesh.edgeA(ek) in delV || EditableMesh.edgeB(ek) in delV
+                }
+                val hadFaces = out.faces.isNotEmpty()
                 val kept = out.faces.filter { poly -> poly.none { it in delV } }
                 out.faces.clear()
                 out.faces.addAll(kept)
+                if (!hadFaces || out.looseEdges.isNotEmpty()) {
+                    // Compact ONLY deleted vertices (preserving un-deleted loose vertices & loose edges)
+                    return compactVertices(out, delV)
+                }
             }
         }
-        return MeshTopologyEngine.cleanupMesh(out, weldThreshold = 0f)
+        return if (out.looseEdges.isEmpty()) {
+            MeshTopologyEngine.cleanupMesh(out, weldThreshold = 0f)
+        } else {
+            val used = BooleanArray(out.vertices.size)
+            for (poly in out.faces) for (v in poly) if (v in used.indices) used[v] = true
+            for (ek in out.looseEdges) {
+                val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
+                if (a in used.indices) used[a] = true
+                if (b in used.indices) used[b] = true
+            }
+            val dropSet = used.indices.filter { !used[it] }.toSet()
+            compactVertices(out, dropSet)
+        }
+    }
+
+    private fun compactVertices(src: EditableMesh, dropVerts: Set<Int>): EditableMesh {
+        val oldToNew = IntArray(src.vertices.size) { -1 }
+        val clean = EditableMesh(doubleSided = src.doubleSided, sourceSummary = src.sourceSummary)
+        for (i in src.vertices.indices) {
+            if (i !in dropVerts) {
+                oldToNew[i] = clean.addVertex(
+                    src.vertices[i],
+                    uv = src.uvs.getOrNull(i),
+                    color = src.vertexColors.getOrNull(i),
+                    mask = src.sculptMasks.getOrElse(i) { 0f },
+                    crease = src.vertexCreases.getOrElse(i) { 0f }
+                )
+            }
+        }
+        for (poly in src.faces) {
+            if (poly.size >= 3 && poly.all { it in oldToNew.indices && oldToNew[it] >= 0 }) {
+                val np = IntArray(poly.size) { oldToNew[poly[it]] }
+                if (np.distinct().size >= 3) clean.faces.add(np)
+            }
+        }
+        for (ek in src.looseEdges) {
+            val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
+            if (a in oldToNew.indices && b in oldToNew.indices && oldToNew[a] >= 0 && oldToNew[b] >= 0 && a != b) {
+                clean.looseEdges.add(EditableMesh.edgeKey(oldToNew[a], oldToNew[b]))
+            }
+        }
+        for ((ek, cw) in src.edgeCreases) {
+            val a = EditableMesh.edgeA(ek); val b = EditableMesh.edgeB(ek)
+            if (a in oldToNew.indices && b in oldToNew.indices && oldToNew[a] >= 0 && oldToNew[b] >= 0) {
+                clean.edgeCreases[EditableMesh.edgeKey(oldToNew[a], oldToNew[b])] = cw
+            }
+        }
+        clean.recomputeNormals()
+        return clean
+    }
+
+    fun splitSelection(mesh: EditableMesh, selection: MeshSelectionSet, mode: EditSelectionMode): Pair<EditableMesh, Set<Int>> {
+        val out = mesh.copy()
+        val splitFaces = selection.resolvedFaces(out, mode).let { rf ->
+            if (rf.isNotEmpty()) rf
+            else {
+                val verts = selection.resolvedVertices(out, mode)
+                out.faces.indices.filter { fi -> out.faces[fi].any { it in verts } }.toSet()
+            }
+        }
+        if (splitFaces.isEmpty() || splitFaces.size == out.faces.size) return out to splitFaces
+
+        // Duplicate any vertex shared between splitFaces and unselected faces so splitFaces form an independent island inside the same mesh
+        val unselectedVerts = HashSet<Int>()
+        for (fi in out.faces.indices) {
+            if (fi !in splitFaces) {
+                for (v in out.faces[fi]) unselectedVerts.add(v)
+            }
+        }
+        val dupMap = HashMap<Int, Int>()
+        for (fi in splitFaces) {
+            val poly = out.faces[fi]
+            val remapped = IntArray(poly.size) { k ->
+                val v = poly[k]
+                if (v in unselectedVerts) {
+                    dupMap.getOrPut(v) {
+                        out.addVertex(
+                            out.vertices[v],
+                            uv = out.uvs.getOrNull(v),
+                            color = out.vertexColors.getOrNull(v),
+                            mask = out.sculptMasks.getOrElse(v) { 0f },
+                            crease = out.vertexCreases.getOrElse(v) { 0f }
+                        )
+                    }
+                } else v
+            }
+            out.faces[fi] = remapped
+        }
+        out.recomputeNormals()
+        return out to splitFaces
     }
 
     fun separateBySelection(mesh: EditableMesh, selection: MeshSelectionSet, mode: EditSelectionMode): Pair<EditableMesh, EditableMesh> {
@@ -1136,6 +1314,59 @@ object MeshEditingEngine {
         val targets = targetVerts?.filter { it in out.vertices.indices } ?: out.vertices.indices.toList()
         for (v in targets) {
             out.vertices[v] = out.vertices[v] + out.normals[v] * distance
+        }
+        out.recomputeNormals()
+        return out
+    }
+
+    fun pushPull(mesh: EditableMesh, targetVerts: Set<Int>?, distance: Float): EditableMesh {
+        val out = mesh.copy()
+        if (out.normals.size != out.vertices.size) out.recomputeNormals()
+        val targets = targetVerts?.filter { it in out.vertices.indices }.orEmpty()
+            .ifEmpty { out.vertices.indices.toList() }
+        if (targets.isEmpty()) return out
+        var cx = 0f; var cy = 0f; var cz = 0f
+        for (v in targets) {
+            val p = out.vertices[v]
+            cx += p.x; cy += p.y; cz += p.z
+        }
+        val centroid = Vec3(cx / targets.size, cy / targets.size, cz / targets.size)
+        for (v in targets) {
+            val p = out.vertices[v]
+            val radial = p - centroid
+            val dir = if (radial.length() > 1e-5f) radial.normalized() else out.normals[v]
+            out.vertices[v] = p + dir * distance
+        }
+        out.recomputeNormals()
+        return out
+    }
+
+    fun randomizeVertices(
+        mesh: EditableMesh,
+        targetVerts: Set<Int>?,
+        amount: Float,
+        seed: Int = 1337
+    ): EditableMesh {
+        val out = mesh.copy()
+        if (out.normals.size != out.vertices.size) out.recomputeNormals()
+        val targets = targetVerts?.filter { it in out.vertices.indices }.orEmpty()
+            .ifEmpty { out.vertices.indices.toList() }
+        val scale = amount * 0.25f
+        for (v in targets) {
+            val p = out.vertices[v]
+            val maskFactor = (1f - out.sculptMasks.getOrElse(v) { 0f }).coerceIn(0f, 1f)
+            val s = scale * maskFactor
+            if (abs(s) < 1e-6f) continue
+            // Deterministic spatial/index hash in [-1, 1]
+            fun hash01(salt: Int): Float {
+                var h = (v * 73856093) xor (seed * 19349663) xor (salt * 83492791)
+                h = (h xor (h ushr 13)) * 1274126177
+                h = h xor (h ushr 16)
+                return ((h and 0x7FFFFFFF) % 10000) / 5000f - 1f
+            }
+            val n = out.normals.getOrElse(v) { Vec3(0f, 1f, 0f) }
+            val jitter = n * (hash01(1) * s) + Vec3(hash01(2) * s * 0.35f, hash01(3) * s * 0.35f, hash01(4) * s * 0.35f)
+            out.vertices[v] = p + jitter
         }
         out.recomputeNormals()
         return out

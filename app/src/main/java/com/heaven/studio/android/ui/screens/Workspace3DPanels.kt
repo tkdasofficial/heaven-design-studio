@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +21,9 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +55,7 @@ import com.heaven.studio.android.ui.components.CapabilityBadge
 import com.heaven.studio.android.ui.components.StudioActionButton
 import com.heaven.studio.android.ui.components.StudioCategoryRow
 import com.heaven.studio.android.ui.components.StudioCollapsibleGroup
+import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioPanelHeader
 import com.heaven.studio.android.ui.components.StudioSectionLabel
@@ -80,7 +84,9 @@ internal fun LeftPanelContainer3D(
     primarySelected: SceneObject3D?,
     reducedMotion: Boolean,
     viewModel: WorkspaceViewModel,
-    onRequestDeleteConfirm: () -> Unit
+    leftScrollStates: Map<LeftPanelPage3D, ScrollState> = emptyMap(),
+    hierarchyListState: LazyListState = rememberLazyListState(),
+    animTabScrollStates: Map<AnimWorkspaceSubTab, ScrollState> = emptyMap()
 ) {
     val sc = LocalStudioColors.current
     val page = ui3D.currentLeftPage
@@ -119,37 +125,37 @@ internal fun LeftPanelContainer3D(
                     },
                     label = "leftPanelNav"
                 ) { targetPage ->
+                    val pageScroll = leftScrollStates[targetPage] ?: rememberScrollState()
                     when (targetPage) {
-                        LeftPanelPage3D.MAIN_MENU -> LeftMainMenu3D(scene, primarySelected, viewModel)
-                        LeftPanelPage3D.OBJECT_CREATION -> LeftObjectCreationPage3D(viewModel)
-                        LeftPanelPage3D.PRIMITIVE_SHAPES -> LeftPrimitiveShapesPage3D(viewModel)
-                        LeftPanelPage3D.PRIMITIVE_SETTINGS -> LeftPrimitiveSettingsPage3D(ui3D.pendingPrimitive, viewModel)
-                        LeftPanelPage3D.PROCEDURAL_CREATE -> LeftProceduralCreatePage3D(primarySelected, viewModel)
-                        LeftPanelPage3D.CURVE_SPLINE -> LeftCurveSplinePage3D(primarySelected, viewModel)
-                        LeftPanelPage3D.CHARACTER_STUDIO -> LeftCharacterStudioPage3D(viewModel)
-                        LeftPanelPage3D.VEHICLE_STUDIO -> LeftVehicleStudioPage3D(viewModel)
-                        LeftPanelPage3D.ENVIRONMENT_STUDIO -> LeftEnvironmentStudioPage3D(viewModel)
-                        LeftPanelPage3D.SCENE_HIERARCHY -> LeftSceneHierarchyPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.OBJECT_SELECTION -> LeftObjectSelectionPage3D(scene, selectedObjects, viewModel)
-                        LeftPanelPage3D.EDIT_MODE -> LeftEditModePage3D(ui3D, scene, primarySelected, viewModel)
-                        LeftPanelPage3D.MESH_EDITING -> LeftMeshEditingPage3D(ui3D, primarySelected, viewModel)
-                        LeftPanelPage3D.BOOLEAN_HARD_SURFACE -> LeftBooleanHardSurfacePage3D(ui3D, scene, primarySelected, viewModel)
-                        LeftPanelPage3D.SCULPTING -> LeftSculptingPage3D(ui3D, primarySelected, viewModel)
-                        LeftPanelPage3D.MODIFIERS -> LeftModifiersPage3D(primarySelected, viewModel)
-                        LeftPanelPage3D.RETOPOLOGY_CLEANUP -> LeftRetopologyCleanupPage3D(primarySelected, viewModel)
-                        LeftPanelPage3D.SKELETON_STUDIO -> LeftSkeletonStudioPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.RIGGING_STUDIO -> LeftRiggingStudioPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.IK_CONSTRAINTS_STUDIO -> LeftIkConstraintsStudioPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.RIG_VALIDATION_POSE -> LeftRigValidationPosePage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.UV_UNWRAP_STUDIO -> LeftUvUnwrapStudioPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.UV_SEAMS_ISLANDS -> LeftUvSeamsIslandsPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.UV_PACK_DENSITY -> LeftUvPackDensityPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.UV_VALIDATION_PREP -> LeftUvValidationPrepPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.MATERIAL_STUDIO -> LeftMaterialStudioPage3D(ui3D, scene, primarySelected, viewModel)
-                        LeftPanelPage3D.TEXTURE_PAINT_STUDIO -> LeftTexturePaintStudioPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.TEXTURE_BAKE_STUDIO -> LeftTextureBakeStudioPage3D(ui3D, scene, viewModel)
-                        LeftPanelPage3D.ANIMATION_STUDIO -> LeftAnimationStudioPage3D(ui3D, scene, primarySelected, viewModel)
-                        LeftPanelPage3D.OBJECT_ORGANIZATION -> LeftOrganizationPage3D(ui3D, selectedObjects, viewModel, onRequestDeleteConfirm)
+                        LeftPanelPage3D.MAIN_MENU -> LeftMainMenu3D(scene, primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.OBJECT_CREATION -> LeftObjectCreationPage3D(viewModel, pageScroll)
+                        LeftPanelPage3D.PRIMITIVE_SHAPES -> LeftPrimitiveShapesPage3D(viewModel, pageScroll)
+                        LeftPanelPage3D.PRIMITIVE_SETTINGS -> LeftPrimitiveSettingsPage3D(ui3D.pendingPrimitive, viewModel, pageScroll)
+                        LeftPanelPage3D.PROCEDURAL_CREATE -> LeftProceduralCreatePage3D(primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.CURVE_SPLINE -> LeftCurveSplinePage3D(primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.CHARACTER_STUDIO -> LeftCharacterStudioPage3D(viewModel, pageScroll)
+                        LeftPanelPage3D.VEHICLE_STUDIO -> LeftVehicleStudioPage3D(viewModel, pageScroll)
+                        LeftPanelPage3D.ENVIRONMENT_STUDIO -> LeftEnvironmentStudioPage3D(viewModel, pageScroll)
+                        LeftPanelPage3D.SCENE_HIERARCHY -> LeftSceneHierarchyPage3D(ui3D, scene, viewModel, hierarchyListState)
+                        LeftPanelPage3D.OBJECT_SELECTION -> LeftObjectSelectionPage3D(scene, selectedObjects, viewModel, pageScroll)
+                        LeftPanelPage3D.EDIT_MODE -> LeftEditModePage3D(ui3D, scene, primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.MESH_EDITING -> LeftMeshEditingPage3D(ui3D, primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.BOOLEAN_HARD_SURFACE -> LeftBooleanHardSurfacePage3D(ui3D, scene, primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.SCULPTING -> LeftSculptingPage3D(ui3D, primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.MODIFIERS -> LeftModifiersPage3D(primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.RETOPOLOGY_CLEANUP -> LeftRetopologyCleanupPage3D(primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.SKELETON_STUDIO -> LeftSkeletonStudioPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.RIGGING_STUDIO -> LeftRiggingStudioPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.IK_CONSTRAINTS_STUDIO -> LeftIkConstraintsStudioPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.RIG_VALIDATION_POSE -> LeftRigValidationPosePage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.UV_UNWRAP_STUDIO -> LeftUvUnwrapStudioPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.UV_SEAMS_ISLANDS -> LeftUvSeamsIslandsPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.UV_PACK_DENSITY -> LeftUvPackDensityPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.UV_VALIDATION_PREP -> LeftUvValidationPrepPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.MATERIAL_STUDIO -> LeftMaterialStudioPage3D(ui3D, scene, primarySelected, viewModel, pageScroll)
+                        LeftPanelPage3D.TEXTURE_PAINT_STUDIO -> LeftTexturePaintStudioPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.TEXTURE_BAKE_STUDIO -> LeftTextureBakeStudioPage3D(ui3D, scene, viewModel, pageScroll)
+                        LeftPanelPage3D.ANIMATION_STUDIO -> LeftAnimationStudioPage3D(ui3D, scene, primarySelected, viewModel, pageScroll, animTabScrollStates)
                     }
                 }
             }
@@ -162,12 +168,13 @@ internal fun LeftPanelContainer3D(
 private fun LeftMainMenu3D(
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val isMesh = primarySelected?.kind == ObjectKind3D.MESH
     val boneTotal = scene.objects.firstOrNull { it.kind == ObjectKind3D.ARMATURE }?.armatureData?.bones?.size
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         PanelCategoryRow3D(
@@ -382,10 +389,13 @@ private fun LeftMainMenu3D(
 }
 
 @Composable
-private fun LeftObjectCreationPage3D(viewModel: WorkspaceViewModel) {
+private fun LeftObjectCreationPage3D(
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
+) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         PanelCategoryRow3D(
@@ -449,9 +459,12 @@ private fun LeftObjectCreationPage3D(viewModel: WorkspaceViewModel) {
 }
 
 @Composable
-private fun LeftPrimitiveShapesPage3D(viewModel: WorkspaceViewModel) {
+private fun LeftPrimitiveShapesPage3D(
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
+) {
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         PrimitiveType.entries.forEach { prim ->
@@ -468,7 +481,8 @@ private fun LeftPrimitiveShapesPage3D(viewModel: WorkspaceViewModel) {
 @Composable
 private fun LeftPrimitiveSettingsPage3D(
     primitive: PrimitiveType,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var paramA by remember(primitive) { mutableStateOf(primitive.defaultParamA) }
@@ -484,19 +498,10 @@ private fun LeftPrimitiveSettingsPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            modifier = Modifier.weight(1f).verticalScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Surface(
-                color = sc.cardBg,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, sc.hairlineBorder)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(primitive.label, style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
-                    Text(primitive.description, style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
-                }
-            }
+            Text(primitive.label, style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
 
             Text("${primitive.paramALabel}: ${String.format(Locale.US, "%.2f m", paramA)}", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
             Slider(
@@ -572,7 +577,8 @@ private fun LeftPrimitiveSettingsPage3D(
 private fun LeftSceneHierarchyPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val sc = LocalStudioColors.current
     if (scene.objects.isEmpty()) {
@@ -588,69 +594,115 @@ private fun LeftSceneHierarchyPage3D(
         }
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(scene.objects, key = { it.id }) { obj ->
-            val isSel = obj.id in ui3D.selectedObjectIds
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { viewModel.selectObject3D(obj.id, multiSelect = false) }
-                    .testTag("outliner_obj_${obj.id}"),
-                color = if (isSel) sc.buttonHoverFill else sc.buttonIdleFill,
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) sc.textPrimary else sc.buttonIdleBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+    var hierarchyMultiSelect by remember { mutableStateOf(false) }
+    val primaryId = ui3D.primarySelectedObjectId ?: ui3D.selectedObjectIds.firstOrNull()
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${scene.objects.size} Object(s) · ${ui3D.selectedObjectIds.size} Selected",
+                style = MaterialTheme.typography.labelSmall,
+                color = sc.textSecondary
+            )
+            StudioSegmentedTab(
+                label = "Multi",
+                selected = hierarchyMultiSelect,
+                onClick = { hierarchyMultiSelect = !hierarchyMultiSelect },
+                modifier = Modifier.testTag("hierarchy_multiselect_toggle")
+            )
+        }
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(scene.objects, key = { it.id }) { obj ->
+                val isSel = obj.id in ui3D.selectedObjectIds
+                val isPrimary = isSel && obj.id == primaryId
+                val rowBorderColor = when {
+                    isPrimary -> sc.selectionPrimary
+                    isSel -> sc.selectionSecondary
+                    else -> sc.buttonIdleBorder
+                }
+                val rowBgColor = when {
+                    isPrimary -> sc.buttonHoverFill
+                    isSel -> sc.buttonHoverFill.copy(alpha = 0.72f)
+                    else -> sc.buttonIdleFill
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.selectObject3D(obj.id, multiSelect = hierarchyMultiSelect) }
+                        .testTag("outliner_obj_${obj.id}"),
+                    color = rowBgColor,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(if (isPrimary) 1.75.dp else if (isSel) 1.5.dp else 1.dp, rowBorderColor)
                 ) {
-                    Icon(
-                        imageVector = when (obj.kind) {
-                            ObjectKind3D.LIGHT -> Icons.Outlined.LightMode
-                            ObjectKind3D.CAMERA -> Icons.Outlined.Videocam
-                            ObjectKind3D.EMPTY -> Icons.Outlined.FolderOpen
-                            ObjectKind3D.CURVE -> Icons.Outlined.Timeline
-                            ObjectKind3D.MESH -> Icons.Outlined.ViewInAr
-                            ObjectKind3D.ARMATURE -> Icons.Outlined.AccessibilityNew
-                        },
-                        contentDescription = obj.kind.label,
-                        tint = if (isSel) sc.textPrimary else sc.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            obj.name,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = sc.textPrimary,
-                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val parentTag = if (obj.parentId != null) " · Child" else ""
-                        Text("${obj.kind.label}$parentTag", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
-                    }
-                    IconButton(
-                        onClick = { viewModel.updateObjectById3D(obj.id, "Toggled visibility") { it.copy(isVisible = !it.isVisible) } },
-                        modifier = Modifier.size(30.dp).clip(CircleShape)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            if (obj.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                            "Toggle Visibility",
-                            tint = if (obj.isVisible) sc.textPrimary else sc.textDisabled,
+                            imageVector = when (obj.kind) {
+                                ObjectKind3D.LIGHT -> Icons.Outlined.LightMode
+                                ObjectKind3D.CAMERA -> Icons.Outlined.Videocam
+                                ObjectKind3D.EMPTY -> Icons.Outlined.FolderOpen
+                                ObjectKind3D.CURVE -> Icons.Outlined.Timeline
+                                ObjectKind3D.MESH -> Icons.Outlined.ViewInAr
+                                ObjectKind3D.ARMATURE -> Icons.Outlined.AccessibilityNew
+                            },
+                            contentDescription = obj.kind.label,
+                            tint = when {
+                                isPrimary -> sc.selectionPrimary
+                                isSel -> sc.selectionSecondary
+                                else -> sc.textSecondary
+                            },
                             modifier = Modifier.size(16.dp)
                         )
-                    }
-                    IconButton(
-                        onClick = { viewModel.updateObjectById3D(obj.id, "Toggled lock") { it.copy(isLocked = !it.isLocked) } },
-                        modifier = Modifier.size(30.dp).clip(CircleShape)
-                    ) {
-                        Icon(
-                            if (obj.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                            "Toggle Lock",
-                            tint = if (obj.isLocked) sc.textPrimary else sc.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (isSel) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isPrimary) sc.selectionPrimary else sc.selectionSecondary)
+                                    )
+                                }
+                                Text(
+                                    obj.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = sc.textPrimary,
+                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            val parentTag = if (obj.parentId != null) " · Child" else ""
+                            Text("${obj.kind.label}$parentTag", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
+                        }
+                        IconButton(
+                            onClick = { viewModel.updateObjectById3D(obj.id, "Toggled visibility") { it.copy(isVisible = !it.isVisible) } },
+                            modifier = Modifier.size(30.dp).clip(CircleShape)
+                        ) {
+                            Icon(
+                                if (obj.isVisible) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                                "Toggle Visibility",
+                                tint = if (obj.isVisible) sc.textPrimary else sc.textDisabled,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.updateObjectById3D(obj.id, "Toggled lock") { it.copy(isLocked = !it.isLocked) } },
+                            modifier = Modifier.size(30.dp).clip(CircleShape)
+                        ) {
+                            Icon(
+                                if (obj.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                                "Toggle Lock",
+                                tint = if (obj.isLocked) sc.textPrimary else sc.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -662,11 +714,12 @@ private fun LeftSceneHierarchyPage3D(
 private fun LeftObjectSelectionPage3D(
     scene: Workspace3DDocument,
     selectedObjects: List<SceneObject3D>,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
@@ -690,11 +743,12 @@ private fun LeftEditModePage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     selected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -786,11 +840,12 @@ private fun LeftEditModePage3D(
 private fun LeftMeshEditingPage3D(
     ui3D: Workspace3DUiState,
     selected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         val isMesh = selected != null && selected.kind == ObjectKind3D.MESH
@@ -844,17 +899,15 @@ private fun LeftMeshEditingPage3D(
 private fun LeftSculptingPage3D(
     ui3D: Workspace3DUiState,
     selected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Sculpt Brushes (${SculptBrushType.entries.size})", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
-            CapabilityBadge("Live", tone = BadgeTone.SUCCESS)
-        }
+        Text("Sculpt Brushes (${SculptBrushType.entries.size})", style = MaterialTheme.typography.labelMedium, color = sc.textPrimary)
         val isMesh = selected != null && selected.kind == ObjectKind3D.MESH
         if (isMesh || ui3D.mode == Mode3D.SCULPT) {
             StudioOnOffToggle(
@@ -951,11 +1004,12 @@ private fun LeftSculptingPage3D(
 @Composable
 private fun LeftModifiersPage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected == null || primarySelected.kind != ObjectKind3D.MESH) {
@@ -981,59 +1035,110 @@ private fun LeftModifiersPage3D(
     }
 }
 
+// =========================================================================
+// INDEPENDENT ORGANIZE PANEL — Object & Scene Organization Only
+// =========================================================================
+
 @Composable
-private fun LeftOrganizationPage3D(
+internal fun OrganizePanelContainer3D(
+    width: Dp,
+    maxHeight: Dp,
     ui3D: Workspace3DUiState,
     selectedObjects: List<SceneObject3D>,
     viewModel: WorkspaceViewModel,
-    onRequestDeleteConfirm: () -> Unit
+    onClose: () -> Unit,
+    onRequestDeleteConfirm: () -> Unit,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    Surface(
+        modifier = Modifier
+            .width(width)
+            .heightIn(max = maxHeight)
+            .clipToBounds()
+            .testTag("organize_panel_container"),
+        color = sc.panelBg,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, sc.hairlineBorder),
+        shadowElevation = 12.dp
     ) {
-        val isIsolated = ui3D.isolatedObjectIds.isNotEmpty()
-        StudioOnOffToggle(
-            label = "Isolate Selected",
-            checked = isIsolated,
-            onCheckedChange = { on ->
-                if (on != isIsolated) viewModel.toggleIsolateSelected3D()
-            },
-            enabled = isIsolated || selectedObjects.isNotEmpty(),
-            testTag = "isolate_selected_toggle"
-        )
-        if (selectedObjects.isEmpty()) {
-            Text("Select one or more objects to organize.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
-            return
-        }
-        PanelActionButton3D("Duplicate Selected", Icons.Outlined.ContentCopy, { viewModel.duplicateSelected3D() }, Modifier.fillMaxWidth())
-        PanelActionButton3D("Align to Origin", Icons.Outlined.MyLocation, { viewModel.alignSelectedToOrigin3D() }, Modifier.fillMaxWidth())
-        PanelActionButton3D("Origin to Geometry", Icons.Outlined.CenterFocusWeak, { viewModel.setOriginToGeometry3D() }, Modifier.fillMaxWidth())
-        PanelActionButton3D("Separate Loose Parts", Icons.Outlined.CallSplit, { viewModel.separateLooseParts3D() }, Modifier.fillMaxWidth())
-
-        if (selectedObjects.size > 1) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .background(sc.panelElevated)
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Organize",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = sc.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                StudioIconButton(
+                    icon = Icons.Outlined.Close,
+                    label = "Close Organize",
+                    testTag = "organize_panel_close",
+                    shape = CircleShape,
+                    compact = true,
+                    onClick = onClose
+                )
+            }
             HorizontalDivider(color = sc.hairlineBorder)
-            StudioSectionLabel("Multi-Object Hierarchy & Join")
-            PanelActionButton3D("Group (${selectedObjects.size})", Icons.Outlined.FolderOpen, { viewModel.groupSelected3D() }, Modifier.fillMaxWidth())
-            PanelActionButton3D("Parent to Active", Icons.Outlined.AccountTree, { viewModel.parentSelectedToActive3D() }, Modifier.fillMaxWidth())
-            PanelActionButton3D("Join (Preserve Parts)", Icons.Outlined.MergeType, { viewModel.joinSelected3D(preserveCompound = true) }, Modifier.fillMaxWidth())
-            PanelActionButton3D("Merge Meshes", Icons.Outlined.Layers, { viewModel.joinSelected3D(preserveCompound = false) }, Modifier.fillMaxWidth())
-        }
-        PanelActionButton3D("Ungroup / Unjoin Compound", Icons.Outlined.FolderOff, { viewModel.ungroupSelected3D() }, Modifier.fillMaxWidth())
-        PanelActionButton3D("Clear Parent", Icons.Outlined.LinkOff, { viewModel.unparentSelected3D() }, Modifier.fillMaxWidth())
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val isIsolated = ui3D.isolatedObjectIds.isNotEmpty()
+                StudioOnOffToggle(
+                    label = "Isolate Selected",
+                    checked = isIsolated,
+                    onCheckedChange = { on ->
+                        if (on != isIsolated) viewModel.toggleIsolateSelected3D()
+                    },
+                    enabled = isIsolated || selectedObjects.isNotEmpty(),
+                    testTag = "isolate_selected_toggle"
+                )
+                if (selectedObjects.isEmpty()) {
+                    Text("Select one or more objects", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
+                } else {
+                    PanelActionButton3D("Duplicate Selected", Icons.Outlined.ContentCopy, { viewModel.duplicateSelected3D() }, Modifier.fillMaxWidth())
+                    PanelActionButton3D("Align to Origin", Icons.Outlined.MyLocation, { viewModel.alignSelectedToOrigin3D() }, Modifier.fillMaxWidth())
+                    PanelActionButton3D("Origin to Geometry", Icons.Outlined.CenterFocusWeak, { viewModel.setOriginToGeometry3D() }, Modifier.fillMaxWidth())
+                    PanelActionButton3D("Separate Loose Parts", Icons.Outlined.CallSplit, { viewModel.separateLooseParts3D() }, Modifier.fillMaxWidth())
 
-        HorizontalDivider(color = sc.hairlineBorder)
-        OutlinedButton(
-            onClick = onRequestDeleteConfirm,
-            shape = CircleShape,
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = sc.cardBg, contentColor = sc.danger),
-            border = BorderStroke(1.dp, sc.danger.copy(alpha = 0.65f)),
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp)
-        ) {
-            Icon(Icons.Outlined.Delete, null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Delete Selected")
+                    if (selectedObjects.size > 1) {
+                        HorizontalDivider(color = sc.hairlineBorder)
+                        StudioSectionLabel("Hierarchy & Join")
+                        PanelActionButton3D("Group (${selectedObjects.size})", Icons.Outlined.FolderOpen, { viewModel.groupSelected3D() }, Modifier.fillMaxWidth())
+                        PanelActionButton3D("Parent to Active", Icons.Outlined.AccountTree, { viewModel.parentSelectedToActive3D() }, Modifier.fillMaxWidth())
+                        PanelActionButton3D("Join (Preserve Parts)", Icons.Outlined.MergeType, { viewModel.joinSelected3D(preserveCompound = true) }, Modifier.fillMaxWidth())
+                        PanelActionButton3D("Merge Meshes", Icons.Outlined.Layers, { viewModel.joinSelected3D(preserveCompound = false) }, Modifier.fillMaxWidth())
+                    }
+                    PanelActionButton3D("Ungroup / Unjoin", Icons.Outlined.FolderOff, { viewModel.ungroupSelected3D() }, Modifier.fillMaxWidth())
+                    PanelActionButton3D("Clear Parent", Icons.Outlined.LinkOff, { viewModel.unparentSelected3D() }, Modifier.fillMaxWidth())
+
+                    HorizontalDivider(color = sc.hairlineBorder)
+                    OutlinedButton(
+                        onClick = onRequestDeleteConfirm,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = sc.cardBg, contentColor = sc.danger),
+                        border = BorderStroke(1.dp, sc.danger.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp)
+                    ) {
+                        Icon(Icons.Outlined.Delete, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Delete Selected")
+                    }
+                }
+            }
         }
     }
 }
@@ -1053,7 +1158,8 @@ internal fun RightPanelContainer3D(
     reducedMotion: Boolean,
     viewModel: WorkspaceViewModel,
     onUpdateSetting: ((AppSettings) -> AppSettings) -> Unit,
-    onRequestDeleteConfirm: () -> Unit
+    onRequestDeleteConfirm: () -> Unit,
+    rightScrollStates: Map<RightPanelPage3D, ScrollState> = emptyMap()
 ) {
     val sc = LocalStudioColors.current
     val page = ui3D.currentRightPage
@@ -1094,25 +1200,27 @@ internal fun RightPanelContainer3D(
                     },
                     label = "rightPanelNav"
                 ) { targetPage ->
+                    val pageScroll = rightScrollStates[targetPage] ?: rememberScrollState()
                     when (targetPage) {
-                        RightPanelPage3D.MAIN_MENU -> RightMainMenu3D(scene, ui3D, primarySelected, viewModel)
-                        RightPanelPage3D.TRANSFORM -> RightTransformPage3D(primarySelected, viewModel)
-                        RightPanelPage3D.PIVOT_SNAPPING -> RightPivotSnappingPage3D(scene, primarySelected, viewModel)
-                        RightPanelPage3D.GEOMETRY -> RightGeometryPage3D(primarySelected, viewModel)
-                        RightPanelPage3D.MATERIAL -> RightMaterialPage3D(ui3D, scene, primarySelected, viewModel)
-                        RightPanelPage3D.SHADER_NODES -> RightShaderNodesSummaryPage3D(ui3D, scene, viewModel)
-                        RightPanelPage3D.MODIFIER_SETTINGS -> RightModifiersPage3D(primarySelected, viewModel)
-                        RightPanelPage3D.BONE_RIG_PROPERTIES -> RightBoneRigPropertiesPage3D(ui3D, scene, viewModel)
-                        RightPanelPage3D.UV_PROPERTIES -> RightUvPropertiesPage3D(ui3D, scene, viewModel)
-                        RightPanelPage3D.VISIBILITY -> RightVisibilityPage3D(primarySelected, viewModel, onRequestDeleteConfirm)
+                        RightPanelPage3D.MAIN_MENU -> RightMainMenu3D(scene, ui3D, primarySelected, viewModel, pageScroll)
+                        RightPanelPage3D.TRANSFORM -> RightTransformPage3D(primarySelected, viewModel, pageScroll)
+                        RightPanelPage3D.PIVOT_SNAPPING -> RightPivotSnappingPage3D(scene, primarySelected, viewModel, pageScroll)
+                        RightPanelPage3D.GEOMETRY -> RightGeometryPage3D(primarySelected, viewModel, pageScroll)
+                        RightPanelPage3D.MATERIAL -> RightMaterialPage3D(ui3D, scene, primarySelected, viewModel, pageScroll)
+                        RightPanelPage3D.SHADER_NODES -> RightShaderNodesSummaryPage3D(ui3D, scene, viewModel, pageScroll)
+                        RightPanelPage3D.MODIFIER_SETTINGS -> RightModifiersPage3D(primarySelected, viewModel, pageScroll)
+                        RightPanelPage3D.BONE_RIG_PROPERTIES -> RightBoneRigPropertiesPage3D(ui3D, scene, viewModel, pageScroll)
+                        RightPanelPage3D.UV_PROPERTIES -> RightUvPropertiesPage3D(ui3D, scene, viewModel, pageScroll)
+                        RightPanelPage3D.VISIBILITY -> RightVisibilityPage3D(primarySelected, viewModel, onRequestDeleteConfirm, pageScroll)
                         RightPanelPage3D.RENDER_VIEWPORT -> RightRenderViewportPage3D(
                             scene = scene,
                             settings = settings,
                             adaptiveConfig = adaptiveConfig,
                             viewModel = viewModel,
-                            onUpdateSetting = onUpdateSetting
+                            onUpdateSetting = onUpdateSetting,
+                            scrollState = pageScroll
                         )
-                        RightPanelPage3D.ANIMATION -> RightAnimationPage3D(scene, ui3D, primarySelected, viewModel)
+                        RightPanelPage3D.ANIMATION -> RightAnimationPage3D(scene, ui3D, primarySelected, viewModel, pageScroll)
                         RightPanelPage3D.AI_CREATE -> {
                             val aiState by viewModel.aiCreate.collectAsStateWithLifecycle()
                             com.heaven.studio.android.ui.components.AiCreatePanel(
@@ -1144,7 +1252,8 @@ private fun RightMainMenu3D(
     scene: Workspace3DDocument,
     ui3D: Workspace3DUiState,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val hasSel = primarySelected != null
@@ -1167,7 +1276,7 @@ private fun RightMainMenu3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         if (primarySelected != null) {
@@ -1269,12 +1378,6 @@ private fun RightMainMenu3D(
                 testTag = "right_cat_pivot_snapping",
                 onClick = { viewModel.navigateRight3D(RightPanelPage3D.PIVOT_SNAPPING) }
             )
-            Text(
-                text = "Select an object in the viewport or Hierarchy to inspect its properties.",
-                style = MaterialTheme.typography.labelSmall,
-                color = sc.textSecondary,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-            )
         }
     }
 }
@@ -1282,7 +1385,8 @@ private fun RightMainMenu3D(
 @Composable
 private fun RightTransformPage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     if (primarySelected == null) {
@@ -1294,7 +1398,7 @@ private fun RightTransformPage3D(
     var nameInput by remember(primarySelected.id, primarySelected.name) { mutableStateOf(primarySelected.name) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -1384,11 +1488,12 @@ private fun RightTransformPage3D(
 private fun RightPivotSnappingPage3D(
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Pivot Mode")
@@ -1429,7 +1534,8 @@ private fun RightPivotSnappingPage3D(
 @Composable
 private fun RightGeometryPage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     if (primarySelected == null) {
@@ -1437,7 +1543,7 @@ private fun RightGeometryPage3D(
         return
     }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected.kind == ObjectKind3D.MESH) {
@@ -1558,11 +1664,12 @@ private fun RightGeometryPage3D(
 @Composable
 private fun RightModifiersPage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected == null || primarySelected.kind != ObjectKind3D.MESH) {
@@ -1577,7 +1684,8 @@ private fun RightModifiersPage3D(
 private fun RightVisibilityPage3D(
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel,
-    onRequestDeleteConfirm: () -> Unit
+    onRequestDeleteConfirm: () -> Unit,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     if (primarySelected == null) {
@@ -1585,7 +1693,7 @@ private fun RightVisibilityPage3D(
         return
     }
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSegmentedTab(
@@ -1603,7 +1711,7 @@ private fun RightVisibilityPage3D(
         HorizontalDivider(color = sc.hairlineBorder)
         OutlinedButton(
             onClick = onRequestDeleteConfirm,
-            shape = RoundedCornerShape(8.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.outlinedButtonColors(containerColor = sc.cardBg, contentColor = sc.danger),
             border = BorderStroke(1.dp, sc.danger.copy(alpha = 0.65f)),
             modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 42.dp)
@@ -1619,12 +1727,13 @@ private fun RightRenderViewportPage3D(
     settings: AppSettings,
     adaptiveConfig: AdaptiveScalabilityConfig,
     viewModel: WorkspaceViewModel,
-    onUpdateSetting: ((AppSettings) -> AppSettings) -> Unit
+    onUpdateSetting: ((AppSettings) -> AppSettings) -> Unit,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val worldTelemetry by viewModel.worldTelemetry.collectAsStateWithLifecycle()
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Viewport Layout")
@@ -1691,9 +1800,9 @@ private fun RightRenderViewportPage3D(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(CircleShape)
                         .background(Color(bg))
-                        .border(if (isSel) 2.dp else 1.dp, if (isSel) sc.textPrimary else sc.buttonIdleBorder, RoundedCornerShape(6.dp))
+                        .border(if (isSel) 2.dp else 1.dp, if (isSel) sc.textPrimary else sc.buttonIdleBorder, CircleShape)
                         .clickable { viewModel.update3DScene("Updated background") { it.copy(environment = it.environment.copy(backgroundArgb = bg)) } }
                 )
             }
@@ -1751,7 +1860,7 @@ private fun RightRenderViewportPage3D(
             }
             OutlinedButton(
                 onClick = { viewModel.requestManualOriginRebase() },
-                shape = RoundedCornerShape(8.dp),
+                shape = CircleShape,
                 colors = ButtonDefaults.outlinedButtonColors(containerColor = sc.buttonIdleFill, contentColor = sc.buttonIdleLabel),
                 border = BorderStroke(1.dp, sc.buttonIdleBorder),
                 modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 38.dp).testTag("rebase_origin_button")
@@ -1781,13 +1890,15 @@ private fun RightAnimationPage3D(
     scene: Workspace3DDocument,
     ui3D: Workspace3DUiState,
     selectedObject: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     Workspace3DPhase6RightAnimationPage(
         scene = scene,
         ui3D = ui3D,
         selectedObject = selectedObject,
-        viewModel = viewModel
+        viewModel = viewModel,
+        scrollState = scrollState
     )
 }
 
@@ -1864,13 +1975,13 @@ internal fun ModifierStackList3D(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(mod.type.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = sc.textPrimary)
                     Row {
-                        IconButton(onClick = { viewModel.toggleModifierEnabled3D(mod.id) }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { viewModel.toggleModifierEnabled3D(mod.id) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                             Icon(if (mod.enabled) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, "Toggle Modifier", modifier = Modifier.size(16.dp))
                         }
-                        IconButton(onClick = { viewModel.moveModifier3D(mod.id, true) }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { viewModel.moveModifier3D(mod.id, true) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                             Icon(Icons.Outlined.KeyboardArrowUp, "Move Up", modifier = Modifier.size(16.dp))
                         }
-                        IconButton(onClick = { viewModel.applyOrRemoveModifier3D(mod.id, apply = false) }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { viewModel.applyOrRemoveModifier3D(mod.id, apply = false) }, modifier = Modifier.size(28.dp).clip(CircleShape)) {
                             Icon(Icons.Outlined.Close, "Remove", modifier = Modifier.size(16.dp), tint = sc.danger)
                         }
                     }
@@ -1929,7 +2040,7 @@ internal fun ModifierStackList3D(
                 OutlinedButton(
                     onClick = { viewModel.applyOrRemoveModifier3D(mod.id, apply = true) },
                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 34.dp),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = CircleShape
                 ) {
                     Text("Apply to Mesh", style = MaterialTheme.typography.labelSmall)
                 }
@@ -1975,7 +2086,7 @@ internal fun AxisConstraintPills3D(
             Surface(
                 modifier = Modifier
                     .defaultMinSize(minWidth = 30.dp, minHeight = 30.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(CircleShape)
                     .hoverable(interactionSource = interactionSource)
                     .focusable(interactionSource = interactionSource)
                     .clickable(
@@ -1984,7 +2095,7 @@ internal fun AxisConstraintPills3D(
                     ) { onSelect(ax) }
                     .testTag("axis_constraint_${ax.name.lowercase()}"),
                 color = bg,
-                shape = RoundedCornerShape(6.dp),
+                shape = CircleShape,
                 border = BorderStroke(1.dp, border)
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -2006,7 +2117,7 @@ internal fun OpStepButton(label: String, testTag: String, onClick: () -> Unit) {
     Surface(
         modifier = Modifier
             .defaultMinSize(minHeight = 30.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .hoverable(interactionSource = interactionSource)
             .focusable(interactionSource = interactionSource)
             .clickable(
@@ -2016,7 +2127,7 @@ internal fun OpStepButton(label: String, testTag: String, onClick: () -> Unit) {
             )
             .testTag(testTag),
         color = if (isHoverOrFocus) sc.buttonHoverFill else sc.buttonIdleFill,
-        shape = RoundedCornerShape(6.dp),
+        shape = CircleShape,
         border = BorderStroke(1.dp, if (isHoverOrFocus) sc.buttonHoverBorder else sc.buttonIdleBorder)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {

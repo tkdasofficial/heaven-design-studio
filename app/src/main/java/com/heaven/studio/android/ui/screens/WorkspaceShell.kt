@@ -65,6 +65,7 @@ fun WorkspaceShell(
     onOpenSettings: () -> Unit,
     onOpenHelp: () -> Unit,
     onLeaveConfirmed: () -> Unit,
+    onDiscardAndLeave: (() -> Unit)? = null,
     onToggleAiCreate: (() -> Unit)? = null,
     aiCreateSelected: Boolean = false,
     workspaceOverlay: (@Composable BoxWithConstraintsScope.() -> Unit)? = null
@@ -79,7 +80,11 @@ fun WorkspaceShell(
     var nameDialogError by remember { mutableStateOf<String?>(null) }
 
     val handleBack = {
-        if (shellState.saveState == SaveState.MODIFIED || shellState.saveState == SaveState.SAVE_FAILED || shellState.saveState == SaveState.SAVING) {
+        if (shellState.saveState == SaveState.MODIFIED ||
+            shellState.saveState == SaveState.SAVE_FAILED ||
+            shellState.saveState == SaveState.SAVING ||
+            shellState.saveState == SaveState.RECOVERED
+        ) {
             showUnsavedDialog = true
         } else {
             onLeaveConfirmed()
@@ -476,7 +481,7 @@ fun WorkspaceShell(
             },
             onLeaveWithoutSaving = {
                 showUnsavedDialog = false
-                onLeaveConfirmed()
+                if (onDiscardAndLeave != null) onDiscardAndLeave() else onLeaveConfirmed()
             },
             onCancel = { showUnsavedDialog = false }
         )

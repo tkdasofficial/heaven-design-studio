@@ -352,10 +352,11 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("viewport_info_readout_text").assertDoesNotExist()
         composeTestRule.onNodeWithTag("viewport_info_dot_toggle").assertIsDisplayed()
 
-        // Top Organize button opens Left Panel directly to Organize page
+        // Top Organize button opens the independent Organize panel without opening Left Panel
         composeTestRule.onNodeWithTag("top_organize_button").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("left_panel_container").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("organize_panel_container").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("left_panel_container").assertDoesNotExist()
         composeTestRule.onNodeWithText("Organize", substring = false).assertIsDisplayed()
 
         // Right Panel Customize menu does not contain AI Create

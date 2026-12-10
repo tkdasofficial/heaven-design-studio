@@ -1,6 +1,7 @@
 package com.heaven.studio.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,7 +42,8 @@ import kotlin.math.sin
 @Composable
 internal fun LeftProceduralCreatePage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var gearTeeth by remember { mutableStateOf(16) }
@@ -51,7 +53,7 @@ internal fun LeftProceduralCreatePage3D(
     var arrayRadial by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Parametric Mechanical & Profiles")
@@ -174,11 +176,12 @@ internal fun LeftProceduralCreatePage3D(
 @Composable
 internal fun LeftCurveSplinePage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Create Curve / Spline")
@@ -195,7 +198,7 @@ internal fun LeftCurveSplinePage3D(
         val curveData = primarySelected?.curveData
         if (primarySelected?.kind != ObjectKind3D.CURVE || curveData == null) {
             Text(
-                "Select a Curve object in the scene to edit spline handles, bevel tube profile, or convert to an editable mesh.",
+                "Select a Curve object.",
                 style = MaterialTheme.typography.bodySmall,
                 color = sc.textSecondary
             )
@@ -276,7 +279,10 @@ internal fun LeftCurveSplinePage3D(
 }
 
 @Composable
-internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
+internal fun LeftCharacterStudioPage3D(
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
+) {
     val sc = LocalStudioColors.current
     var scale by remember { mutableStateOf(1.0f) }
     var includeFingers by remember { mutableStateOf(true) }
@@ -284,23 +290,10 @@ internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
     var includeHair by remember { mutableStateOf(true) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Surface(
-            color = sc.cardBg,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, sc.hairlineBorder)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Multi-Part Human Assembly", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
-                Text(
-                    "Generates hierarchical Head, Eyes, Hair, Teeth, Torso, Arms, Hands, Individual Fingers, Legs, Feet, and Clothing meshes.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = sc.textSecondary
-                )
-            }
-        }
+        StudioSectionLabel("Human Character")
 
         Text("Height Scale: ${String.format(Locale.US, "%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
@@ -333,30 +326,20 @@ internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
 }
 
 @Composable
-internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
+internal fun LeftVehicleStudioPage3D(
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
+) {
     val sc = LocalStudioColors.current
     var scale by remember { mutableStateOf(1.0f) }
     var includeInterior by remember { mutableStateOf(true) }
     var paintColor by remember { mutableStateOf(0xFFDC2626L) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Surface(
-            color = sc.cardBg,
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, sc.hairlineBorder)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("Sports Hypercar Assembly", style = MaterialTheme.typography.titleSmall, color = sc.textPrimary)
-                Text(
-                    "Creates Chassis Body, Bumpers, 4 Wheels (Tires + Rims + Calipers), Doors, Windows, Lights, Mirrors, Spoiler, and Interior.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = sc.textSecondary
-                )
-            }
-        }
+        StudioSectionLabel("Sports Hypercar")
 
         StudioSectionLabel("Paint Finish")
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -392,7 +375,10 @@ internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
 }
 
 @Composable
-internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
+internal fun LeftEnvironmentStudioPage3D(
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
+) {
     val sc = LocalStudioColors.current
     var treeHeight by remember { mutableStateOf(4.2f) }
     var branches by remember { mutableStateOf(5) }
@@ -400,7 +386,7 @@ internal fun LeftEnvironmentStudioPage3D(viewModel: WorkspaceViewModel) {
     var terrainAmp by remember { mutableStateOf(2.0f) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Foliage & Trees")
@@ -449,7 +435,8 @@ internal fun LeftBooleanHardSurfacePage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val candidates = remember(scene.objects, primarySelected?.id) {
@@ -460,7 +447,7 @@ internal fun LeftBooleanHardSurfacePage3D(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected == null || primarySelected.kind != ObjectKind3D.MESH) {
@@ -518,14 +505,15 @@ internal fun LeftBooleanHardSurfacePage3D(
 @Composable
 internal fun LeftRetopologyCleanupPage3D(
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var decimateRatio by remember { mutableStateOf(0.5f) }
     var retopoRes by remember { mutableStateOf(16) }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (primarySelected == null || primarySelected.kind != ObjectKind3D.MESH) {

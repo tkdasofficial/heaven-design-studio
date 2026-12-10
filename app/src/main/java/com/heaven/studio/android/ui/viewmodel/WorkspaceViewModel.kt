@@ -54,6 +54,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
@@ -172,6 +173,7 @@ data class Workspace2DUiState(
 
 data class Workspace3DUiState(
     val activeSidePanel: SidePanel3D = SidePanel3D.NONE,
+    val organizePanelOpen: Boolean = false,
     val leftNavStack: List<LeftPanelPage3D> = listOf(LeftPanelPage3D.MAIN_MENU),
     val rightNavStack: List<RightPanelPage3D> = listOf(RightPanelPage3D.MAIN_MENU),
     val pendingPrimitive: PrimitiveType = PrimitiveType.CUBE,
@@ -181,6 +183,7 @@ data class Workspace3DUiState(
     val mode: Mode3D = Mode3D.OBJECT,
     val transformTool: TransformTool3D = TransformTool3D.SELECT,
     val selectedObjectIds: Set<String> = emptySet(),
+    val primarySelectedObjectId: String? = null,
     val editSelectionMode: EditSelectionMode = EditSelectionMode.VERTEX,
     val selectedEditIndex: Int = 0,
     val activeEditTool: EditTool3D? = null,
@@ -414,6 +417,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     internal var bakeBackgroundJob: Job? = null
     private var geomBackgroundJob: Job? = null
     private var continuousUndoArmed = false
+    @Volatile private var projectMutationGeneration: Long = 0L
 
     fun updateWorldTelemetry(telemetry: WorldRenderTelemetry) {
         if (_worldTelemetry.value != telemetry) {
@@ -461,6 +465,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         if (!cur.metadata.type.is3D) return
         val liveCam = _liveCamera3D.value
         if (cur.state3D.camera == liveCam) return
+        projectMutationGeneration++
         _shell.update { state ->
             val p = state.project ?: return@update state
             if (!p.metadata.type.is3D || p.state3D.camera == liveCam) state
@@ -554,6 +559,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun applyOpenedDocument(doc: ProjectDocument, settings: AppSettings, isNarrowLandscape: Boolean) {
+        projectMutationGeneration++
         undoStack.clear()
         redoStack.clear()
         continuousUndoArmed = false
@@ -595,15 +601,18 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         lastPaintPointerY = null
         val savedLib = _ui3D.value.savedMaterialLibrary
         val initialMode = if (doc.metadata.type == ProjectType.ANIMATION_3D) Mode3D.ANIMATE else Mode3D.OBJECT
+        val firstObjId = doc.state3D.objects.firstOrNull()?.id
         _ui3D.value = Workspace3DUiState(
             activeSidePanel = SidePanel3D.NONE,
+            organizePanelOpen = false,
             leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU),
             rightNavStack = listOf(RightPanelPage3D.MAIN_MENU),
             activeBottomOp = BottomOp3D.SELECT,
             mode = initialMode,
             lastSelectedTool3D = initialMode.toSelectedTool3D(),
             precisionController = PrecisionControllerState(),
-            selectedObjectIds = doc.state3D.objects.firstOrNull()?.let { setOf(it.id) } ?: emptySet(),
+            selectedObjectIds = firstObjId?.let { setOf(it) } ?: emptySet(),
+            primarySelectedObjectId = firstObjId,
             selectionMagnifier = settings.defaultPrecisionMode,
             lastRigAnalysisReport = initialArmature?.armatureData?.generationReport,
             savedMaterialLibrary = savedLib,
@@ -641,6 +650,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun closeProjectSession() {
         openProjectJob?.cancel()
         autosaveJob?.cancel()
+        activeSaveJob?.cancel()
+        activeSaveJob = null
         playbackJob?.cancel()
         recoveryJob?.cancel()
         interactionResetJob?.cancel()
@@ -725,6 +736,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         val next = mutator(cur)
+        projectMutationGeneration++
         if (next.metadata.type.is3D && next.state3D.camera != _liveCamera3D.value) {
             _liveCamera3D.value = next.state3D.camera
         }
@@ -760,6 +772,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun undo() {
         val cur = _shell.value.project ?: return
         val prev = undoStack.removeLastOrNull() ?: return
+        projectMutationGeneration++
         continuousUndoArmed = false
         val cap = undoHistoryCap(cur)
         redoStack.addLast(cur)
@@ -788,6 +801,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun redo() {
         val cur = _shell.value.project ?: return
         val next = redoStack.removeLastOrNull() ?: return
+        projectMutationGeneration++
         continuousUndoArmed = false
         val cap = undoHistoryCap(cur)
         undoStack.addLast(cur)
@@ -826,24 +840,49 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         if (activeSaveJob?.isActive == true || _shell.value.saveState == SaveState.SAVING) {
             return
         }
+        val savedGen = projectMutationGeneration
         recoveryJob?.cancel()
         activeSaveJob = viewModelScope.launch {
             _shell.update { it.copy(saveState = SaveState.SAVING, saveErrorMessage = null) }
-            runCatching {
-                repo.saveProject(doc)
-            }.onSuccess { savedDoc ->
-                _shell.update {
-                    it.copy(
-                        project = savedDoc,
-                        saveState = SaveState.SAVED,
-                        lastSavedTimestamp = savedDoc.metadata.modifiedAt,
-                        statusHint = if (isAutosave) "Autosaved locally" else "Saved locally"
-                    )
+            var shouldFollowUpSave = false
+            try {
+                val savedDoc = repo.saveProject(doc)
+                val latestProject = _shell.value.project
+                if (latestProject == null) {
+                    pendingSaveCallbacks.clear()
+                } else if (projectMutationGeneration == savedGen) {
+                    _shell.update {
+                        it.copy(
+                            project = savedDoc,
+                            saveState = SaveState.SAVED,
+                            lastSavedTimestamp = savedDoc.metadata.modifiedAt,
+                            saveErrorMessage = null,
+                            statusHint = if (isAutosave) "Autosaved locally" else "Saved locally"
+                        )
+                    }
+                    val callbacks = pendingSaveCallbacks.toList()
+                    pendingSaveCallbacks.clear()
+                    callbacks.forEach { it.invoke() }
+                } else {
+                    _shell.update { state ->
+                        val curProj = state.project ?: return@update state
+                        state.copy(
+                            project = curProj.copy(
+                                metadata = curProj.metadata.copy(
+                                    modifiedAt = savedDoc.metadata.modifiedAt,
+                                    hasRecoverySnapshot = false
+                                )
+                            ),
+                            saveState = SaveState.MODIFIED,
+                            lastSavedTimestamp = savedDoc.metadata.modifiedAt,
+                            saveErrorMessage = null
+                        )
+                    }
+                    shouldFollowUpSave = true
                 }
-                val callbacks = pendingSaveCallbacks.toList()
-                pendingSaveCallbacks.clear()
-                callbacks.forEach { it.invoke() }
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Throwable) {
                 pendingSaveCallbacks.clear()
                 _shell.update {
                     it.copy(
@@ -851,7 +890,22 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                         saveErrorMessage = err.localizedMessage ?: "Failed to save project locally."
                     )
                 }
+            } finally {
+                if (activeSaveJob === coroutineContext[Job]) {
+                    activeSaveJob = null
+                }
             }
+            if (shouldFollowUpSave) {
+                saveNow(isAutosave = isAutosave)
+            }
+        }
+    }
+
+    fun discardRecoverySnapshotForCurrentProject() {
+        recoveryJob?.cancel()
+        val id = _shell.value.project?.metadata?.id ?: return
+        viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+            runCatching { repo.discardRecoverySnapshot(id) }
         }
     }
 
@@ -1788,16 +1842,13 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleOrganizePanel3D() {
         _ui3D.update { state ->
-            val isAlreadyShowing = state.activeSidePanel == SidePanel3D.LEFT &&
-                state.currentLeftPage == LeftPanelPage3D.OBJECT_ORGANIZATION
-            if (isAlreadyShowing) {
-                state.copy(activeSidePanel = SidePanel3D.NONE)
-            } else {
-                state.copy(
-                    activeSidePanel = SidePanel3D.LEFT,
-                    leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU, LeftPanelPage3D.OBJECT_ORGANIZATION)
-                )
-            }
+            state.copy(organizePanelOpen = !state.organizePanelOpen)
+        }
+    }
+
+    fun closeOrganizePanel3D() {
+        _ui3D.update { state ->
+            state.copy(organizePanelOpen = false)
         }
     }
 
@@ -2020,7 +2071,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectAll3D() {
         val allIds = _shell.value.project?.state3D?.objects?.map { it.id }?.toSet().orEmpty()
-        _ui3D.update { it.copy(selectedObjectIds = allIds) }
+        _ui3D.update { st ->
+            val keepPrimary = st.primarySelectedObjectId?.takeIf { it in allIds } ?: allIds.firstOrNull()
+            st.copy(selectedObjectIds = allIds, primarySelectedObjectId = keepPrimary)
+        }
         _shell.update { it.copy(statusHint = "Selected ${allIds.size} object(s)") }
         _renderTick.value++
     }
@@ -2029,14 +2083,18 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val allIds = _shell.value.project?.state3D?.objects?.map { it.id }?.toSet().orEmpty()
         _ui3D.update { state ->
             val inv = allIds - state.selectedObjectIds
-            state.copy(selectedObjectIds = inv)
+            val keepPrimary = state.primarySelectedObjectId?.takeIf { it in inv } ?: inv.firstOrNull()
+            state.copy(selectedObjectIds = inv, primarySelectedObjectId = keepPrimary)
         }
         _renderTick.value++
     }
 
     fun selectByKind3D(kind: ObjectKind3D) {
         val ids = _shell.value.project?.state3D?.objects?.filter { it.kind == kind }?.map { it.id }?.toSet().orEmpty()
-        _ui3D.update { it.copy(selectedObjectIds = ids) }
+        _ui3D.update { st ->
+            val keepPrimary = st.primarySelectedObjectId?.takeIf { it in ids } ?: ids.firstOrNull()
+            st.copy(selectedObjectIds = ids, primarySelectedObjectId = keepPrimary)
+        }
         _shell.update { it.copy(statusHint = "Selected ${ids.size} ${kind.label}(s)") }
         _renderTick.value++
     }
@@ -2116,7 +2174,15 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         mutateProject(statusMsg = "Added ${type.label}") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), selectedVertices = emptySet(), selectedEdges = emptySet(), selectedFaces = emptySet()) }
+        _ui3D.update {
+            it.copy(
+                selectedObjectIds = setOf(obj.id),
+                primarySelectedObjectId = obj.id,
+                selectedVertices = emptySet(),
+                selectedEdges = emptySet(),
+                selectedFaces = emptySet()
+            )
+        }
     }
 
     fun addLight3D(lightType: LightType) {
@@ -2132,7 +2198,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         mutateProject(statusMsg = "Added ${lightType.label} Light") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id)) }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), primarySelectedObjectId = obj.id) }
     }
 
     fun addCamera3D() {
@@ -2148,21 +2214,28 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         mutateProject(statusMsg = "Added Camera") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id)) }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), primarySelectedObjectId = obj.id) }
     }
 
     fun selectObject3D(id: String, multiSelect: Boolean = false) {
         _ui3D.update {
-            val next = if (multiSelect) {
-                if (id in it.selectedObjectIds) it.selectedObjectIds - id else it.selectedObjectIds + id
-            } else setOf(id)
-            it.copy(selectedObjectIds = next)
+            if (multiSelect) {
+                if (id in it.selectedObjectIds) {
+                    val next = it.selectedObjectIds - id
+                    val nextPrimary = if (it.primarySelectedObjectId == id) next.lastOrNull() else it.primarySelectedObjectId
+                    it.copy(selectedObjectIds = next, primarySelectedObjectId = nextPrimary)
+                } else {
+                    it.copy(selectedObjectIds = it.selectedObjectIds + id, primarySelectedObjectId = id)
+                }
+            } else {
+                it.copy(selectedObjectIds = setOf(id), primarySelectedObjectId = id)
+            }
         }
         _renderTick.value++
     }
 
     fun clearSelection3D() {
-        _ui3D.update { it.copy(selectedObjectIds = emptySet(), mode = Mode3D.OBJECT) }
+        _ui3D.update { it.copy(selectedObjectIds = emptySet(), primarySelectedObjectId = null, mode = Mode3D.OBJECT) }
         _renderTick.value++
     }
 
@@ -2331,8 +2404,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
         when (ui.mode) {
             Mode3D.SCULPT -> {
-                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
-                val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
+                val activeId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull() ?: return
+                val obj = scene.objects.firstOrNull { it.id == activeId }
+                    ?: scene.objects.firstOrNull { it.id in ui.selectedObjectIds }
+                    ?: return
                 val updated = Workspace3DPhase2Controller.applySculptDrag(
                     obj, scene.objects, cam, origin, maxDist, dxPx, dyPx, pointerX, pointerY, viewW, viewH, ui
                 ) ?: return
@@ -2363,8 +2438,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             Mode3D.EDIT -> {
-                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
-                val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
+                val activeId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull() ?: return
+                val obj = scene.objects.firstOrNull { it.id == activeId }
+                    ?: scene.objects.firstOrNull { it.id in ui.selectedObjectIds }
+                    ?: return
                 val updated = Workspace3DPhase2Controller.applyEditDrag(
                     obj, scene.objects, cam, origin, maxDist, dxPx, dyPx, viewW, viewH, ui
                 ) ?: return
@@ -2459,7 +2536,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun focusSelected3D() {
-        val selId = _ui3D.value.selectedObjectIds.firstOrNull()
+        val selId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull()
         val scene = _shell.value.project?.state3D ?: return
         val obj = scene.objects.firstOrNull { it.id == selId }
         if (obj != null) {
@@ -2576,7 +2653,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             }
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + copies))
         }
-        _ui3D.update { it.copy(selectedObjectIds = newIds) }
+        _ui3D.update { it.copy(selectedObjectIds = newIds, primarySelectedObjectId = newIds.firstOrNull()) }
     }
 
     fun groupSelected3D() {
@@ -2592,7 +2669,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             val updated = doc.state3D.objects.map { if (it.id in sel) it.copy(parentId = groupId) else it }
             doc.copy(state3D = doc.state3D.copy(objects = updated + groupObj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(groupId)) }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(groupId), primarySelectedObjectId = groupId) }
     }
 
     fun alignSelectedToOrigin3D() {
@@ -2613,7 +2690,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
-        _ui3D.update { it.copy(selectedObjectIds = emptySet(), mode = Mode3D.OBJECT) }
+        _ui3D.update { it.copy(selectedObjectIds = emptySet(), primarySelectedObjectId = null, mode = Mode3D.OBJECT) }
     }
 
     fun update3DScene(status: String = "", fn: (Workspace3DDocument) -> Workspace3DDocument) {
@@ -2622,7 +2699,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     // Materials (S-11)
     fun createMaterialAndAssign() {
-        val selId = _ui3D.value.selectedObjectIds.firstOrNull()
+        val selId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull()
         val count = (_shell.value.project?.state3D?.materials?.size ?: 0) + 1
         val mat = MaterialSlot3D(
             id = "mat_${UUID.randomUUID().toString().take(8)}",
@@ -2631,8 +2708,9 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         )
         mutateProject(statusMsg = "Created ${mat.name}") { doc ->
             val nextMats = doc.state3D.materials + mat
-            val nextObjs = if (selId != null) {
-                doc.state3D.objects.map { if (it.id == selId) it.copy(materialId = mat.id) else it }
+            val selSet = _ui3D.value.selectedObjectIds
+            val nextObjs = if (selSet.isNotEmpty()) {
+                doc.state3D.objects.map { if (it.id in selSet || it.id == selId) it.copy(materialId = mat.id) else it }
             } else doc.state3D.objects
             doc.copy(state3D = doc.state3D.copy(materials = nextMats, objects = nextObjs))
         }
@@ -2785,9 +2863,16 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         _shell.update { it.copy(statusHint = "Box Select: ${if (_ui3D.value.boxSelectMode) "ON (drag marquee)" else "OFF"}") }
     }
 
+    private fun primaryMeshForEdit3D(scene: Workspace3DDocument): SceneObject3D? {
+        val ui = _ui3D.value
+        val activeId = ui.primarySelectedObjectId
+        return activeId?.let { aid -> scene.objects.firstOrNull { it.id == aid && it.kind == ObjectKind3D.MESH } }
+            ?: scene.objects.firstOrNull { it.id in ui.selectedObjectIds && it.kind == ObjectKind3D.MESH }
+    }
+
     fun selectAllComponents3D() {
         val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val obj = primaryMeshForEdit3D(scene) ?: return
         val mesh = EditableMesh.fromSceneObject(obj)
         _ui3D.update {
             it.copy(
@@ -2802,7 +2887,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectEdgeLoop3D() {
         val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val obj = primaryMeshForEdit3D(scene) ?: return
         val mesh = EditableMesh.fromSceneObject(obj)
         val sel = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
         val seedEdge = sel.resolvedEdges(mesh, _ui3D.value.editSelectionMode).firstOrNull() ?: mesh.uniqueEdges().firstOrNull() ?: return
@@ -2814,7 +2899,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectEdgeRing3D() {
         val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val obj = primaryMeshForEdit3D(scene) ?: return
         val mesh = EditableMesh.fromSceneObject(obj)
         val sel = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
         val seedEdge = sel.resolvedEdges(mesh, _ui3D.value.editSelectionMode).firstOrNull() ?: mesh.uniqueEdges().firstOrNull() ?: return
@@ -2826,7 +2911,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectLinked3D() {
         val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val obj = primaryMeshForEdit3D(scene) ?: return
         val mesh = EditableMesh.fromSceneObject(obj)
         val sel = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
         val seedV = sel.resolvedVertices(mesh, _ui3D.value.editSelectionMode).ifEmpty { setOf(0) }
@@ -2839,7 +2924,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun growSelection3D() {
         val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val obj = primaryMeshForEdit3D(scene) ?: return
         val mesh = EditableMesh.fromSceneObject(obj)
         val cur = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
         val next = MeshSelectionEngine.growSelection(mesh, cur, _ui3D.value.editSelectionMode)
@@ -2849,7 +2934,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun shrinkSelection3D() {
         val scene = _shell.value.project?.state3D ?: return
-        val obj = scene.objects.firstOrNull { it.id in _ui3D.value.selectedObjectIds && it.kind == ObjectKind3D.MESH } ?: return
+        val obj = primaryMeshForEdit3D(scene) ?: return
         val mesh = EditableMesh.fromSceneObject(obj)
         val cur = MeshSelectionSet(_ui3D.value.selectedVertices, _ui3D.value.selectedEdges, _ui3D.value.selectedFaces)
         val next = MeshSelectionEngine.shrinkSelection(mesh, cur, _ui3D.value.editSelectionMode)
@@ -3025,13 +3110,14 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun parentSelectedToActive3D() {
-        val sel = _ui3D.value.selectedObjectIds.toList()
+        val ui = _ui3D.value
+        val sel = ui.selectedObjectIds.toList()
         if (sel.size < 2) {
             _shell.update { it.copy(statusHint = "Select at least 2 objects to parent") }
             return
         }
-        val parentId = sel.last()
-        val children = sel.dropLast(1).toSet()
+        val parentId = ui.primarySelectedObjectId?.takeIf { it in ui.selectedObjectIds } ?: sel.last()
+        val children = sel.filterNot { it == parentId }.toSet()
         mutateProject(statusMsg = "Parented ${children.size} object(s) cleanly") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects.map {
                 if (it.id in children && it.id != parentId) it.copy(parentId = parentId) else it
@@ -3052,7 +3138,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun ungroupSelected3D() {
         val sel = _ui3D.value.selectedObjectIds
         val scene = _shell.value.project?.state3D ?: return
-        val firstObj = scene.objects.firstOrNull { it.id in sel } ?: return
+        val activeId = _ui3D.value.primarySelectedObjectId
+        val firstObj = (activeId?.let { id -> scene.objects.firstOrNull { it.id == id && it.id in sel } })
+            ?: scene.objects.firstOrNull { it.id in sel }
+            ?: return
         if (firstObj.joinedSourceSnapshots.isNotEmpty()) {
             // Restore original independent objects from non-destructive compound snapshot
             val restored = firstObj.joinedSourceSnapshots.mapNotNull { json ->
@@ -3064,7 +3153,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                         objects = doc.state3D.objects.filterNot { it.id == firstObj.id } + restored
                     ))
                 }
-                _ui3D.update { it.copy(selectedObjectIds = restored.map { r -> r.id }.toSet()) }
+                _ui3D.update {
+                    val restoredIds = restored.map { r -> r.id }.toSet()
+                    it.copy(selectedObjectIds = restoredIds, primarySelectedObjectId = restored.firstOrNull()?.id)
+                }
                 return
             }
         }
@@ -3170,12 +3262,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     objects = doc.state3D.objects.filterNot { it.id in sel && it.kind == ObjectKind3D.MESH } + resultObj
                 ))
             }
-            _ui3D.update { it.copy(selectedObjectIds = setOf(resultObj.id)) }
+            _ui3D.update { it.copy(selectedObjectIds = setOf(resultObj.id), primarySelectedObjectId = resultObj.id) }
         }
     }
 
     fun separateLooseParts3D() {
-        val selId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
+        val selId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull() ?: return
         val scene = _shell.value.project?.state3D ?: return
         val src = scene.objects.firstOrNull { it.id == selId && it.kind == ObjectKind3D.MESH } ?: return
         geomBackgroundJob?.cancel()
@@ -3206,7 +3298,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                     objects = doc.state3D.objects.filterNot { it.id == src.id } + created
                 ))
             }
-            _ui3D.update { it.copy(selectedObjectIds = created.map { it.id }.toSet()) }
+            _ui3D.update {
+                val ids = created.map { p -> p.id }.toSet()
+                it.copy(selectedObjectIds = ids, primarySelectedObjectId = created.firstOrNull()?.id)
+            }
         }
     }
 
@@ -3243,7 +3338,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun executeBooleanAction3D(targetObjectId: String, op: BooleanOperation) {
         val scene = _shell.value.project?.state3D ?: return
-        val primaryId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
+        val primaryId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull() ?: return
         val primary = scene.objects.firstOrNull { it.id == primaryId && it.kind == ObjectKind3D.MESH } ?: return
         val target = scene.objects.firstOrNull { it.id == targetObjectId && it.kind == ObjectKind3D.MESH && it.id != primaryId } ?: return
         geomBackgroundJob?.cancel()
@@ -3302,7 +3397,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         mutateProject(statusMsg = "Created $name") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id)) }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), primarySelectedObjectId = obj.id) }
     }
 
     fun createCurveObject3D(splineType: CurveSplineType = CurveSplineType.BEZIER) {
@@ -3318,7 +3413,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         mutateProject(statusMsg = "Created ${splineType.label} Curve") { doc ->
             doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + obj))
         }
-        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), selectedCurvePointIdx = 0) }
+        _ui3D.update { it.copy(selectedObjectIds = setOf(obj.id), primarySelectedObjectId = obj.id, selectedCurvePointIdx = 0) }
     }
 
     fun updateSelectedCurve3D(status: String = "Updated Curve", fn: (CurveData) -> CurveData) {
@@ -3353,7 +3448,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val root = assembly.objects.firstOrNull()
         if (root != null) {
-            _ui3D.update { it.copy(selectedObjectIds = setOf(root.id)) }
+            _ui3D.update { it.copy(selectedObjectIds = setOf(root.id), primarySelectedObjectId = root.id) }
         }
     }
 
@@ -3404,7 +3499,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteKeyframeAtCurrentFrame3D() {
-        val selId = _ui3D.value.selectedObjectIds.firstOrNull() ?: return
+        val selId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull() ?: return
         val frame = _ui3D.value.subFrame
         mutateProject(statusMsg = "Deleted keyframe at frame ${frame.roundToInt()}") { doc ->
             doc.copy(
@@ -3439,9 +3534,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         )
 
         val arcPoints = if (scene.animPreferences.showMotionArcs) {
-            val selObj = _ui3D.value.selectedObjectIds.firstOrNull()?.let { id ->
-                evalResult.objects.firstOrNull { it.id == id }
-            }
+            val activeId = _ui3D.value.primarySelectedObjectId ?: _ui3D.value.selectedObjectIds.firstOrNull()
+            val selObj = activeId?.let { id -> evalResult.objects.firstOrNull { it.id == id } }
+                ?: _ui3D.value.selectedObjectIds.firstOrNull()?.let { id ->
+                    evalResult.objects.firstOrNull { it.id == id }
+                }
             if (selObj != null) {
                 PoseAndCharacterEngine.computeMotionArc(
                     clip = activeClip,
@@ -3845,6 +3942,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             _ui3D.update {
                 it.copy(
                     selectedObjectIds = setOf(newObj.id),
+                    primarySelectedObjectId = newObj.id,
                     activeSidePanel = SidePanel3D.NONE,
                     mode = Mode3D.OBJECT
                 )
@@ -4043,6 +4141,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 mode = Mode3D.SKELETON,
                 skeletonSubMode = "EDIT",
                 selectedObjectIds = setOf(armObj.id),
+                primarySelectedObjectId = armObj.id,
                 activeRigWorkflow = RigWorkflowMode.MANUAL
             )
         }
@@ -4162,6 +4261,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 mode = Mode3D.SKELETON,
                 skeletonSubMode = "EDIT",
                 selectedObjectIds = setOf(armObj.id) + analysis.targetObjectIds.take(1),
+                primarySelectedObjectId = armObj.id,
                 lastRigAnalysisReport = generated.generationReport,
                 rigPoseRevision = it.rigPoseRevision + 1L,
                 pendingSkeletonPreviewArmId = if (previewOnly) armId else null,
@@ -4435,7 +4535,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             mutateProject(statusMsg = "Created Armature from ${template.name}") { doc ->
                 doc.copy(state3D = doc.state3D.copy(objects = doc.state3D.objects + armObj))
             }
-            _ui3D.update { it.copy(mode = Mode3D.SKELETON, selectedObjectIds = setOf(armObj.id)) }
+            _ui3D.update { it.copy(mode = Mode3D.SKELETON, selectedObjectIds = setOf(armObj.id), primarySelectedObjectId = armObj.id) }
         }
     }
 
@@ -4564,7 +4664,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 activeRigWorkflow = RigWorkflowMode.MANUAL,
                 weightPaintMode = true,
                 weightHeatmapEnabled = true,
-                selectedObjectIds = setOf(targetMesh.id)
+                selectedObjectIds = setOf(targetMesh.id),
+                primarySelectedObjectId = targetMesh.id
             )
         }
         syncRigRegistryNow()
@@ -5738,23 +5839,12 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         rightPagesToClose: Set<RightPanelPage3D>
     ) {
         val current = _ui3D.value
-        val wasShowingLeftToolPage = current.activeSidePanel == SidePanel3D.LEFT && current.currentLeftPage in leftPagesToClose
-        val wasShowingRightToolPage = current.activeSidePanel == SidePanel3D.RIGHT && current.currentRightPage in rightPagesToClose
         val prunedLeft = current.leftNavStack.filterNot { it in leftPagesToClose }.ifEmpty { listOf(LeftPanelPage3D.MAIN_MENU) }
         val prunedRight = current.rightNavStack.filterNot { it in rightPagesToClose }.ifEmpty { listOf(RightPanelPage3D.MAIN_MENU) }
 
         set3DMode(Mode3D.OBJECT)
         _ui3D.update { st ->
-            val hasUnrelatedLeft = prunedLeft.lastOrNull() != LeftPanelPage3D.MAIN_MENU
-            val hasUnrelatedRight = prunedRight.lastOrNull() != RightPanelPage3D.MAIN_MENU
-            val nextSidePanel = when {
-                wasShowingLeftToolPage && hasUnrelatedLeft -> SidePanel3D.LEFT
-                wasShowingRightToolPage && hasUnrelatedRight -> SidePanel3D.RIGHT
-                wasShowingLeftToolPage || wasShowingRightToolPage -> SidePanel3D.NONE
-                else -> st.activeSidePanel
-            }
             st.copy(
-                activeSidePanel = nextSidePanel,
                 leftNavStack = prunedLeft,
                 rightNavStack = prunedRight
             )
@@ -5869,12 +5959,10 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 cropRect = if (it.activeTool == Tool2D.CROP) null else it.cropRect
             )
         }
-        // Close only tool-specific sub-panel / strip without closing Layers, Swatches, or Left Tools drawer
+        // Close only tool-specific floating contextual strip; never close the Right Panel itself
         _shell.update { sh ->
-            val closeToolPropsTab = sh.rightPanelOpen && cur.activeRightTab == 0 && !cur.aiCreateActive
             sh.copy(
                 contextualToolbarVisible = false,
-                rightPanelOpen = if (closeToolPropsTab) false else sh.rightPanelOpen,
                 statusHint = "${cur.activeTool.label} deactivated"
             )
         }
@@ -5955,7 +6043,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
         when (ui.mode) {
             Mode3D.EDIT -> {
-                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
+                val activeId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull() ?: return
                 val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
                 val selSet = MeshSelectionSet(ui.selectedVertices, ui.selectedEdges, ui.selectedFaces)
                 val mesh = EditableMesh.fromSceneObject(obj)
@@ -5998,7 +6086,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             Mode3D.SCULPT -> {
-                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
+                val activeId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull() ?: return
                 val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
                 val updated = Workspace3DPhase2Controller.applySculptDrag(
                     obj = obj,
@@ -6077,9 +6165,61 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val ui = _ui3D.value
         val sens = ui.precisionController.sensitivity.coerceIn(0.10f, 2.50f)
         val scene = _shell.value.project?.state3D ?: return
-        val primary = scene.objects.firstOrNull { it.id in ui.selectedObjectIds }
+        val primaryId = ui.primarySelectedObjectId ?: ui.selectedObjectIds.firstOrNull()
+        val primary = scene.objects.firstOrNull { it.id == primaryId } ?: scene.objects.firstOrNull { it.id in ui.selectedObjectIds }
         val effectiveRotate = ui.activeBottomOp == BottomOp3D.ROTATE || ui.transformTool == TransformTool3D.ROTATE
         val effectiveScale = ui.activeBottomOp == BottomOp3D.SCALE || ui.activeBottomOp == BottomOp3D.STRETCH || ui.transformTool == TransformTool3D.SCALE
+
+        if (ui.mode == Mode3D.EDIT && primary != null && primary.kind == ObjectKind3D.MESH &&
+            ui.activeBottomOp !in setOf(BottomOp3D.UNIFORM_THICKNESS, BottomOp3D.TAPER, BottomOp3D.EXTRUDE, BottomOp3D.INSET, BottomOp3D.BEVEL)
+        ) {
+            val mesh = EditableMesh.fromSceneObject(primary)
+            val selSet = MeshSelectionSet(ui.selectedVertices, ui.selectedEdges, ui.selectedFaces)
+            val resolved = selSet.resolvedVertices(mesh, ui.editSelectionMode)
+            if (resolved.isNotEmpty()) {
+                val tool = when {
+                    effectiveRotate -> TransformTool3D.ROTATE
+                    effectiveScale -> TransformTool3D.SCALE
+                    else -> TransformTool3D.MOVE
+                }
+                val mag = when (tool) {
+                    TransformTool3D.ROTATE -> 0.14f * sens * sign
+                    TransformTool3D.SCALE -> 0.08f * sens * sign
+                    else -> (maxOf(0.04, scene.camera.distance * 0.020) * sens * sign).toFloat()
+                }
+                val (ax, ay, az) = when (ui.axisConstraint) {
+                    AxisConstraint3D.X -> Triple(mag, 0f, 0f)
+                    AxisConstraint3D.Y -> Triple(0f, mag, 0f)
+                    AxisConstraint3D.Z -> Triple(0f, 0f, mag)
+                    AxisConstraint3D.ALL -> if (tool == TransformTool3D.SCALE) Triple(mag, mag, mag) else Triple(mag, 0f, 0f)
+                }
+                val modified = MeshEditingEngine.transformVertices(
+                    mesh = mesh,
+                    selectedVerts = resolved,
+                    tool = tool,
+                    dx = ax,
+                    dy = ay,
+                    dz = az,
+                    axisConstraint = ui.axisConstraint,
+                    proportional = ui.proportionalEditing,
+                    proportionalRadius = ui.proportionalRadius,
+                    symmetryX = ui.mirrorX,
+                    symmetryY = ui.mirrorY,
+                    symmetryZ = ui.mirrorZ
+                )
+                val syncedUv = UVMeshIntegration.syncAfterEdit(mesh, modified, primary.uvData, "Precision ${tool.label}")
+                val customBase = modified.toCustomMeshData(
+                    meshId = primary.customMesh?.meshId ?: "edit_${primary.id}",
+                    summaryOverride = "Edited (${modified.vertices.size}v / ${modified.faces.size}f)"
+                )
+                val custom = syncedUv?.activeMap?.let { customBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(modified, it)) } ?: customBase
+                updateObjectById3D(primary.id, "Precision ${tool.label}") {
+                    primary.copy(primitiveType = null, customMesh = custom, uvData = syncedUv)
+                }
+                return
+            }
+        }
+
         when {
             ui.activeBottomOp == BottomOp3D.UNIFORM_THICKNESS -> {
                 val t = primary?.transform ?: return
@@ -6256,6 +6396,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         trimUnregister()
         openProjectJob?.cancel()
         autosaveJob?.cancel()
+        activeSaveJob?.cancel()
+        activeSaveJob = null
         playbackJob?.cancel()
         recoveryJob?.cancel()
         interactionResetJob?.cancel()

@@ -34,53 +34,138 @@ fun UnsavedChangesDialog(
     onLeaveWithoutSaving: () -> Unit,
     onCancel: () -> Unit
 ) {
-    AlertDialog(
+    Dialog(
         onDismissRequest = { if (!isSaving) onCancel() },
-        title = { Text("Unsaved Changes") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Save local changes to \"$projectName\" before returning to the Project Dashboard?")
-                if (!errorText.isNullOrBlank()) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 380.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(36.dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Save,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = errorText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        text = "Unsaved Changes",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onSaveAndLeave,
-                enabled = !isSaving,
-                shape = CircleShape,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_save_and_leave_button")
-            ) {
-                Text(if (isSaving) "Saving…" else "Save & Leave")
-            }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(
-                    onClick = onLeaveWithoutSaving,
-                    enabled = !isSaving,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_discard_button")
-                ) {
-                    Text("Leave Without Saving")
+
+                Text(
+                    text = "Save local changes to \"$projectName\" before leaving?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isSaving) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "Saving project locally…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onCancel,
-                    enabled = !isSaving,
-                    shape = CircleShape,
-                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("unsaved_cancel_button")
+
+                if (!errorText.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = errorText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Cancel")
+                    Button(
+                        onClick = onSaveAndLeave,
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("unsaved_save_and_leave_button")
+                    ) {
+                        Text(if (isSaving) "Saving…" else "Save & Leave")
+                    }
+                    OutlinedButton(
+                        onClick = onLeaveWithoutSaving,
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("unsaved_discard_button")
+                    ) {
+                        Text("Leave Without Saving")
+                    }
+                    TextButton(
+                        onClick = onCancel,
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("unsaved_cancel_button")
+                    ) {
+                        Text("Cancel")
+                    }
                 }
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -258,7 +343,7 @@ fun ToolCommandSearchDialog(
                     Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("No matching tools found", style = MaterialTheme.typography.titleSmall)
-                            TextButton(onClick = { query = "" }) { Text("Clear Search") }
+                            TextButton(onClick = { query = "" }, shape = CircleShape) { Text("Clear Search") }
                         }
                     }
                 } else {

@@ -87,14 +87,18 @@ void MeshGpuCache::bindCommonVertexAttribs(const GpuMesh& mesh, GLuint sharedIns
 GpuMesh* MeshGpuCache::find(const std::string& signature) {
     auto it = map_.find(signature);
     if (it == map_.end()) return nullptr;
-    lruOrder_.splice(lruOrder_.begin(), lruOrder_, it->second.lruIt);
+    if (it->second.lruIt != lruOrder_.begin()) {
+        lruOrder_.splice(lruOrder_.begin(), lruOrder_, it->second.lruIt);
+    }
     return &it->second.mesh;
 }
 
 GpuMesh* MeshGpuCache::upload(PendingMeshData&& data, GLuint sharedInstanceVbo, size_t maxEntries) {
     auto existing = map_.find(data.signature);
     if (existing != map_.end()) {
-        lruOrder_.splice(lruOrder_.begin(), lruOrder_, existing->second.lruIt);
+        if (existing->second.lruIt != lruOrder_.begin()) {
+            lruOrder_.splice(lruOrder_.begin(), lruOrder_, existing->second.lruIt);
+        }
         return &existing->second.mesh;
     }
 

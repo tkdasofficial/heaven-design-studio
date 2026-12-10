@@ -3,6 +3,7 @@ package com.heaven.studio.android.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -36,12 +37,13 @@ internal fun FacialAndLipSyncPanel3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val caps = ui3D.activeFacialCapabilities ?: FacialAndLipSyncEngine.inspectFacialRigCapabilities(
         scene.objects,
-        ui3D.selectedObjectIds.firstOrNull()
+        ui3D.primarySelectedObjectId ?: ui3D.selectedObjectIds.firstOrNull()
     )
     val activeClip = Workspace3DPhase6AnimationController.resolveActiveClip(scene)
     val audioLauncher = rememberLauncherForActivityResult(
@@ -51,7 +53,7 @@ internal fun FacialAndLipSyncPanel3D(
     }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Facial Animation & Lip-Sync")
@@ -140,7 +142,8 @@ internal fun ShapeKeysStudioPanel3D(
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val targetMesh = primarySelected?.takeIf { it.kind == ObjectKind3D.MESH }
@@ -148,7 +151,7 @@ internal fun ShapeKeysStudioPanel3D(
     var newKeyName by remember { mutableStateOf("") }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Morph Targets / Shape Keys")
@@ -223,11 +226,12 @@ internal fun MechanicalDriversPanel3D(
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Mechanical & Vehicle Drivers")
@@ -303,14 +307,15 @@ internal fun StateMachinePanel3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val sliderCols = SliderDefaults.colors(thumbColor = sc.activeFill, activeTrackColor = sc.activeFill, inactiveTrackColor = sc.buttonIdleBorder)
     val sm = scene.stateMachine
     val clips = scene.animationClips.ifEmpty { listOf(Workspace3DPhase6AnimationController.resolveActiveClip(scene)) }
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

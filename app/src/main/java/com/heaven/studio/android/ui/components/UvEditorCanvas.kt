@@ -26,6 +26,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -401,6 +403,12 @@ fun UvEditorPane(
             }
             val facePathScratch = remember { Path() }
             val lassoPathScratch = remember { Path() }
+            val idleVertPtsScratch = remember { ArrayList<Offset>(256) }
+            val axisX70 = remember { AxisXColor.copy(alpha = 0.7f) }
+            val axisY70 = remember { AxisYColor.copy(alpha = 0.7f) }
+            val danger35 = remember(sc) { dangerCol.copy(alpha = 0.35f) }
+            val selPrimary85 = remember(sc) { selPrimary.copy(alpha = 0.85f) }
+            val selSecondary16 = remember(sc) { selSecondary.copy(alpha = 0.16f) }
             val selectionDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
             val drawnEdgesScratch = remember { HashSet<Long>(256) }
             val pinnedSet = remember(displayMap?.revision, displayMap?.pinnedUvVertices) {
@@ -457,8 +465,8 @@ fun UvEditorPane(
                 }
 
                 // 5. Coordinate Axes (U = X red, V = Y green)
-                drawLine(AxisXColor.copy(alpha = 0.7f), Offset(0f, uvToY(0f)), Offset(size.width, uvToY(0f)), strokeWidth = 1.6f)
-                drawLine(AxisYColor.copy(alpha = 0.7f), Offset(uvToX(0f), 0f), Offset(uvToX(0f), size.height), strokeWidth = 1.6f)
+                drawLine(axisX70, Offset(0f, uvToY(0f)), Offset(size.width, uvToY(0f)), strokeWidth = 1.6f)
+                drawLine(axisY70, Offset(uvToX(0f), 0f), Offset(uvToX(0f), size.height), strokeWidth = 1.6f)
 
                 // 6. UV Faces (with diagnostic heatmap / selection tint)
                 val map = displayMap
@@ -517,6 +525,7 @@ fun UvEditorPane(
 
                     // 8. Vertices & Pinned UV rings (drawn clearly when vertex count reasonable or in vertex mode)
                     val showAllVerts = selection.mode == UvSelectionMode.VERTEX || map.uvVertexCount <= 600
+                    idleVertPtsScratch.clear()
                     for (ui in 0 until map.uvVertexCount) {
                         val isPin = ui in pinnedSet
                         val isSel = ui in selectedVerts
@@ -524,13 +533,23 @@ fun UvEditorPane(
                         val sx = uvToX(map.uvCoords[ui * 2])
                         val sy = uvToY(map.uvCoords[ui * 2 + 1])
                         if (isPin) {
-                            drawCircle(dangerCol, radius = 6.5f, center = Offset(sx, sy), style = Stroke(2f))
-                            drawCircle(dangerCol.copy(alpha = 0.35f), radius = 2.8f, center = Offset(sx, sy))
+                            val pt = Offset(sx, sy)
+                            drawCircle(dangerCol, radius = 6.5f, center = pt, style = Stroke(2f))
+                            drawCircle(danger35, radius = 2.8f, center = pt)
                         } else if (isSel) {
                             drawCircle(selPrimary, radius = 4.6f, center = Offset(sx, sy))
                         } else {
-                            drawCircle(vertIdleCol, radius = 2.2f, center = Offset(sx, sy))
+                            idleVertPtsScratch.add(Offset(sx, sy))
                         }
+                    }
+                    if (idleVertPtsScratch.isNotEmpty()) {
+                        drawPoints(
+                            points = idleVertPtsScratch,
+                            pointMode = PointMode.Points,
+                            color = vertIdleCol,
+                            strokeWidth = 4.4f,
+                            cap = StrokeCap.Round
+                        )
                     }
 
                     // 9. Selection bounding box & transform gizmo handle
@@ -548,7 +567,7 @@ fun UvEditorPane(
                             val bx0 = uvToX(sMinU); val by0 = uvToY(sMaxV)
                             val bx1 = uvToX(sMaxU); val by1 = uvToY(sMinV)
                             drawRect(
-                                color = selPrimary.copy(alpha = 0.85f),
+                                color = selPrimary85,
                                 topLeft = Offset(bx0 - 4f, by0 - 4f),
                                 size = Size((bx1 - bx0) + 8f, (by1 - by0) + 8f),
                                 style = Stroke(1.5f, pathEffect = selectionDashEffect)
@@ -566,7 +585,7 @@ fun UvEditorPane(
                 if (ms != null && me != null) {
                     val left = min(ms.x, me.x); val top = min(ms.y, me.y)
                     val w = abs(me.x - ms.x); val h = abs(me.y - ms.y)
-                    drawRect(selSecondary.copy(alpha = 0.16f), topLeft = Offset(left, top), size = Size(w, h))
+                    drawRect(selSecondary16, topLeft = Offset(left, top), size = Size(w, h))
                     drawRect(selSecondary, topLeft = Offset(left, top), size = Size(w, h), style = Stroke(1.6f))
                 }
                 if (lassoPoints.size >= 2) {

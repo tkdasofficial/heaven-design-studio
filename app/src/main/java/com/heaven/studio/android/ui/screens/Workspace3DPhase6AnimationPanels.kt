@@ -3,6 +3,7 @@ package com.heaven.studio.android.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -40,7 +41,9 @@ fun LeftAnimationStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     primarySelected: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState(),
+    tabScrollStates: Map<AnimWorkspaceSubTab, ScrollState> = emptyMap()
 ) {
     val sc = LocalStudioColors.current
     val studioTabs = remember {
@@ -62,7 +65,7 @@ fun LeftAnimationStudioPage3D(
         val isCompactHeight = maxHeight < 130.dp
         val spacing = if (maxHeight < 210.dp) 4.dp else 6.dp
         val pageScrollModifier = if (isCompactHeight) {
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().verticalScroll(scrollState)
         } else {
             Modifier.fillMaxSize()
         }
@@ -117,16 +120,17 @@ fun LeftAnimationStudioPage3D(
             }
             Box(modifier = contentBoxModifier) {
                 val innerScroll = !isCompactHeight
+                val activeTabScroll = tabScrollStates[activeTab] ?: rememberScrollState()
                 when (activeTab) {
-                    AnimWorkspaceSubTab.CLIPS -> ClipsAndMarkersPanel3D(scene, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.LAYERS -> LayersAndMasksPanel3D(ui3D, scene, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.POSES -> PoseLibraryPanel3D(scene, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.CHARACTER_RETARGET -> CharacterAndRetargetPanel3D(ui3D, scene, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.FACIAL_LIPSYNC -> FacialAndLipSyncPanel3D(ui3D, scene, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.SHAPE_KEYS -> ShapeKeysStudioPanel3D(scene, primarySelected, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.MECHANICAL -> MechanicalDriversPanel3D(scene, primarySelected, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.STATE_MACHINE -> StateMachinePanel3D(ui3D, scene, viewModel, innerScroll)
-                    AnimWorkspaceSubTab.BAKE_CLEANUP -> BakeAndCleanupPanel3D(ui3D, viewModel, innerScroll)
+                    AnimWorkspaceSubTab.CLIPS -> ClipsAndMarkersPanel3D(scene, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.LAYERS -> LayersAndMasksPanel3D(ui3D, scene, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.POSES -> PoseLibraryPanel3D(scene, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.CHARACTER_RETARGET -> CharacterAndRetargetPanel3D(ui3D, scene, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.FACIAL_LIPSYNC -> FacialAndLipSyncPanel3D(ui3D, scene, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.SHAPE_KEYS -> ShapeKeysStudioPanel3D(scene, primarySelected, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.MECHANICAL -> MechanicalDriversPanel3D(scene, primarySelected, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.STATE_MACHINE -> StateMachinePanel3D(ui3D, scene, viewModel, innerScroll, activeTabScroll)
+                    AnimWorkspaceSubTab.BAKE_CLEANUP -> BakeAndCleanupPanel3D(ui3D, viewModel, innerScroll, activeTabScroll)
                     else -> Unit
                 }
             }
@@ -143,7 +147,8 @@ fun Workspace3DPhase6RightAnimationPage(
     scene: Workspace3DDocument,
     ui3D: Workspace3DUiState,
     selectedObject: SceneObject3D?,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var interpolation by remember { mutableStateOf(KeyframeInterpolationType.BEZIER) }
@@ -152,7 +157,7 @@ fun Workspace3DPhase6RightAnimationPage(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
@@ -225,23 +230,6 @@ fun Workspace3DPhase6RightAnimationPage(
                 modifier = Modifier.weight(1f)
             )
         }
-
-        StudioPrimaryButton(
-            label = "Open Full Animation Studio",
-            icon = Icons.Outlined.MovieCreation,
-            onClick = {
-                viewModel.set3DMode(Mode3D.ANIMATE)
-                viewModel.navigateLeft3D(LeftPanelPage3D.ANIMATION_STUDIO)
-            },
-            testTag = "right_open_anim_studio_btn",
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Text(
-            "Supports Keyframe Transform, Bones, Morph Shape Keys, Lights, Cameras & Materials.",
-            style = MaterialTheme.typography.labelSmall,
-            color = sc.textSecondary
-        )
     }
 }
 
@@ -249,7 +237,8 @@ fun Workspace3DPhase6RightAnimationPage(
 internal fun ClipsAndMarkersPanel3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeClip = Workspace3DPhase6AnimationController.resolveActiveClip(scene)
@@ -259,7 +248,7 @@ internal fun ClipsAndMarkersPanel3D(
     var customFpsText by remember(activeClip.id, activeClip.fps) { mutableStateOf(activeClip.fps.toString()) }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Animation Clips (${scene.animationClips.size})")
@@ -376,14 +365,15 @@ internal fun LayersAndMasksPanel3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeClip = Workspace3DPhase6AnimationController.resolveActiveClip(scene)
     var newLayerName by remember { mutableStateOf("") }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Animation Layers & Bone Masks")
@@ -463,7 +453,8 @@ internal fun LayersAndMasksPanel3D(
 internal fun PoseLibraryPanel3D(
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var poseName by remember { mutableStateOf("") }
@@ -471,7 +462,7 @@ internal fun PoseLibraryPanel3D(
     var selectedOnly by remember { mutableStateOf(false) }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Pose Library & Mirroring")
@@ -528,7 +519,8 @@ internal fun CharacterAndRetargetPanel3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val activeClip = Workspace3DPhase6AnimationController.resolveActiveClip(scene)
@@ -543,7 +535,7 @@ internal fun CharacterAndRetargetPanel3D(
     var footEnd by remember { mutableStateOf(minOf(activeClip.endFrame, activeClip.startFrame + 15)) }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioSectionLabel("Character Motion & BVH Retargeting")
@@ -683,13 +675,14 @@ internal fun CharacterAndRetargetPanel3D(
 internal fun BakeAndCleanupPanel3D(
     ui3D: Workspace3DUiState,
     viewModel: WorkspaceViewModel,
-    scrollEnabled: Boolean = true
+    scrollEnabled: Boolean = true,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     var rdpTol by remember { mutableStateOf(0.02f) }
 
     Column(
-        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),
+        modifier = if (scrollEnabled) Modifier.fillMaxSize().verticalScroll(scrollState) else Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         StudioSectionLabel("Baking & Curve Cleanup")

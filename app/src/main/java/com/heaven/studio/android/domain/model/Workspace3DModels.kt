@@ -66,8 +66,7 @@ enum class LeftPanelPage3D(val title: String) {
     MATERIAL_STUDIO("Material Studio"),
     TEXTURE_PAINT_STUDIO("Texture & Paint"),
     TEXTURE_BAKE_STUDIO("Bake & Optimize"),
-    ANIMATION_STUDIO("Animation Studio"),
-    OBJECT_ORGANIZATION("Organize")
+    ANIMATION_STUDIO("Animation Studio")
 }
 
 enum class RightPanelPage3D(val title: String) {
@@ -475,15 +474,19 @@ enum class EditSelectionMode(val label: String) {
 }
 
 enum class EditTool3D(val label: String, val isStagedPreview: Boolean = false) {
+    ADD_VERTEX("Add Vertex", false),
+    ADD_EDGE_FACE("Edge / Face", false),
     EXTRUDE("Extrude", false),
     EXTRUDE_INDIVIDUAL("Extrude Indiv.", false),
     INSET("Inset", false),
     INSET_INDIVIDUAL("Inset Indiv.", false),
     BEVEL("Bevel", false),
     SUBDIVIDE("Subdivide", false),
+    UNSUBDIVIDE("Un-Subdivide", false),
     LOOP_CUT("Loop Cut", false),
     KNIFE("Knife Cut", false),
     BISECT("Bisect", false),
+    CONNECT("Connect", false),
     BRIDGE("Bridge Loops", false),
     FILL("Fill", false),
     GRID_FILL("Grid Fill", false),
@@ -498,6 +501,7 @@ enum class EditTool3D(val label: String, val isStagedPreview: Boolean = false) {
     MIRROR_EDIT("Mirror Geom", false),
     SHEAR("Shear", false),
     SHRINK_FATTEN("Shrink/Fatten", false),
+    PUSH_PULL("Push / Pull", false),
     MERGE("Merge", false),
     WELD("Weld", false),
     DISSOLVE("Dissolve", false),
@@ -506,12 +510,15 @@ enum class EditTool3D(val label: String, val isStagedPreview: Boolean = false) {
     TRIANGULATE("Triangulate", false),
     QUADRANGULATE("Quadrangulate", false),
     RECALCULATE_NORMALS("Recalc Normals", false),
+    FLIP_NORMALS("Flip Normals", false),
     SMOOTH("Smooth", false),
+    RANDOMIZE("Randomize", false),
     FLATTEN("Flatten", false),
     DECIMATE("Decimate", false),
     REMESH("Remesh", false),
     RETOPOLOGY("Retopology", false),
     CLEANUP("Mesh Cleanup", false),
+    SPLIT("Split", false),
     SEPARATE("Separate", false),
     DELETE_COMPONENTS("Delete", false)
 }

@@ -710,6 +710,38 @@ fun StudioSliderRow(
 }
 
 @Composable
+fun StudioColorSwatchStrip(
+    colors: List<Long>,
+    selectedArgb: Long,
+    testTagPrefix: String,
+    onSelect: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val sc = LocalStudioColors.current
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        colors.forEachIndexed { idx, argb ->
+            val selected = selectedArgb == argb
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(argb))
+                    .border(
+                        width = if (selected) 2.5.dp else 1.dp,
+                        color = if (selected) sc.activeFill else sc.hairlineBorder,
+                        shape = CircleShape
+                    )
+                    .clickable { onSelect(argb) }
+                    .testTag("${testTagPrefix}_$idx")
+            )
+        }
+    }
+}
+
+@Composable
 fun StudioOnOffToggle(
     label: String,
     checked: Boolean,

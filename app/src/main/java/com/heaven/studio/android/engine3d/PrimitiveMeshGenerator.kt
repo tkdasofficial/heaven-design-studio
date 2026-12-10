@@ -951,7 +951,27 @@ object PrimitiveMeshGenerator {
     ): MeshBuffers {
         val verts = cm.vertices
         val vCount = verts.size / 3
-        if (vCount <= 0 || cm.triangleIndices.size < 3) return createEmptyGizmo()
+        if (vCount <= 0) return createEmptyGizmo()
+
+        val colors = cm.vertexColors?.takeIf { it.size == verts.size }
+        if (cm.triangleIndices.size < 3) {
+            val normsZero = if (cm.normals.size == verts.size) {
+                cm.normals
+            } else {
+                FloatArray(verts.size) { idx -> if (idx % 3 == 1) 1f else 0f }
+            }
+            return MeshBuffers(
+                vertices = verts,
+                normals = normsZero,
+                triangleIndices = ShortArray(0),
+                wireIndices = cm.wireIndices,
+                vertexCount = vCount,
+                edgeCount = cm.wireIndices.size / 2,
+                faceCount = 0,
+                triangleCount = 0,
+                vertexColors = colors
+            )
+        }
 
         val norms = if (cm.normals.size == verts.size) {
             cm.normals
@@ -968,7 +988,6 @@ object PrimitiveMeshGenerator {
                 symmetryScore = cm.symmetryScore
             ).normals
         }
-        val colors = cm.vertexColors?.takeIf { it.size == verts.size }
 
         var tris = cm.triangleIndices
         var wires = cm.wireIndices

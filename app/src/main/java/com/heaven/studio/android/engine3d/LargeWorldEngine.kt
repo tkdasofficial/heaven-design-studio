@@ -147,6 +147,7 @@ class InstanceTransformEntry(
     var relZ: Float = 0f,
     var boundingRadius: Float = 0f,
     var isSelected: Boolean = false,
+    var isPrimarySelected: Boolean = false,
     val modelMatrix: FloatArray = FloatArray(16)
 ) {
     val worldPos: Vec3d get() = Vec3d(worldX, worldY, worldZ)
@@ -387,6 +388,7 @@ class LargeWorldEngine {
         var camDist: Double = 0.0
         var lod: LodTier = LodTier.LOD0_HIGH
         var isSelected: Boolean = false
+        var isPrimarySelected: Boolean = false
     }
 
     private class Occluder {
@@ -450,7 +452,8 @@ class LargeWorldEngine {
         scene: Workspace3DDocument,
         selectedIds: Set<String>,
         aspect: Float,
-        adaptive: AdaptiveScalabilityConfig
+        adaptive: AdaptiveScalabilityConfig,
+        primarySelectedId: String? = selectedIds.firstOrNull()
     ): LargeWorldFramePlan {
         frameCounter++
         val cam = scene.camera
@@ -584,6 +587,7 @@ class LargeWorldEngine {
                 cand.camDist = camDist
                 cand.lod = lod
                 cand.isSelected = isSelected
+                cand.isPrimarySelected = isSelected && (obj.id == primarySelectedId)
                 candidatesScratch.add(cand)
             }
         }
@@ -683,14 +687,19 @@ class LargeWorldEngine {
             }
             var slots = batchKeyCache[c.obj]
             if (slots == null) {
-                slots = arrayOfNulls(8) // 4 LOD tiers * 2 selection states
+                slots = arrayOfNulls(12) // 4 LOD tiers * 3 selection tiers (unselected, secondary, primary)
                 batchKeyCache[c.obj] = slots
             }
-            val slotIdx = (c.lod.ordinal shl 1) or (if (c.isSelected) 1 else 0)
+            val selTier = when {
+                c.isPrimarySelected -> 2
+                c.isSelected -> 1
+                else -> 0
+            }
+            val slotIdx = (c.lod.ordinal * 3) + selTier
             var batchKey = slots[slotIdx]
             if (batchKey == null) {
                 val meshKey = PrimitiveMeshGenerator.meshSignature(c.obj, segCap, c.lod)
-                batchKey = "$meshKey|${c.obj.materialId}|${c.obj.kind}|${c.isSelected}"
+                batchKey = "$meshKey|${c.obj.materialId}|${c.obj.kind}|$selTier"
                 slots[slotIdx] = batchKey
             }
             val instEntry = if (instancePoolCursor < instanceEntryPool.size) {
@@ -718,6 +727,7 @@ class LargeWorldEngine {
             instEntry.relZ = c.relZ
             instEntry.boundingRadius = c.radius
             instEntry.isSelected = c.isSelected
+            instEntry.isPrimarySelected = c.isPrimarySelected
 
             if (!batchProtoScratch.containsKey(batchKey)) {
                 batchProtoScratch[batchKey] = c.obj to c.lod

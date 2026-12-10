@@ -398,7 +398,22 @@ object Workspace3DPhase2Controller {
         ui3D: Workspace3DUiState
     ): EditToolOutcome {
         val mesh = EditableMesh.fromSceneObject(obj)
-        if (mesh.vertices.isEmpty() || mesh.faces.isEmpty()) {
+        val canRunWithoutFaces = tool in setOf(
+            EditTool3D.ADD_VERTEX,
+            EditTool3D.ADD_EDGE_FACE,
+            EditTool3D.FILL,
+            EditTool3D.GRID_FILL,
+            EditTool3D.CONNECT,
+            EditTool3D.EXTRUDE,
+            EditTool3D.DELETE_COMPONENTS,
+            EditTool3D.MIRROR_EDIT,
+            EditTool3D.PUSH_PULL,
+            EditTool3D.RANDOMIZE,
+            EditTool3D.WELD,
+            EditTool3D.MERGE,
+            EditTool3D.CLEANUP
+        )
+        if ((mesh.vertices.isEmpty() && tool != EditTool3D.ADD_VERTEX) || (mesh.faces.isEmpty() && !canRunWithoutFaces)) {
             return EditToolOutcome(obj, null, MeshSelectionSet(), "Object has no editable geometry")
         }
         val sel = MeshSelectionSet(ui3D.selectedVertices, ui3D.selectedEdges, ui3D.selectedFaces)
@@ -406,14 +421,14 @@ object Workspace3DPhase2Controller {
         val segs = ui3D.editSegments.coerceIn(1, 6)
 
         val fallbackFaces = sel.resolvedFaces(mesh, ui3D.editSelectionMode).ifEmpty {
-            setOf(0.coerceAtMost(mesh.faces.lastIndex))
+            if (mesh.faces.isEmpty()) emptySet() else setOf(0)
         }
         val fallbackEdges = sel.resolvedEdges(mesh, ui3D.editSelectionMode).ifEmpty {
             val all = mesh.uniqueEdges()
             if (all.isNotEmpty()) setOf(all.first()) else emptySet()
         }
         val fallbackVerts = sel.resolvedVertices(mesh, ui3D.editSelectionMode).ifEmpty {
-            mesh.faces.firstOrNull()?.toSet() ?: emptySet()
+            mesh.faces.firstOrNull()?.toSet() ?: mesh.vertices.indices.take(3).toSet()
         }
 
         var spawnedObj: SceneObject3D? = null
@@ -421,6 +436,31 @@ object Workspace3DPhase2Controller {
         var msg = "${tool.label} applied"
 
         val resultMesh: EditableMesh = when (tool) {
+            EditTool3D.ADD_VERTEX -> {
+                val base = if (sel.vertices.isNotEmpty()) {
+                    val vList = sel.vertices.filter { it in mesh.vertices.indices }
+                    if (vList.isNotEmpty()) {
+                        val c = vList.fold(Vec3(0f, 0f, 0f)) { acc, v -> acc + mesh.vertices[v] } * (1f / vList.size)
+                        c + Vec3(amt.takeIf { abs(it) > 0.02f } ?: 0.45f, 0f, 0f)
+                    } else Vec3(0f, 0f, 0f)
+                } else if (mesh.vertices.isEmpty()) {
+                    Vec3(0f, 0f, 0f)
+                } else {
+                    mesh.centerOfBounds() + Vec3(amt.takeIf { abs(it) > 0.02f } ?: 0.5f, 0.2f, 0f)
+                }
+                val (m, vIdx) = MeshEditingEngine.addVertex(mesh, base)
+                nextSel = MeshSelectionSet(vertices = setOf(vIdx))
+                msg = "Added vertex #$vIdx"
+                m
+            }
+            EditTool3D.ADD_EDGE_FACE -> {
+                val selectedVerts = sel.resolvedVertices(mesh, ui3D.editSelectionMode)
+                val targetVerts = if (selectedVerts.isNotEmpty()) selectedVerts else fallbackVerts
+                val (m, selOut, status) = MeshEditingEngine.addEdgeOrFace(mesh, targetVerts)
+                nextSel = selOut
+                msg = status
+                m
+            }
             EditTool3D.EXTRUDE -> {
                 when (ui3D.editSelectionMode) {
                     EditSelectionMode.EDGE -> {
@@ -475,6 +515,7 @@ object Workspace3DPhase2Controller {
                     MeshEditingEngine.subdivideCatmullClark(mesh, levels = 1)
                 }
             }
+            EditTool3D.UNSUBDIVIDE -> MeshTopologyEngine.unsubdivide(mesh, iterations = 1)
             EditTool3D.LOOP_CUT -> {
                 val seedEdge = fallbackEdges.firstOrNull() ?: mesh.uniqueEdges().firstOrNull()
                 if (seedEdge != null) {
@@ -493,15 +534,37 @@ object Workspace3DPhase2Controller {
                 val n = axisVec(ui3D.axisConstraint)
                 MeshTopologyEngine.bisectPlane(mesh, center, n, clearOuter = true, fillCap = true)
             }
-            EditTool3D.BRIDGE -> {
-                val edges = fallbackEdges.toList()
-                val half = (edges.size / 2).coerceAtLeast(1)
-                val loopA = edges.take(half).toSet()
-                val loopB = if (edges.size >= 2) edges.drop(half).toSet() else mesh.uniqueEdges().takeLast(half).toSet()
-                MeshTopologyEngine.bridgeEdgeLoops(mesh, loopA, loopB)
+            EditTool3D.CONNECT -> {
+                val activeSel = if (sel.isEmpty()) MeshSelectionSet(vertices = fallbackVerts, edges = fallbackEdges, faces = fallbackFaces) else sel
+                MeshTopologyEngine.connectSelection(mesh, activeSel, ui3D.editSelectionMode)
             }
-            EditTool3D.FILL -> MeshTopologyEngine.fillHole(mesh, fallbackEdges)
-            EditTool3D.GRID_FILL -> MeshTopologyEngine.gridFill(mesh, fallbackEdges)
+            EditTool3D.BRIDGE -> {
+                if (ui3D.editSelectionMode == EditSelectionMode.VERTEX && sel.vertices.size >= 4) {
+                    val verts = sel.vertices.toList()
+                    val half = verts.size / 2
+                    MeshTopologyEngine.bridgeVertexSets(mesh, verts.take(half), verts.drop(half))
+                } else {
+                    val edges = fallbackEdges.toList()
+                    val half = (edges.size / 2).coerceAtLeast(1)
+                    val loopA = edges.take(half).toSet()
+                    val loopB = if (edges.size >= 2) edges.drop(half).toSet() else mesh.uniqueEdges().takeLast(half).toSet()
+                    MeshTopologyEngine.bridgeEdgeLoops(mesh, loopA, loopB)
+                }
+            }
+            EditTool3D.FILL -> {
+                if (ui3D.editSelectionMode == EditSelectionMode.VERTEX && sel.vertices.size >= 3) {
+                    MeshTopologyEngine.fillFromVertices(mesh, sel.vertices)
+                } else {
+                    MeshTopologyEngine.fillHole(mesh, fallbackEdges)
+                }
+            }
+            EditTool3D.GRID_FILL -> {
+                if (ui3D.editSelectionMode == EditSelectionMode.VERTEX && sel.vertices.size >= 3) {
+                    MeshTopologyEngine.gridFillFromVertices(mesh, sel.vertices)
+                } else {
+                    MeshTopologyEngine.gridFill(mesh, fallbackEdges)
+                }
+            }
             EditTool3D.POKE -> MeshTopologyEngine.pokeFaces(mesh, fallbackFaces, offset = amt * 0.25f)
             EditTool3D.SPIN -> MeshTopologyEngine.spin(mesh, fallbackFaces, axis = axisVec(ui3D.axisConstraint), steps = 8, angleDeg = 360f)
             EditTool3D.SCREW -> MeshTopologyEngine.screw(mesh, fallbackFaces, axis = axisVec(ui3D.axisConstraint), steps = 10, angleDeg = 360f, screwOffset = 1.2f)
@@ -517,6 +580,7 @@ object Workspace3DPhase2Controller {
             EditTool3D.MIRROR_EDIT -> MeshEditingEngine.mirrorGeometry(mesh, axis = ui3D.axisConstraint.label.takeIf { it in setOf("X", "Y", "Z") } ?: "X")
             EditTool3D.SHEAR -> MeshEditingEngine.shearGeometry(mesh, fallbackVerts, amount = amt, axis = ui3D.axisConstraint.label)
             EditTool3D.SHRINK_FATTEN -> MeshEditingEngine.shrinkFatten(mesh, fallbackVerts, distance = amt * 0.35f)
+            EditTool3D.PUSH_PULL -> MeshEditingEngine.pushPull(mesh, fallbackVerts, distance = amt * 0.35f)
             EditTool3D.MERGE -> {
                 nextSel = MeshSelectionSet()
                 MeshEditingEngine.mergeVertices(mesh, fallbackVerts, MergeMode.CENTER)
@@ -540,12 +604,20 @@ object Workspace3DPhase2Controller {
             EditTool3D.TRIANGULATE -> MeshTopologyEngine.triangulate(mesh, if (sel.faces.isNotEmpty()) sel.faces else null)
             EditTool3D.QUADRANGULATE -> MeshTopologyEngine.quadrangulate(mesh)
             EditTool3D.RECALCULATE_NORMALS -> MeshTopologyEngine.recalculateNormalsConsistent(mesh)
+            EditTool3D.FLIP_NORMALS -> MeshTopologyEngine.flipNormals(mesh, if (sel.faces.isNotEmpty()) sel.faces else null)
             EditTool3D.SMOOTH -> MeshEditingEngine.smoothGeometry(mesh, if (sel.vertices.isNotEmpty()) fallbackVerts else null, factor = 0.45f, iterations = 2)
+            EditTool3D.RANDOMIZE -> MeshEditingEngine.randomizeVertices(mesh, if (sel.vertices.isNotEmpty() || sel.edges.isNotEmpty() || sel.faces.isNotEmpty()) fallbackVerts else null, amount = amt, seed = mesh.vertices.size + segs)
             EditTool3D.FLATTEN -> MeshEditingEngine.flattenGeometry(mesh, fallbackVerts, strength = 1.0f)
             EditTool3D.DECIMATE -> RetopologyEngine.decimateEdgeCollapse(mesh, targetRatio = 0.65f)
             EditTool3D.REMESH -> RetopologyEngine.voxelRemesh(mesh, resolution = 16)
             EditTool3D.RETOPOLOGY -> RetopologyEngine.retopologizeQuadGrid(mesh, targetResolution = 16)
             EditTool3D.CLEANUP -> MeshTopologyEngine.cleanupMesh(mesh, weldThreshold = 0.002f)
+            EditTool3D.SPLIT -> {
+                val (m, splitFaces) = MeshEditingEngine.splitSelection(mesh, sel.takeUnless { it.isEmpty() } ?: MeshSelectionSet(faces = fallbackFaces), ui3D.editSelectionMode)
+                nextSel = MeshSelectionSet(faces = splitFaces)
+                msg = "Split ${splitFaces.size} face(s) into island"
+                m
+            }
             EditTool3D.SEPARATE -> {
                 val (remain, separated) = MeshEditingEngine.separateBySelection(mesh, sel, ui3D.editSelectionMode)
                 if (separated.faces.isNotEmpty()) {

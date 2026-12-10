@@ -1,6 +1,7 @@
 package com.heaven.studio.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,7 +39,8 @@ import kotlin.math.roundToInt
 internal fun LeftSkeletonStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -60,7 +62,7 @@ internal fun LeftSkeletonStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (ui3D.rigJobActive) {
@@ -462,7 +464,7 @@ internal fun LeftSkeletonStudioPage3D(
                             Text("Apply", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             IconButton(
                                 onClick = { viewModel.duplicateSkeletonTemplate(tpl.id) },
-                                modifier = Modifier.size(36.dp).testTag("duplicate_tpl_${tpl.id}")
+                                modifier = Modifier.size(36.dp).clip(CircleShape).testTag("duplicate_tpl_${tpl.id}")
                             ) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = "Duplicate template", tint = sc.textSecondary)
                             }
@@ -472,13 +474,13 @@ internal fun LeftSkeletonStudioPage3D(
                                         editingTemplateId = if (editingTemplateId == tpl.id) null else tpl.id
                                         templateRenameDraft = tpl.name
                                     },
-                                    modifier = Modifier.size(36.dp).testTag("edit_tpl_${tpl.id}")
+                                    modifier = Modifier.size(36.dp).clip(CircleShape).testTag("edit_tpl_${tpl.id}")
                                 ) {
                                     Icon(Icons.Outlined.Edit, contentDescription = "Rename template", tint = sc.textSecondary)
                                 }
                                 IconButton(
                                     onClick = { viewModel.deleteSkeletonTemplate(tpl.id) },
-                                    modifier = Modifier.size(36.dp).testTag("delete_tpl_${tpl.id}")
+                                    modifier = Modifier.size(36.dp).clip(CircleShape).testTag("delete_tpl_${tpl.id}")
                                 ) {
                                     Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete template", tint = sc.danger)
                                 }
@@ -516,7 +518,8 @@ internal fun LeftSkeletonStudioPage3D(
 internal fun LeftRiggingStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolveTargetArmatureFromList(scene.objects) }
@@ -530,7 +533,7 @@ internal fun LeftRiggingStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Rigging Mode single ON / OFF Toggle
@@ -794,7 +797,8 @@ internal fun LeftRiggingStudioPage3D(
 internal fun LeftIkConstraintsStudioPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolveTargetArmatureFromList(scene.objects) }
@@ -804,7 +808,7 @@ internal fun LeftIkConstraintsStudioPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioOnOffToggle(
@@ -1059,7 +1063,8 @@ internal fun LeftIkConstraintsStudioPage3D(
 internal fun LeftRigValidationPosePage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val arm = remember(scene.objects, ui3D.selectedObjectIds) {
@@ -1069,7 +1074,7 @@ internal fun LeftRigValidationPosePage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioOnOffToggle(
@@ -1166,7 +1171,8 @@ internal fun LeftRigValidationPosePage3D(
 internal fun RightBoneRigPropertiesPage3D(
     ui3D: Workspace3DUiState,
     scene: Workspace3DDocument,
-    viewModel: WorkspaceViewModel
+    viewModel: WorkspaceViewModel,
+    scrollState: ScrollState = rememberScrollState()
 ) {
     val sc = LocalStudioColors.current
     val armObj = remember(scene.objects, ui3D.selectedObjectIds) { viewModel.resolveTargetArmatureFromList(scene.objects) }
@@ -1193,7 +1199,7 @@ internal fun RightBoneRigPropertiesPage3D(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (ui3D.mode == Mode3D.SKELETON || ui3D.mode == Mode3D.RIGGING) {

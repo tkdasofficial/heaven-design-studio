@@ -175,7 +175,7 @@ fun CreateProjectScreen(
                             ) {
                                 Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = onCreateSubmit) { Text("Retry") }
+                                    TextButton(onClick = onCreateSubmit, shape = CircleShape) { Text("Retry") }
                                 }
                             }
                         }
@@ -267,7 +267,6 @@ fun CreateProjectScreen(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     FilterChip(selected = true, enabled = !state.isCreating, shape = CircleShape, onClick = {}, label = { Text("RGB (8-bit)") })
-                                    CapabilityBadge("CMYK / Linear staged for later")
                                 }
                             } else {
                                 // 5.3: 3D Project Setup (Empty Scene or Basic Primitive Starter ONLY)
