@@ -67,12 +67,15 @@ import com.heaven.studio.android.engine3d.Viewport3DRenderState
 import com.heaven.studio.android.engine3d.Viewport3DView
 import com.heaven.studio.android.engine3d.computeDynamicGridStep
 import com.heaven.studio.android.ui.components.ConfirmationDialog
+import com.heaven.studio.android.ui.components.DynamicHeaderToolButton
+import com.heaven.studio.android.ui.components.FloatingPrecisionController
 import com.heaven.studio.android.ui.components.NameInputDialog
 import com.heaven.studio.android.ui.components.ProjectDetailsDialog
 import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.components.UnsavedChangesDialog
 import com.heaven.studio.android.ui.components.UvEditorPane
+import com.heaven.studio.android.ui.components.selectedTool3DIcon
 import com.heaven.studio.android.ui.theme.AxisXColor
 import com.heaven.studio.android.ui.theme.AxisYColor
 import com.heaven.studio.android.ui.theme.AxisZColor
@@ -154,12 +157,18 @@ fun Workspace3DScreen(
             .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.ime))
             .clipToBounds()
     ) {
+    val workspaceMaxW = maxWidth
+    val workspaceMaxH = maxHeight
     val isCompactWorkspaceHeight = maxHeight < 480.dp
     val panelWidth = (maxWidth * 0.27f).coerceIn(196.dp, 240.dp)
     val showLeft = ui3D.activeSidePanel == SidePanel3D.LEFT
     val showRight = ui3D.activeSidePanel == SidePanel3D.RIGHT
     val canClearLeft = showLeft && (maxWidth - panelWidth - 28.dp) >= 240.dp
     val canClearRight = showRight && (maxWidth - panelWidth - 28.dp) >= 240.dp
+
+    val activeHeaderFeatures = remember(ui3D, scene.snapMode) {
+        viewModel.activeFeatures3D(scene)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Clean, Balanced Top Toolbar
@@ -169,6 +178,7 @@ fun Workspace3DScreen(
             ui3D = ui3D,
             displayMode = scene.displayMode,
             liveCameraFlow = viewModel.liveCamera3D,
+            activeFeatures = activeHeaderFeatures,
             showProjectMenu = showProjectMenu,
             onToggleProjectMenu = { showProjectMenu = it },
             onHomeBack = handleLeaveRequest,
@@ -196,7 +206,9 @@ fun Workspace3DScreen(
             onToggleAnimateMode = {
                 viewModel.set3DMode(if (ui3D.mode == Mode3D.ANIMATE) Mode3D.OBJECT else Mode3D.ANIMATE)
             },
-            onExitActiveMode = { viewModel.set3DMode(Mode3D.OBJECT) },
+            onTogglePrecisionController = { viewModel.togglePrecisionController3D() },
+            onDynamicHeaderToolClick = { viewModel.onDynamicHeaderToolClick3D() },
+            onToggleHeaderFeature = { featureId -> viewModel.toggleHeaderFeature3D(featureId) },
             onOpenRename = { nameDialogError = null; showRenameDialog = true },
             onOpenSaveAs = { nameDialogError = null; showSaveAsDialog = true },
             onOpenDetails = { showProjectInfoDialog = true },
@@ -528,6 +540,33 @@ fun Workspace3DScreen(
         }
     }
 
+    if (ui3D.precisionController.enabled) {
+        val activeOpLabel = ui3D.lastSelectedTool3D?.label ?: ui3D.mode.label
+        val stepLabel = "${ui3D.transformTool.label} • ${ui3D.axisConstraint.label}"
+        FloatingPrecisionController(
+            state = ui3D.precisionController,
+            workspaceWidth = workspaceMaxW,
+            workspaceHeight = workspaceMaxH,
+            activeLabel = activeOpLabel,
+            stepLabel = stepLabel,
+            is3D = true,
+            axisConstraint = ui3D.axisConstraint,
+            activeTransformTool = ui3D.transformTool,
+            onDragOffsetDelta = { dx, dy, ww, wh, pw, ph ->
+                viewModel.updatePrecisionControllerPosition3D(dx, dy, ww, wh, pw, ph)
+            },
+            onSizeScaleChange = { viewModel.updatePrecisionControllerSettings3D(sizeScale = it) },
+            onSensitivityChange = { viewModel.updatePrecisionControllerSettings3D(sensitivity = it) },
+            onToggleSettings = { viewModel.updatePrecisionControllerSettings3D(settingsExpanded = it) },
+            onNudgeDrag = { dx, dy -> viewModel.applyPrecisionNudge3D(dx, dy, isContinuous = true) },
+            onNudgeEnd = { viewModel.finishInteractiveEdit3D() },
+            onStep = { sign -> viewModel.applyPrecisionStep3D(sign) },
+            onSelectAxis3D = { viewModel.setAxisConstraint3D(it) },
+            onSelectTransformTool3D = { viewModel.set3DTransformTool(it) },
+            onClose = { viewModel.setPrecisionControllerEnabled3D(false) }
+        )
+    }
+
     if (ui3D.nodeEditorOpen) {
         ShaderNodeEditorOverlay(ui3D = ui3D, scene = scene, viewModel = viewModel)
     }
@@ -609,6 +648,7 @@ private fun MinimalTopBar3D(
     ui3D: Workspace3DUiState,
     displayMode: ViewportDisplayMode,
     liveCameraFlow: kotlinx.coroutines.flow.StateFlow<Camera3DState>,
+    activeFeatures: List<HeaderActiveFeature>,
     showProjectMenu: Boolean,
     onToggleProjectMenu: (Boolean) -> Unit,
     onHomeBack: () -> Unit,
@@ -622,7 +662,9 @@ private fun MinimalTopBar3D(
     onToggleProjection: () -> Unit,
     onToggleMoveMode: () -> Unit,
     onToggleAnimateMode: () -> Unit,
-    onExitActiveMode: () -> Unit,
+    onTogglePrecisionController: () -> Unit,
+    onDynamicHeaderToolClick: () -> Unit,
+    onToggleHeaderFeature: (String) -> Unit,
     onOpenRename: () -> Unit,
     onOpenSaveAs: () -> Unit,
     onOpenDetails: () -> Unit,
@@ -731,35 +773,24 @@ private fun MinimalTopBar3D(
                     compact = true,
                     onClick = onToggleAnimateMode
                 )
-                if (ui3D.mode != Mode3D.OBJECT && ui3D.mode != Mode3D.ANIMATE) {
-                    Surface(
-                        color = sc.activeFill,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(onClick = onExitActiveMode)
-                            .testTag("active_mode_exit_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(
-                                text = ui3D.mode.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = sc.onActiveFill,
-                                maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Exit ${ui3D.mode.label} Mode",
-                                tint = sc.onActiveFill,
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                }
+                StudioIconButton(
+                    icon = Icons.Outlined.ControlCamera,
+                    label = if (ui3D.precisionController.enabled) "Precision Controller ON" else "Precision Controller OFF",
+                    testTag = "precision_controller_toggle",
+                    selected = ui3D.precisionController.enabled,
+                    shape = CircleShape,
+                    compact = true,
+                    onClick = onTogglePrecisionController
+                )
+                DynamicHeaderToolButton(
+                    toolIcon = ui3D.lastSelectedTool3D?.let(::selectedTool3DIcon),
+                    toolLabel = ui3D.lastSelectedTool3D?.label,
+                    isToolActive = ui3D.isHeaderToolActive,
+                    precisionControllerActive = ui3D.precisionController.enabled,
+                    activeFeatures = activeFeatures,
+                    onSingleActionClick = onDynamicHeaderToolClick,
+                    onToggleFeature = onToggleHeaderFeature
+                )
             }
 
             Spacer(Modifier.width(8.dp))
@@ -1716,6 +1747,7 @@ private fun Viewport3DLeafHost(
             materialPreviewChannel = scene.materialPreviewChannel,
             materialRevision = ui3D.materialRevision,
             texturePaintBrushRadiusPx = ui3D.paintSettings.sizePx,
+            precisionControllerActive = ui3D.precisionController.enabled,
             primarySelectedObjectId = primarySelected?.id
         ),
         liveCameraFlow = viewModel.liveCamera3D,

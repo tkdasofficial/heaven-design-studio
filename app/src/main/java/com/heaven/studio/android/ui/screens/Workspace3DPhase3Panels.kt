@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.theme.LocalStudioColors
@@ -90,22 +91,13 @@ internal fun LeftSkeletonStudioPage3D(
             }
         }
 
-        // Skeleton Mode ON / OFF control
-        StudioSectionLabel("Skeleton Mode")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudioSegmentedTab(
-                label = "Skeleton: ON",
-                selected = ui3D.mode == Mode3D.SKELETON,
-                onClick = { viewModel.set3DMode(Mode3D.SKELETON) },
-                modifier = Modifier.weight(1f).testTag("skeleton_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.SKELETON,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("skeleton_mode_off_btn")
-            )
-        }
+        // Skeleton Mode single ON / OFF Toggle
+        StudioOnOffToggle(
+            label = "Skeleton Mode",
+            checked = ui3D.mode == Mode3D.SKELETON,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.SKELETON else Mode3D.OBJECT) },
+            testTag = "skeleton_mode_toggle"
+        )
 
         // Workflow Switch (Automatic vs Manual vs Hybrid) — seamless non-destructive switching
         StudioSectionLabel("Skeleton Workflow")
@@ -211,20 +203,17 @@ internal fun LeftSkeletonStudioPage3D(
                     StudioSegmentedTab("Twist", includeTwist, { includeTwist = !includeTwist }, Modifier.weight(1f))
                 }
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioSegmentedTab(
-                    label = if (generateIk) "IK Rig: ON" else "IK Rig: OFF",
-                    selected = generateIk,
-                    onClick = { generateIk = !generateIk },
-                    modifier = Modifier.weight(1f)
-                )
-                StudioSegmentedTab(
-                    label = if (previewBeforeConfirm) "Preview: ON" else "Preview: OFF",
-                    selected = previewBeforeConfirm,
-                    onClick = { previewBeforeConfirm = !previewBeforeConfirm },
-                    modifier = Modifier.weight(1f).testTag("skeleton_preview_toggle")
-                )
-            }
+            StudioOnOffToggle(
+                label = "IK Rig Controls",
+                checked = generateIk,
+                onCheckedChange = { generateIk = it }
+            )
+            StudioOnOffToggle(
+                label = "Preview Before Confirm",
+                checked = previewBeforeConfirm,
+                onCheckedChange = { previewBeforeConfirm = it },
+                testTag = "skeleton_preview_toggle"
+            )
 
             PanelActionButton3D(
                 label = if (previewBeforeConfirm) "Preview ${selectedProfile.label} Skeleton"
@@ -293,11 +282,13 @@ internal fun LeftSkeletonStudioPage3D(
             PanelActionButton3D("+ Bone", Icons.Outlined.Add, { viewModel.addManualBone() }, Modifier.weight(1f).testTag("add_manual_bone_button"))
         }
         if (arm != null) {
-            StudioSegmentedTab(
-                label = if (ui3D.tapToPlaceBoneMode) "Tap Viewport to Place Bone: ON" else "Tap Viewport to Place Bone: OFF",
-                selected = ui3D.tapToPlaceBoneMode,
-                onClick = { viewModel.toggleTapToPlaceBoneMode() },
-                modifier = Modifier.fillMaxWidth().testTag("tap_place_bone_toggle")
+            StudioOnOffToggle(
+                label = "Tap Viewport to Place Bone",
+                checked = ui3D.tapToPlaceBoneMode,
+                onCheckedChange = { on ->
+                    if (on != ui3D.tapToPlaceBoneMode) viewModel.toggleTapToPlaceBoneMode()
+                },
+                testTag = "tap_place_bone_toggle"
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 PanelActionButton3D("Extrude", Icons.Outlined.UnfoldMore, { viewModel.extrudeActiveBone() }, Modifier.weight(1f).testTag("extrude_bone_button"))
@@ -542,22 +533,13 @@ internal fun LeftRiggingStudioPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Rigging Mode ON / OFF control
-        StudioSectionLabel("Rigging Mode")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudioSegmentedTab(
-                label = "Rigging: ON",
-                selected = ui3D.mode == Mode3D.RIGGING,
-                onClick = { viewModel.set3DMode(Mode3D.RIGGING) },
-                modifier = Modifier.weight(1f).testTag("rigging_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.RIGGING,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("rigging_mode_off_btn")
-            )
-        }
+        // Rigging Mode single ON / OFF Toggle
+        StudioOnOffToggle(
+            label = "Rigging Mode",
+            checked = ui3D.mode == Mode3D.RIGGING,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.RIGGING else Mode3D.OBJECT) },
+            testTag = "rigging_mode_toggle"
+        )
 
         StudioSectionLabel("Rigging Workflow")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -656,20 +638,18 @@ internal fun LeftRiggingStudioPage3D(
         }
 
         // Heatmap & Live Paint Controls
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = if (ui3D.weightHeatmapEnabled) "Heatmap: ON" else "Heatmap: OFF",
-                selected = ui3D.weightHeatmapEnabled,
-                onClick = { viewModel.toggleWeightHeatmap() },
-                modifier = Modifier.weight(1f).testTag("toggle_weight_heatmap_button")
-            )
-            StudioSegmentedTab(
-                label = if (ui3D.weightPaintMode) "Paint: ON" else "Paint: OFF",
-                selected = ui3D.weightPaintMode,
-                onClick = { viewModel.toggleWeightPaintMode() },
-                modifier = Modifier.weight(1f).testTag("toggle_weight_paint_button")
-            )
-        }
+        StudioOnOffToggle(
+            label = "Weight Heatmap",
+            checked = ui3D.weightHeatmapEnabled,
+            onCheckedChange = { on -> if (on != ui3D.weightHeatmapEnabled) viewModel.toggleWeightHeatmap() },
+            testTag = "toggle_weight_heatmap_button"
+        )
+        StudioOnOffToggle(
+            label = "Weight Paint Brush",
+            checked = ui3D.weightPaintMode,
+            onCheckedChange = { on -> if (on != ui3D.weightPaintMode) viewModel.toggleWeightPaintMode() },
+            testTag = "toggle_weight_paint_button"
+        )
 
         if (ui3D.weightPaintMode || ui3D.activeRigWorkflow != RigWorkflowMode.AUTOMATIC) {
             Surface(
@@ -827,21 +807,12 @@ internal fun LeftIkConstraintsStudioPage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        StudioSectionLabel("Skeleton / IK Mode")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudioSegmentedTab(
-                label = "Skeleton: ON",
-                selected = ui3D.mode == Mode3D.SKELETON,
-                onClick = { viewModel.set3DMode(Mode3D.SKELETON) },
-                modifier = Modifier.weight(1f).testTag("ik_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.SKELETON,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("ik_mode_off_btn")
-            )
-        }
+        StudioOnOffToggle(
+            label = "Skeleton Mode",
+            checked = ui3D.mode == Mode3D.SKELETON,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.SKELETON else Mode3D.OBJECT) },
+            testTag = "ik_mode_toggle"
+        )
 
         if (arm == null || bone == null) {
             Text("Create or select an Armature & Bone to configure IK/FK, Limits & Constraints.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
@@ -874,11 +845,11 @@ internal fun LeftIkConstraintsStudioPage3D(
 
         // IK / FK Solver Settings
         StudioSectionLabel("Inverse / Forward Kinematics")
-        StudioSegmentedTab(
-            label = if (bone.useIk) "IK Solver: ENABLED" else "IK Solver: DISABLED",
-            selected = bone.useIk,
-            onClick = { viewModel.configureActiveBoneIk(useIk = !bone.useIk) },
-            modifier = Modifier.fillMaxWidth().testTag("toggle_bone_ik_button")
+        StudioOnOffToggle(
+            label = "IK Solver",
+            checked = bone.useIk,
+            onCheckedChange = { on -> viewModel.configureActiveBoneIk(useIk = on) },
+            testTag = "toggle_bone_ik_button"
         )
         if (bone.useIk) {
             Text("IK ↔ FK Blend: ${(bone.ikFkBlend * 100f).roundToInt()}% IK", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
@@ -960,20 +931,17 @@ internal fun LeftIkConstraintsStudioPage3D(
 
         // Twist & Bendy Bone (B-Bone) Controls
         StudioSectionLabel("Twist & Bendy Segments")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = if (bone.isTwistBone) "Twist Bone: ON" else "Twist Bone: OFF",
-                selected = bone.isTwistBone,
-                onClick = { viewModel.updateBoneTwistAndBendy(isTwistBone = !bone.isTwistBone) },
-                modifier = Modifier.weight(1f)
-            )
-            StudioSegmentedTab(
-                label = "B-Segs: ${bone.bendySegments}",
-                selected = bone.bendySegments > 1,
-                onClick = { viewModel.updateBoneTwistAndBendy(bendySegments = if (bone.bendySegments >= 6) 1 else bone.bendySegments + 1) },
-                modifier = Modifier.weight(1f).testTag("bbone_segments_button")
-            )
-        }
+        StudioOnOffToggle(
+            label = "Twist Bone",
+            checked = bone.isTwistBone,
+            onCheckedChange = { on -> viewModel.updateBoneTwistAndBendy(isTwistBone = on) }
+        )
+        StudioSegmentedTab(
+            label = "B-Segs: ${bone.bendySegments}",
+            selected = bone.bendySegments > 1,
+            onClick = { viewModel.updateBoneTwistAndBendy(bendySegments = if (bone.bendySegments >= 6) 1 else bone.bendySegments + 1) },
+            modifier = Modifier.fillMaxWidth().testTag("bbone_segments_button")
+        )
         Text("Twist Roll Factor: ${(bone.twistFactor * 100f).roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
         Slider(
             value = bone.twistFactor.coerceIn(0f, 1f),
@@ -1104,21 +1072,12 @@ internal fun LeftRigValidationPosePage3D(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        StudioSectionLabel("Rigging Mode")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudioSegmentedTab(
-                label = "Rigging: ON",
-                selected = ui3D.mode == Mode3D.RIGGING,
-                onClick = { viewModel.set3DMode(Mode3D.RIGGING) },
-                modifier = Modifier.weight(1f).testTag("rig_val_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.RIGGING,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("rig_val_mode_off_btn")
-            )
-        }
+        StudioOnOffToggle(
+            label = "Rigging Mode",
+            checked = ui3D.mode == Mode3D.RIGGING,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.RIGGING else Mode3D.OBJECT) },
+            testTag = "rig_val_mode_toggle"
+        )
         PanelActionButton3D(
             label = "Run Comprehensive Rig Validation",
             icon = Icons.Outlined.VerifiedUser,
@@ -1217,11 +1176,11 @@ internal fun RightBoneRigPropertiesPage3D(
     if (arm == null || bone == null) {
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (ui3D.mode == Mode3D.SKELETON || ui3D.mode == Mode3D.RIGGING) {
-                PanelActionButton3D(
-                    label = "Exit ${ui3D.mode.label} (Object Mode)",
-                    icon = Icons.Outlined.ExitToApp,
-                    onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                    modifier = Modifier.fillMaxWidth().testTag("right_rig_exit_mode_btn")
+                StudioOnOffToggle(
+                    label = "${ui3D.mode.label} Mode",
+                    checked = true,
+                    onCheckedChange = { on -> if (!on) viewModel.set3DMode(Mode3D.OBJECT) },
+                    testTag = "right_rig_mode_toggle"
                 )
             }
             Text("Select an Armature bone in the 3D viewport or Skeleton Studio to inspect & edit coordinates.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
@@ -1238,11 +1197,11 @@ internal fun RightBoneRigPropertiesPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (ui3D.mode == Mode3D.SKELETON || ui3D.mode == Mode3D.RIGGING) {
-            PanelActionButton3D(
-                label = "Exit ${ui3D.mode.label} (Object Mode)",
-                icon = Icons.Outlined.ExitToApp,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.fillMaxWidth().testTag("right_rig_exit_mode_btn")
+            StudioOnOffToggle(
+                label = "${ui3D.mode.label} Mode",
+                checked = true,
+                onCheckedChange = { on -> if (!on) viewModel.set3DMode(Mode3D.OBJECT) },
+                testTag = "right_rig_mode_toggle"
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

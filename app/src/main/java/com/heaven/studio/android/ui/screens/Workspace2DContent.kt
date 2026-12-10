@@ -78,6 +78,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.engine2d.Canvas2DTransformOps
 import com.heaven.studio.android.ui.components.AiCreatePanel
+import com.heaven.studio.android.ui.components.DynamicHeaderToolButton
+import com.heaven.studio.android.ui.components.FloatingPrecisionController
 import com.heaven.studio.android.ui.components.StudioIconButton
 import com.heaven.studio.android.ui.theme.LocalStudioColors
 import com.heaven.studio.android.ui.theme.StudioColors
@@ -158,6 +160,27 @@ fun Workspace2DScreen(
                 testTag = "canvas_precision_toggle",
                 selected = ui2D.precisionMode,
                 onClick = { viewModel.toggle2DPrecisionMode() }
+            )
+            StudioIconButton(
+                icon = Icons.Outlined.ControlCamera,
+                label = if (ui2D.precisionController.enabled) "Precision Controller ON" else "Precision Controller OFF",
+                testTag = "precision_controller_toggle",
+                selected = ui2D.precisionController.enabled,
+                compact = true,
+                shape = CircleShape,
+                onClick = { viewModel.togglePrecisionController2D() }
+            )
+            val activeFeatures2D = remember(ui2D.toolActive2D, ui2D.activeTool, ui2D.precisionController.enabled, ui2D.precisionMode) {
+                viewModel.activeFeatures2D()
+            }
+            DynamicHeaderToolButton(
+                toolIcon = tool2DIcon(ui2D.activeTool),
+                toolLabel = ui2D.activeTool.label,
+                isToolActive = ui2D.toolActive2D,
+                precisionControllerActive = ui2D.precisionController.enabled,
+                activeFeatures = activeFeatures2D,
+                onSingleActionClick = { viewModel.onDynamicHeaderToolClick2D() },
+                onToggleFeature = { viewModel.toggleHeaderFeature2D(it) }
             )
         },
         leftPanelTitle = "2D Studio",
@@ -900,7 +923,31 @@ fun Workspace2DScreen(
         onOpenExport = onOpenExport,
         onOpenSettings = onOpenSettings,
         onOpenHelp = onOpenHelp,
-        onLeaveConfirmed = onLeaveConfirmed
+        onLeaveConfirmed = onLeaveConfirmed,
+        workspaceOverlay = {
+            if (ui2D.precisionController.enabled) {
+                FloatingPrecisionController(
+                    state = ui2D.precisionController,
+                    workspaceWidth = maxWidth,
+                    workspaceHeight = maxHeight,
+                    activeLabel = ui2D.activeTool.label,
+                    stepLabel = "${ui2D.toolSettings.brushSize.toInt()}px • ${(ui2D.zoom * 100).toInt()}%",
+                    is3D = false,
+                    canApplyAction2D = true,
+                    onDragOffsetDelta = { dx, dy, ww, wh, pw, ph ->
+                        viewModel.updatePrecisionControllerPosition2D(dx, dy, ww, wh, pw, ph)
+                    },
+                    onSizeScaleChange = { viewModel.updatePrecisionControllerSettings2D(sizeScale = it) },
+                    onSensitivityChange = { viewModel.updatePrecisionControllerSettings2D(sensitivity = it) },
+                    onToggleSettings = { viewModel.updatePrecisionControllerSettings2D(settingsExpanded = it) },
+                    onNudgeDrag = { dx, dy -> viewModel.applyPrecisionNudge2D(dx, dy, isContinuous = true) },
+                    onNudgeEnd = { viewModel.finishInteractiveEdit2D() },
+                    onStep = { sign -> viewModel.applyPrecisionStep2D(sign) },
+                    onApply2DAction = { viewModel.applyPrecisionAction2D() },
+                    onClose = { viewModel.setPrecisionControllerEnabled2D(false) }
+                )
+            }
+        }
     )
 
     showTextInsertDialog?.let { pos ->
@@ -1092,6 +1139,9 @@ private fun Canvas2DViewport(
             }
             .pointerInput(Unit) {
                 detectTapGestures { pos ->
+                    if (latestUi2D.precisionController.enabled || !latestUi2D.toolActive2D) {
+                        return@detectTapGestures
+                    }
                     val cp = screenToCanvas(pos)
                     lastTouchCanvas = cp
                     when (latestTool) {
@@ -1117,6 +1167,9 @@ private fun Canvas2DViewport(
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { start ->
+                        if (latestUi2D.precisionController.enabled || !latestUi2D.toolActive2D) {
+                            return@detectDragGestures
+                        }
                         val cp = screenToCanvas(start)
                         lastTouchCanvas = cp
                         transformDragMode = 0
@@ -1181,6 +1234,10 @@ private fun Canvas2DViewport(
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
+                        if (latestUi2D.precisionController.enabled || !latestUi2D.toolActive2D) {
+                            viewModel.pan2D(dragAmount.x, dragAmount.y)
+                            return@detectDragGestures
+                        }
                         val cp = screenToCanvas(change.position)
                         lastTouchCanvas = cp
                         when (latestTool) {
@@ -1268,6 +1325,10 @@ private fun Canvas2DViewport(
                         }
                     },
                     onDragEnd = {
+                        if (latestUi2D.precisionController.enabled || !latestUi2D.toolActive2D) {
+                            transformDragMode = 0
+                            return@detectDragGestures
+                        }
                         when (latestTool) {
                             Tool2D.BRUSH, Tool2D.PENCIL, Tool2D.ERASER, Tool2D.FREEHAND_PATH, Tool2D.LINE_DRAW -> {
                                 if (activeStrokePoints.size >= 2) viewModel.add2DStroke(activeStrokePoints.toList())
@@ -1613,6 +1674,16 @@ private fun Canvas2DViewport(
                 drawLine(sc.selectionContrast.copy(alpha = 0.65f), Offset(lx, ly - 10f), Offset(lx, ly + 10f), 3.0f)
                 drawLine(sc.selectionSecondary, Offset(lx - 10f, ly), Offset(lx + 10f, ly), 1.6f)
                 drawLine(sc.selectionSecondary, Offset(lx, ly - 10f), Offset(lx, ly + 10f), 1.6f)
+            }
+
+            // 6. Floating Precision Controller Crosshair Cursor
+            if (ui2D.precisionController.enabled) {
+                val px = left + (ui2D.precisionCursorX ?: (canvasW * 0.5f)) * baseScale
+                val py = top + (ui2D.precisionCursorY ?: (canvasH * 0.5f)) * baseScale
+                drawCircle(sc.selectionContrast.copy(alpha = 0.78f), radius = 16f, center = Offset(px, py), style = Stroke(3.2f))
+                drawCircle(sc.selectionPrimary, radius = 16f, center = Offset(px, py), style = Stroke(1.8f))
+                drawLine(sc.selectionPrimary, Offset(px - 22f, py), Offset(px + 22f, py), 1.6f)
+                drawLine(sc.selectionPrimary, Offset(px, py - 22f), Offset(px, py + 22f), 1.6f)
             }
         }
 

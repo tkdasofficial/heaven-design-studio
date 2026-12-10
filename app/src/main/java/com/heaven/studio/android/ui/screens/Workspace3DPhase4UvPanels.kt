@@ -28,6 +28,7 @@ import com.heaven.studio.android.engine3d.uv.UVMappingEngine
 import com.heaven.studio.android.engine3d.uv.UVSelectionSystem
 import com.heaven.studio.android.ui.components.BadgeTone
 import com.heaven.studio.android.ui.components.StudioInfoCard
+import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
 import com.heaven.studio.android.ui.components.StudioSliderRow
@@ -67,22 +68,13 @@ internal fun LeftUvUnwrapStudioPage3D(
             .testTag("panel_uv_unwrap_studio"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // UV Mode ON / OFF Control
-        UvSectionLabel("UV EDITING MODE")
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = "UV Mode: ON",
-                selected = ui3D.mode == Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
-            )
-        }
+        // UV Mode single ON / OFF Toggle
+        StudioOnOffToggle(
+            label = "UV Editing Mode",
+            checked = ui3D.mode == Mode3D.UV_EDIT,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.UV_EDIT else Mode3D.OBJECT) },
+            testTag = "uv_mode_toggle"
+        )
 
         // Editor Layout Mode (Split / Full UV / Full 3D)
         UvSectionLabel("UV VIEWPORT LAYOUT")
@@ -428,20 +420,12 @@ internal fun LeftUvSeamsIslandsPage3D(
             .testTag("panel_uv_seams_islands"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = "UV Mode: ON",
-                selected = ui3D.mode == Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
-            )
-        }
+        StudioOnOffToggle(
+            label = "UV Editing Mode",
+            checked = ui3D.mode == Mode3D.UV_EDIT,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.UV_EDIT else Mode3D.OBJECT) },
+            testTag = "uv_mode_toggle"
+        )
         if (activeObj == null) {
             UvInfoCard("Select a 3D mesh to mark seams and edit UV islands.")
             return@Column
@@ -635,20 +619,12 @@ internal fun LeftUvPackDensityPage3D(
             .testTag("panel_uv_pack_density"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = "UV Mode: ON",
-                selected = ui3D.mode == Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
-            )
-        }
+        StudioOnOffToggle(
+            label = "UV Editing Mode",
+            checked = ui3D.mode == Mode3D.UV_EDIT,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.UV_EDIT else Mode3D.OBJECT) },
+            testTag = "uv_mode_toggle"
+        )
         if (activeObj == null) {
             UvInfoCard("Select a 3D mesh to pack UV islands and manage texel density.")
             return@Column
@@ -785,20 +761,12 @@ internal fun LeftUvValidationPrepPage3D(
             .testTag("panel_uv_validation_prep"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = "UV Mode: ON",
-                selected = ui3D.mode == Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.UV_EDIT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_on_btn")
-            )
-            StudioSegmentedTab(
-                label = "Exit (Object)",
-                selected = ui3D.mode != Mode3D.UV_EDIT,
-                onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                modifier = Modifier.weight(1f).testTag("uv_mode_off_btn")
-            )
-        }
+        StudioOnOffToggle(
+            label = "UV Editing Mode",
+            checked = ui3D.mode == Mode3D.UV_EDIT,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.UV_EDIT else Mode3D.OBJECT) },
+            testTag = "uv_mode_toggle"
+        )
         if (activeObj == null) {
             UvInfoCard("Select a 3D mesh to validate UVs and inspect distortion.")
             return@Column
@@ -951,11 +919,12 @@ internal fun RightUvPropertiesPage3D(
             .testTag("panel_right_uv_properties"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (ui3D.mode == Mode3D.UV_EDIT) {
-            UvCompactBtn("Exit UV Mode (Object)", "right_uv_exit_mode_btn", Modifier.fillMaxWidth()) {
-                viewModel.set3DMode(Mode3D.OBJECT)
-            }
-        }
+        StudioOnOffToggle(
+            label = "UV Editing Mode",
+            checked = ui3D.mode == Mode3D.UV_EDIT,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.UV_EDIT else Mode3D.OBJECT) },
+            testTag = "right_uv_mode_toggle"
+        )
         if (activeObj == null) {
             UvInfoCard("Select a mesh object to inspect UV properties.")
             return@Column

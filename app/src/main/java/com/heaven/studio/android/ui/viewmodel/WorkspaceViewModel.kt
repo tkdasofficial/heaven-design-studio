@@ -67,6 +67,70 @@ import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
+data class PrecisionControllerState(
+    val enabled: Boolean = false,
+    val settingsExpanded: Boolean = false,
+    val offsetX: Float = 24f,
+    val offsetY: Float = 84f,
+    val sizeScale: Float = 1.0f,
+    val sensitivity: Float = 1.0f
+)
+
+enum class SelectedTool3D(val label: String) {
+    EDIT("Edit Mode"),
+    SCULPT("Sculpt"),
+    SKELETON("Skeleton"),
+    RIGGING("Rigging"),
+    UV_EDIT("UV Edit"),
+    TEXTURE_PAINT("3D Paint"),
+    ANIMATE("Animate"),
+    MOVE("Move"),
+    ROTATE("Rotate"),
+    SCALE("Scale"),
+    STRETCH("Stretch"),
+    TAPER("Taper"),
+    UNIFORM_THICKNESS("Thickness"),
+    EXTRUDE("Extrude"),
+    INSET("Inset"),
+    BEVEL("Bevel"),
+    LOOP_CUT("Loop Cut"),
+    KNIFE("Knife"),
+    AXIS_CONSTRAINT("Axis")
+}
+
+fun Mode3D.toSelectedTool3D(): SelectedTool3D? = when (this) {
+    Mode3D.OBJECT -> null
+    Mode3D.EDIT -> SelectedTool3D.EDIT
+    Mode3D.SCULPT -> SelectedTool3D.SCULPT
+    Mode3D.SKELETON -> SelectedTool3D.SKELETON
+    Mode3D.RIGGING -> SelectedTool3D.RIGGING
+    Mode3D.UV_EDIT -> SelectedTool3D.UV_EDIT
+    Mode3D.TEXTURE_PAINT -> SelectedTool3D.TEXTURE_PAINT
+    Mode3D.ANIMATE -> SelectedTool3D.ANIMATE
+}
+
+fun BottomOp3D.toSelectedTool3D(): SelectedTool3D? = when (this) {
+    BottomOp3D.MOVE -> SelectedTool3D.MOVE
+    BottomOp3D.ROTATE -> SelectedTool3D.ROTATE
+    BottomOp3D.SCALE -> SelectedTool3D.SCALE
+    BottomOp3D.STRETCH -> SelectedTool3D.STRETCH
+    BottomOp3D.TAPER -> SelectedTool3D.TAPER
+    BottomOp3D.UNIFORM_THICKNESS -> SelectedTool3D.UNIFORM_THICKNESS
+    BottomOp3D.EXTRUDE -> SelectedTool3D.EXTRUDE
+    BottomOp3D.INSET -> SelectedTool3D.INSET
+    BottomOp3D.BEVEL -> SelectedTool3D.BEVEL
+    BottomOp3D.LOOP_CUT -> SelectedTool3D.LOOP_CUT
+    BottomOp3D.KNIFE -> SelectedTool3D.KNIFE
+    BottomOp3D.AXIS_CONSTRAINT -> SelectedTool3D.AXIS_CONSTRAINT
+    else -> null
+}
+
+data class HeaderActiveFeature(
+    val id: String,
+    val label: String,
+    val checked: Boolean
+)
+
 data class WorkspaceShellState(
     val project: ProjectDocument? = null,
     val saveState: SaveState = SaveState.NEW,
@@ -84,6 +148,7 @@ data class WorkspaceShellState(
 
 data class Workspace2DUiState(
     val activeTool: Tool2D = Tool2D.BRUSH,
+    val toolActive2D: Boolean = true,
     val toolSettings: ToolSettings2D = ToolSettings2D(),
     val zoom: Float = 1.0f,
     val panX: Float = 0f,
@@ -96,6 +161,9 @@ data class Workspace2DUiState(
     val eyedropperSampledArgb: Long? = null,
     val activeBezierNodeHit: Canvas2DTransformOps.BezierNodeHit? = null,
     val precisionMode: Boolean = false,
+    val precisionController: PrecisionControllerState = PrecisionControllerState(),
+    val precisionCursorX: Float? = null,
+    val precisionCursorY: Float? = null,
     val isPlaying: Boolean = false,
     val aiCreateActive: Boolean = false,
     val activeLeftTab: Int = 0, // 0=Tools, 1=Layers, 2=Shapes, 3=Swatches
@@ -231,10 +299,36 @@ data class Workspace3DUiState(
     val stateMachineStatusText: String = "",
     val stateMachineBlendProgress: Float = 0f,
     val motionArcPoints: List<MotionArcPoint> = emptyList(),
-    val activeFacialCapabilities: FacialRigCapabilities? = null
+    val activeFacialCapabilities: FacialRigCapabilities? = null,
+    val lastSelectedTool3D: SelectedTool3D? = null,
+    val precisionController: PrecisionControllerState = PrecisionControllerState()
 ) {
     val currentLeftPage: LeftPanelPage3D get() = leftNavStack.lastOrNull() ?: LeftPanelPage3D.MAIN_MENU
     val currentRightPage: RightPanelPage3D get() = rightNavStack.lastOrNull() ?: RightPanelPage3D.MAIN_MENU
+
+    val isHeaderToolActive: Boolean
+        get() = when (lastSelectedTool3D) {
+            null -> false
+            SelectedTool3D.EDIT -> mode == Mode3D.EDIT
+            SelectedTool3D.SCULPT -> mode == Mode3D.SCULPT
+            SelectedTool3D.SKELETON -> mode == Mode3D.SKELETON
+            SelectedTool3D.RIGGING -> mode == Mode3D.RIGGING
+            SelectedTool3D.UV_EDIT -> mode == Mode3D.UV_EDIT
+            SelectedTool3D.TEXTURE_PAINT -> mode == Mode3D.TEXTURE_PAINT
+            SelectedTool3D.ANIMATE -> mode == Mode3D.ANIMATE
+            SelectedTool3D.MOVE -> objectMoveMode || activeBottomOp == BottomOp3D.MOVE
+            SelectedTool3D.ROTATE -> activeBottomOp == BottomOp3D.ROTATE
+            SelectedTool3D.SCALE -> activeBottomOp == BottomOp3D.SCALE
+            SelectedTool3D.STRETCH -> activeBottomOp == BottomOp3D.STRETCH
+            SelectedTool3D.TAPER -> activeBottomOp == BottomOp3D.TAPER
+            SelectedTool3D.UNIFORM_THICKNESS -> activeBottomOp == BottomOp3D.UNIFORM_THICKNESS
+            SelectedTool3D.EXTRUDE -> activeBottomOp == BottomOp3D.EXTRUDE
+            SelectedTool3D.INSET -> activeBottomOp == BottomOp3D.INSET
+            SelectedTool3D.BEVEL -> activeBottomOp == BottomOp3D.BEVEL
+            SelectedTool3D.LOOP_CUT -> activeBottomOp == BottomOp3D.LOOP_CUT
+            SelectedTool3D.KNIFE -> activeBottomOp == BottomOp3D.KNIFE
+            SelectedTool3D.AXIS_CONSTRAINT -> activeBottomOp == BottomOp3D.AXIS_CONSTRAINT
+        }
 }
 
 class WorkspaceViewModel(application: Application) : AndroidViewModel(application) {
@@ -485,7 +579,11 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         aiCreateJob?.cancel()
         _aiCreate.value = AiCreateUiState()
         _ui2D.value = Workspace2DUiState(
-            precisionMode = settings.defaultPrecisionMode
+            precisionMode = settings.defaultPrecisionMode,
+            toolActive2D = true,
+            precisionController = PrecisionControllerState(),
+            precisionCursorX = doc.canvas2D.widthPx * 0.5f,
+            precisionCursorY = doc.canvas2D.heightPx * 0.5f
         )
         _liveCamera3D.value = doc.state3D.camera
 
@@ -496,12 +594,15 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         lastPaintPointerX = null
         lastPaintPointerY = null
         val savedLib = _ui3D.value.savedMaterialLibrary
+        val initialMode = if (doc.metadata.type == ProjectType.ANIMATION_3D) Mode3D.ANIMATE else Mode3D.OBJECT
         _ui3D.value = Workspace3DUiState(
             activeSidePanel = SidePanel3D.NONE,
             leftNavStack = listOf(LeftPanelPage3D.MAIN_MENU),
             rightNavStack = listOf(RightPanelPage3D.MAIN_MENU),
             activeBottomOp = BottomOp3D.SELECT,
-            mode = if (doc.metadata.type == ProjectType.ANIMATION_3D) Mode3D.ANIMATE else Mode3D.OBJECT,
+            mode = initialMode,
+            lastSelectedTool3D = initialMode.toSelectedTool3D(),
+            precisionController = PrecisionControllerState(),
             selectedObjectIds = doc.state3D.objects.firstOrNull()?.let { setOf(it.id) } ?: emptySet(),
             selectionMagnifier = settings.defaultPrecisionMode,
             lastRigAnalysisReport = initialArmature?.armatureData?.generationReport,
@@ -823,6 +924,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             } else null
             cur.copy(
                 activeTool = tool,
+                toolActive2D = true,
                 cropRect = nextCrop,
                 activeBezierNodeHit = if (tool == Tool2D.NODE_SELECT || tool == Tool2D.PATH_EDIT) cur.activeBezierNodeHit else null
             )
@@ -1855,9 +1957,17 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _ui3D.update {
             val toggled = if (it.activeBottomOp == op && op != BottomOp3D.SELECT) BottomOp3D.SELECT else op
+            val opTool = op.toSelectedTool3D()
+            val nextHeaderTool = when {
+                op == BottomOp3D.SELECT -> it.mode.toSelectedTool3D() ?: it.lastSelectedTool3D
+                it.mode == Mode3D.OBJECT && opTool != null -> opTool
+                else -> it.lastSelectedTool3D ?: opTool
+            }
             it.copy(
                 activeBottomOp = toggled,
-                transformTool = if (toggled == BottomOp3D.SELECT) TransformTool3D.SELECT else mappedTool
+                objectMoveMode = if (toggled == BottomOp3D.MOVE) true else if (toggled == BottomOp3D.SELECT) false else it.objectMoveMode,
+                transformTool = if (toggled == BottomOp3D.SELECT) TransformTool3D.SELECT else mappedTool,
+                lastSelectedTool3D = nextHeaderTool
             )
         }
     }
@@ -1947,6 +2057,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 else -> if (isEditBottomOp) BottomOp3D.SELECT else it.activeBottomOp
             }
             val nextHeatmap = if (mode == Mode3D.RIGGING) it.weightHeatmapEnabled else it.weightHeatmapEnabled && (mode == Mode3D.SKELETON)
+            val nextSelectedHeader = mode.toSelectedTool3D() ?: it.lastSelectedTool3D
             it.copy(
                 mode = mode,
                 activeBottomOp = nextOp,
@@ -1955,7 +2066,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
                 tapToPlaceBoneMode = if (mode == Mode3D.SKELETON) it.tapToPlaceBoneMode else false,
                 weightHeatmapEnabled = nextHeatmap,
                 weightPaintMode = if (mode == Mode3D.RIGGING) it.weightPaintMode else false,
-                animDockExpanded = if (mode == Mode3D.ANIMATE) true else it.animDockExpanded
+                animDockExpanded = if (mode == Mode3D.ANIMATE) true else it.animDockExpanded,
+                lastSelectedTool3D = nextSelectedHeader
             )
         }
         if (mode == Mode3D.UV_EDIT) {
@@ -2057,6 +2169,7 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
     fun selectObjectAtTap3D(tapX: Float, tapY: Float, viewW: Float, viewH: Float) {
         val scene = _shell.value.project?.state3D ?: return
         val ui = _ui3D.value
+        if (ui.precisionController.enabled && ui.mode != Mode3D.OBJECT) return
         if (ui.mode == Mode3D.SKELETON || ui.mode == Mode3D.RIGGING) {
             if (ui.mode == Mode3D.SKELETON && ui.skeletonSubMode == "EDIT" && ui.tapToPlaceBoneMode) {
                 val targetArm = resolveTargetArmatureFromList(scene.objects) ?: run {
@@ -2894,7 +3007,13 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
             val nextBottom = if (next && st.activeBottomOp == BottomOp3D.SELECT) BottomOp3D.MOVE
             else if (!next && st.activeBottomOp == BottomOp3D.MOVE) BottomOp3D.SELECT
             else st.activeBottomOp
-            st.copy(objectMoveMode = next, transformTool = nextTool, activeBottomOp = nextBottom)
+            val nextHeader = if (st.mode == Mode3D.OBJECT || st.lastSelectedTool3D == null) SelectedTool3D.MOVE else st.lastSelectedTool3D
+            st.copy(
+                objectMoveMode = next,
+                transformTool = nextTool,
+                activeBottomOp = nextBottom,
+                lastSelectedTool3D = nextHeader
+            )
         }
         val on = _ui3D.value.objectMoveMode
         _shell.update { it.copy(statusHint = if (on) "Move Mode ON — drag viewport to transform object(s)" else "Move Mode OFF — drag viewport to orbit camera") }
@@ -5477,6 +5596,659 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
         val doc = _shell.value.project ?: return null
         val uScene = Universal3DEngine.fromProjectDocument(doc)
         return UVImportExportAdapter.inspectUvExportCompatibility(formatId, uScene)
+    }
+
+    // ======================== DYNAMIC HEADER TOOL & FLOATING PRECISION CONTROLLER ========================
+
+    fun activeFeatures3D(scene: Workspace3DDocument? = _shell.value.project?.state3D): List<HeaderActiveFeature> {
+        val ui = _ui3D.value
+        val features = ArrayList<HeaderActiveFeature>(6)
+        when (ui.mode) {
+            Mode3D.EDIT -> features += HeaderActiveFeature("mode_edit", "Edit Mode", true)
+            Mode3D.SCULPT -> features += HeaderActiveFeature("mode_sculpt", "Sculpt Mode", true)
+            Mode3D.SKELETON -> features += HeaderActiveFeature("mode_skeleton", "Skeleton Mode", true)
+            Mode3D.RIGGING -> features += HeaderActiveFeature("mode_rigging", "Rigging Mode", true)
+            Mode3D.UV_EDIT -> features += HeaderActiveFeature("mode_uv", "UV Edit Mode", true)
+            Mode3D.TEXTURE_PAINT -> features += HeaderActiveFeature("mode_paint", "3D Texture Paint", true)
+            Mode3D.ANIMATE -> features += HeaderActiveFeature("mode_animate", "Animate Mode", true)
+            Mode3D.OBJECT -> Unit
+        }
+        val hasSeparateOpFeature = (ui.mode == Mode3D.OBJECT && (ui.objectMoveMode || ui.activeBottomOp in setOf(
+            BottomOp3D.MOVE, BottomOp3D.ROTATE, BottomOp3D.SCALE,
+            BottomOp3D.STRETCH, BottomOp3D.TAPER, BottomOp3D.UNIFORM_THICKNESS, BottomOp3D.AXIS_CONSTRAINT
+        ))) || (ui.mode == Mode3D.EDIT && ui.activeBottomOp in setOf(
+            BottomOp3D.MOVE, BottomOp3D.ROTATE, BottomOp3D.SCALE,
+            BottomOp3D.STRETCH, BottomOp3D.TAPER, BottomOp3D.INSET, BottomOp3D.BEVEL, BottomOp3D.AXIS_CONSTRAINT
+        ))
+        if (hasSeparateOpFeature) {
+            features += HeaderActiveFeature("bottom_op", ui.activeBottomOp.label, true)
+        }
+        if (ui.precisionController.enabled) {
+            features += HeaderActiveFeature("precision_controller", "Precision Controller", true)
+        }
+        if (ui.mode == Mode3D.EDIT && ui.boxSelectMode) {
+            features += HeaderActiveFeature("box_select", "Box Select", true)
+        }
+        if (ui.proportionalEditing) {
+            features += HeaderActiveFeature("proportional", "Proportional Edit", true)
+        }
+        if (ui.mode == Mode3D.SKELETON && ui.tapToPlaceBoneMode) {
+            features += HeaderActiveFeature("tap_place_bone", "Tap Place Bone", true)
+        }
+        if (ui.mode == Mode3D.RIGGING && ui.weightPaintMode) {
+            features += HeaderActiveFeature("weight_paint", "Weight Paint Brush", true)
+        }
+        if (ui.isolatedObjectIds.isNotEmpty()) {
+            features += HeaderActiveFeature("isolate_selected", "Isolate Selected", true)
+        }
+        if (scene != null && scene.snapMode != SnapMode.NONE) {
+            features += HeaderActiveFeature("grid_snap", "Grid Snap", true)
+        }
+        return features
+    }
+
+    fun onDynamicHeaderToolClick3D() {
+        val ui = _ui3D.value
+        val features = activeFeatures3D()
+        if (features.size > 1) return // Multi-feature popover handles individual toggles
+        when {
+            ui.lastSelectedTool3D == null && !ui.precisionController.enabled -> return // Neutral disabled: do not activate any tool
+            ui.lastSelectedTool3D == null && ui.precisionController.enabled -> {
+                setPrecisionControllerEnabled3D(false)
+            }
+            ui.isHeaderToolActive -> deactivateHeaderTool3D()
+            else -> reactivateHeaderTool3D()
+        }
+    }
+
+    fun deactivateHeaderTool3D() {
+        val ui = _ui3D.value
+        val tool = ui.lastSelectedTool3D ?: return
+        when (tool) {
+            SelectedTool3D.EDIT -> closeModeAndSubPanels3D(
+                leftPagesToClose = setOf(
+                    LeftPanelPage3D.EDIT_MODE,
+                    LeftPanelPage3D.MESH_EDITING,
+                    LeftPanelPage3D.BOOLEAN_HARD_SURFACE
+                ),
+                rightPagesToClose = emptySet()
+            )
+            SelectedTool3D.SCULPT -> closeModeAndSubPanels3D(
+                leftPagesToClose = setOf(LeftPanelPage3D.SCULPTING),
+                rightPagesToClose = emptySet()
+            )
+            SelectedTool3D.SKELETON -> closeModeAndSubPanels3D(
+                leftPagesToClose = setOf(LeftPanelPage3D.SKELETON_STUDIO, LeftPanelPage3D.IK_CONSTRAINTS_STUDIO),
+                rightPagesToClose = setOf(RightPanelPage3D.BONE_RIG_PROPERTIES)
+            )
+            SelectedTool3D.RIGGING -> closeModeAndSubPanels3D(
+                leftPagesToClose = setOf(LeftPanelPage3D.RIGGING_STUDIO, LeftPanelPage3D.RIG_VALIDATION_POSE),
+                rightPagesToClose = setOf(RightPanelPage3D.BONE_RIG_PROPERTIES)
+            )
+            SelectedTool3D.UV_EDIT -> closeModeAndSubPanels3D(
+                leftPagesToClose = setOf(
+                    LeftPanelPage3D.UV_UNWRAP_STUDIO,
+                    LeftPanelPage3D.UV_SEAMS_ISLANDS,
+                    LeftPanelPage3D.UV_PACK_DENSITY,
+                    LeftPanelPage3D.UV_VALIDATION_PREP
+                ),
+                rightPagesToClose = setOf(RightPanelPage3D.UV_PROPERTIES)
+            )
+            SelectedTool3D.TEXTURE_PAINT -> {
+                _ui3D.update { it.copy(texture2DEditorOpen = false) }
+                closeModeAndSubPanels3D(
+                    leftPagesToClose = setOf(LeftPanelPage3D.TEXTURE_PAINT_STUDIO),
+                    rightPagesToClose = emptySet()
+                )
+            }
+            SelectedTool3D.ANIMATE -> {
+                _ui3D.update { it.copy(animDockExpanded = false, animGraphExpanded = false) }
+                closeModeAndSubPanels3D(
+                    leftPagesToClose = setOf(LeftPanelPage3D.ANIMATION_STUDIO),
+                    rightPagesToClose = setOf(RightPanelPage3D.ANIMATION)
+                )
+            }
+            SelectedTool3D.MOVE,
+            SelectedTool3D.ROTATE,
+            SelectedTool3D.SCALE,
+            SelectedTool3D.STRETCH,
+            SelectedTool3D.TAPER,
+            SelectedTool3D.UNIFORM_THICKNESS,
+            SelectedTool3D.EXTRUDE,
+            SelectedTool3D.INSET,
+            SelectedTool3D.BEVEL,
+            SelectedTool3D.LOOP_CUT,
+            SelectedTool3D.KNIFE,
+            SelectedTool3D.AXIS_CONSTRAINT -> {
+                _ui3D.update {
+                    it.copy(
+                        activeBottomOp = BottomOp3D.SELECT,
+                        objectMoveMode = false,
+                        transformTool = TransformTool3D.SELECT
+                    )
+                }
+                _shell.update { it.copy(statusHint = "${tool.label} deactivated") }
+            }
+        }
+        _renderTick.value++
+    }
+
+    private fun closeModeAndSubPanels3D(
+        leftPagesToClose: Set<LeftPanelPage3D>,
+        rightPagesToClose: Set<RightPanelPage3D>
+    ) {
+        val current = _ui3D.value
+        val wasShowingLeftToolPage = current.activeSidePanel == SidePanel3D.LEFT && current.currentLeftPage in leftPagesToClose
+        val wasShowingRightToolPage = current.activeSidePanel == SidePanel3D.RIGHT && current.currentRightPage in rightPagesToClose
+        val prunedLeft = current.leftNavStack.filterNot { it in leftPagesToClose }.ifEmpty { listOf(LeftPanelPage3D.MAIN_MENU) }
+        val prunedRight = current.rightNavStack.filterNot { it in rightPagesToClose }.ifEmpty { listOf(RightPanelPage3D.MAIN_MENU) }
+
+        set3DMode(Mode3D.OBJECT)
+        _ui3D.update { st ->
+            val hasUnrelatedLeft = prunedLeft.lastOrNull() != LeftPanelPage3D.MAIN_MENU
+            val hasUnrelatedRight = prunedRight.lastOrNull() != RightPanelPage3D.MAIN_MENU
+            val nextSidePanel = when {
+                wasShowingLeftToolPage && hasUnrelatedLeft -> SidePanel3D.LEFT
+                wasShowingRightToolPage && hasUnrelatedRight -> SidePanel3D.RIGHT
+                wasShowingLeftToolPage || wasShowingRightToolPage -> SidePanel3D.NONE
+                else -> st.activeSidePanel
+            }
+            st.copy(
+                activeSidePanel = nextSidePanel,
+                leftNavStack = prunedLeft,
+                rightNavStack = prunedRight
+            )
+        }
+    }
+
+    fun reactivateHeaderTool3D() {
+        val tool = _ui3D.value.lastSelectedTool3D ?: return
+        when (tool) {
+            SelectedTool3D.EDIT -> set3DMode(Mode3D.EDIT)
+            SelectedTool3D.SCULPT -> set3DMode(Mode3D.SCULPT)
+            SelectedTool3D.SKELETON -> set3DMode(Mode3D.SKELETON)
+            SelectedTool3D.RIGGING -> set3DMode(Mode3D.RIGGING)
+            SelectedTool3D.UV_EDIT -> set3DMode(Mode3D.UV_EDIT)
+            SelectedTool3D.TEXTURE_PAINT -> set3DMode(Mode3D.TEXTURE_PAINT)
+            SelectedTool3D.ANIMATE -> set3DMode(Mode3D.ANIMATE)
+            SelectedTool3D.MOVE -> selectBottomOp3D(BottomOp3D.MOVE)
+            SelectedTool3D.ROTATE -> selectBottomOp3D(BottomOp3D.ROTATE)
+            SelectedTool3D.SCALE -> selectBottomOp3D(BottomOp3D.SCALE)
+            SelectedTool3D.STRETCH -> selectBottomOp3D(BottomOp3D.STRETCH)
+            SelectedTool3D.TAPER -> selectBottomOp3D(BottomOp3D.TAPER)
+            SelectedTool3D.UNIFORM_THICKNESS -> selectBottomOp3D(BottomOp3D.UNIFORM_THICKNESS)
+            SelectedTool3D.EXTRUDE -> selectBottomOp3D(BottomOp3D.EXTRUDE)
+            SelectedTool3D.INSET -> selectBottomOp3D(BottomOp3D.INSET)
+            SelectedTool3D.BEVEL -> selectBottomOp3D(BottomOp3D.BEVEL)
+            SelectedTool3D.LOOP_CUT -> {
+                _ui3D.update { it.copy(activeBottomOp = BottomOp3D.LOOP_CUT, lastSelectedTool3D = SelectedTool3D.LOOP_CUT) }
+            }
+            SelectedTool3D.KNIFE -> {
+                _ui3D.update { it.copy(activeBottomOp = BottomOp3D.KNIFE, lastSelectedTool3D = SelectedTool3D.KNIFE) }
+            }
+            SelectedTool3D.AXIS_CONSTRAINT -> selectBottomOp3D(BottomOp3D.AXIS_CONSTRAINT)
+        }
+    }
+
+    fun toggleHeaderFeature3D(featureId: String) {
+        when (featureId) {
+            "mode_edit" -> closeModeAndSubPanels3D(
+                setOf(LeftPanelPage3D.EDIT_MODE, LeftPanelPage3D.MESH_EDITING, LeftPanelPage3D.BOOLEAN_HARD_SURFACE),
+                emptySet()
+            )
+            "mode_sculpt" -> closeModeAndSubPanels3D(setOf(LeftPanelPage3D.SCULPTING), emptySet())
+            "mode_skeleton" -> closeModeAndSubPanels3D(
+                setOf(LeftPanelPage3D.SKELETON_STUDIO, LeftPanelPage3D.IK_CONSTRAINTS_STUDIO),
+                setOf(RightPanelPage3D.BONE_RIG_PROPERTIES)
+            )
+            "mode_rigging" -> closeModeAndSubPanels3D(
+                setOf(LeftPanelPage3D.RIGGING_STUDIO, LeftPanelPage3D.RIG_VALIDATION_POSE),
+                setOf(RightPanelPage3D.BONE_RIG_PROPERTIES)
+            )
+            "mode_uv" -> closeModeAndSubPanels3D(
+                setOf(LeftPanelPage3D.UV_UNWRAP_STUDIO, LeftPanelPage3D.UV_SEAMS_ISLANDS, LeftPanelPage3D.UV_PACK_DENSITY, LeftPanelPage3D.UV_VALIDATION_PREP),
+                setOf(RightPanelPage3D.UV_PROPERTIES)
+            )
+            "mode_paint" -> {
+                _ui3D.update { it.copy(texture2DEditorOpen = false) }
+                closeModeAndSubPanels3D(setOf(LeftPanelPage3D.TEXTURE_PAINT_STUDIO), emptySet())
+            }
+            "mode_animate" -> {
+                _ui3D.update { it.copy(animDockExpanded = false, animGraphExpanded = false) }
+                closeModeAndSubPanels3D(setOf(LeftPanelPage3D.ANIMATION_STUDIO), setOf(RightPanelPage3D.ANIMATION))
+            }
+            "bottom_op" -> _ui3D.update {
+                it.copy(
+                    activeBottomOp = BottomOp3D.SELECT,
+                    objectMoveMode = false,
+                    transformTool = TransformTool3D.SELECT
+                )
+            }
+            "precision_controller" -> setPrecisionControllerEnabled3D(false)
+            "box_select" -> if (_ui3D.value.boxSelectMode) toggleBoxSelectMode3D()
+            "proportional" -> setProportionalEditing(false)
+            "tap_place_bone" -> if (_ui3D.value.tapToPlaceBoneMode) toggleTapToPlaceBoneMode()
+            "weight_paint" -> if (_ui3D.value.weightPaintMode) toggleWeightPaintMode()
+            "isolate_selected" -> if (_ui3D.value.isolatedObjectIds.isNotEmpty()) toggleIsolateSelected3D()
+            "grid_snap" -> update3DScene("Grid Snap Off") { it.copy(snapMode = SnapMode.NONE) }
+        }
+    }
+
+    fun activeFeatures2D(): List<HeaderActiveFeature> {
+        val ui = _ui2D.value
+        val features = ArrayList<HeaderActiveFeature>(3)
+        if (ui.toolActive2D) {
+            features += HeaderActiveFeature("tool_2d", ui.activeTool.label, true)
+        }
+        if (ui.precisionController.enabled) {
+            features += HeaderActiveFeature("precision_controller", "Precision Controller", true)
+        }
+        if (ui.precisionMode) {
+            features += HeaderActiveFeature("precision_reticle", "Selection Reticle", true)
+        }
+        return features
+    }
+
+    fun onDynamicHeaderToolClick2D() {
+        val features = activeFeatures2D()
+        if (features.size > 1) return
+        val cur = _ui2D.value
+        if (cur.toolActive2D) {
+            deactivateActiveTool2D()
+        } else {
+            _ui2D.update { it.copy(toolActive2D = true) }
+            _shell.update { it.copy(contextualToolbarVisible = true, statusHint = "Tool reactivated: ${cur.activeTool.label}") }
+        }
+    }
+
+    private fun deactivateActiveTool2D() {
+        val cur = _ui2D.value
+        _ui2D.update {
+            it.copy(
+                toolActive2D = false,
+                cropRect = if (it.activeTool == Tool2D.CROP) null else it.cropRect
+            )
+        }
+        // Close only tool-specific sub-panel / strip without closing Layers, Swatches, or Left Tools drawer
+        _shell.update { sh ->
+            val closeToolPropsTab = sh.rightPanelOpen && cur.activeRightTab == 0 && !cur.aiCreateActive
+            sh.copy(
+                contextualToolbarVisible = false,
+                rightPanelOpen = if (closeToolPropsTab) false else sh.rightPanelOpen,
+                statusHint = "${cur.activeTool.label} deactivated"
+            )
+        }
+    }
+
+    fun toggleHeaderFeature2D(featureId: String) {
+        when (featureId) {
+            "tool_2d" -> deactivateActiveTool2D()
+            "precision_controller" -> setPrecisionControllerEnabled2D(false)
+            "precision_reticle" -> if (_ui2D.value.precisionMode) toggle2DPrecisionMode()
+        }
+    }
+
+    // ---- Floating Precision Controller (3D) ----
+
+    fun togglePrecisionController3D() {
+        setPrecisionControllerEnabled3D(!_ui3D.value.precisionController.enabled)
+    }
+
+    fun setPrecisionControllerEnabled3D(enabled: Boolean) {
+        // Independent from selected editing tool: never resets mode, activeBottomOp, transformTool, or lastSelectedTool3D
+        _ui3D.update { st ->
+            st.copy(precisionController = st.precisionController.copy(enabled = enabled))
+        }
+        _shell.update {
+            it.copy(statusHint = if (enabled) "Precision Controller ON — 1-finger drag orbits camera" else "Precision Controller OFF — direct touch editing restored")
+        }
+    }
+
+    fun updatePrecisionControllerPosition3D(
+        dxPx: Float,
+        dyPx: Float,
+        workspaceWidthPx: Float,
+        workspaceHeightPx: Float,
+        panelWidthPx: Float,
+        panelHeightPx: Float
+    ) {
+        val maxX = (workspaceWidthPx - panelWidthPx).coerceAtLeast(0f)
+        val maxY = (workspaceHeightPx - panelHeightPx).coerceAtLeast(0f)
+        _ui3D.update { st ->
+            val cur = st.precisionController
+            st.copy(
+                precisionController = cur.copy(
+                    offsetX = (cur.offsetX + dxPx).coerceIn(0f, maxX),
+                    offsetY = (cur.offsetY + dyPx).coerceIn(0f, maxY)
+                )
+            )
+        }
+    }
+
+    fun updatePrecisionControllerSettings3D(
+        sizeScale: Float? = null,
+        sensitivity: Float? = null,
+        settingsExpanded: Boolean? = null
+    ) {
+        _ui3D.update { st ->
+            val cur = st.precisionController
+            st.copy(
+                precisionController = cur.copy(
+                    sizeScale = sizeScale?.coerceIn(0.75f, 1.35f) ?: cur.sizeScale,
+                    sensitivity = sensitivity?.coerceIn(0.10f, 2.50f) ?: cur.sensitivity,
+                    settingsExpanded = settingsExpanded ?: cur.settingsExpanded
+                )
+            )
+        }
+    }
+
+    fun applyPrecisionNudge3D(dxPx: Float, dyPx: Float, isContinuous: Boolean = true) {
+        val ui = _ui3D.value
+        val sens = ui.precisionController.sensitivity.coerceIn(0.10f, 2.50f)
+        val scene = _shell.value.project?.state3D ?: return
+        val cam = _liveCamera3D.value
+        val origin = _worldTelemetry.value.worldOrigin
+        val maxDist = _worldTelemetry.value.adaptiveRenderDistanceMeters
+
+        val scaledDx = dxPx * sens
+        val scaledDy = dyPx * sens
+
+        when (ui.mode) {
+            Mode3D.EDIT -> {
+                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
+                val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
+                val selSet = MeshSelectionSet(ui.selectedVertices, ui.selectedEdges, ui.selectedFaces)
+                val mesh = EditableMesh.fromSceneObject(obj)
+                val resolved = selSet.resolvedVertices(mesh, ui.editSelectionMode)
+                if (resolved.isEmpty()) {
+                    // Transform selected object subtly if no component selection exists yet
+                    val mats = Workspace3DPhase2Controller.buildViewportMatrices(cam, origin, maxDist, 800f, 600f)
+                    applyObjectTransformDelta3D(scaledDx, scaledDy, mats.camRight, mats.camUp, isContinuous)
+                } else {
+                    val tool = if (ui.transformTool == TransformTool3D.SELECT) TransformTool3D.MOVE else ui.transformTool
+                    val step = (cam.distance * 0.0020).toFloat().coerceIn(0.001f, 1.5f)
+                    val mats = Workspace3DPhase2Controller.buildViewportMatrices(cam, origin, maxDist, 800f, 600f)
+                    val deltaWorld = mats.camRight * (scaledDx * step) - mats.camUp * (scaledDy * step)
+                    val ax = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.X) deltaWorld.x else 0f
+                    val ay = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Y) deltaWorld.y else 0f
+                    val az = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Z) deltaWorld.z else 0f
+                    val modified = MeshEditingEngine.transformVertices(
+                        mesh = mesh,
+                        selectedVerts = resolved,
+                        tool = tool,
+                        dx = ax,
+                        dy = ay,
+                        dz = az,
+                        axisConstraint = ui.axisConstraint,
+                        proportional = ui.proportionalEditing,
+                        proportionalRadius = ui.proportionalRadius,
+                        symmetryX = ui.mirrorX,
+                        symmetryY = ui.mirrorY,
+                        symmetryZ = ui.mirrorZ
+                    )
+                    val syncedUv = UVMeshIntegration.syncAfterEdit(mesh, modified, obj.uvData, "Precision Edit")
+                    val customBase = modified.toCustomMeshData(
+                        meshId = obj.customMesh?.meshId ?: "edit_${obj.id}",
+                        summaryOverride = "Edited (${modified.vertices.size}v / ${modified.faces.size}f)"
+                    )
+                    val custom = syncedUv?.activeMap?.let { customBase.copy(uvs = UVMappingEngine.toFlatPerVertexUvs(modified, it)) } ?: customBase
+                    updateObjectById3D(obj.id, "Precision Edit", isContinuous = isContinuous) {
+                        obj.copy(customMesh = custom, uvData = syncedUv)
+                    }
+                }
+            }
+            Mode3D.SCULPT -> {
+                val activeId = ui.selectedObjectIds.firstOrNull() ?: return
+                val obj = scene.objects.firstOrNull { it.id == activeId } ?: return
+                val updated = Workspace3DPhase2Controller.applySculptDrag(
+                    obj = obj,
+                    allObjects = scene.objects,
+                    cam = cam,
+                    origin = origin,
+                    maxRenderDist = maxDist,
+                    dxPx = scaledDx,
+                    dyPx = scaledDy,
+                    ptrX = 400f,
+                    ptrY = 300f,
+                    viewW = 800f,
+                    viewH = 600f,
+                    ui3D = ui
+                ) ?: return
+                updateObjectById3D(obj.id, "Precision ${ui.activeSculptBrush.label}", isContinuous = isContinuous) { updated }
+            }
+            Mode3D.SKELETON, Mode3D.RIGGING -> {
+                val armObj = resolveTargetArmatureFromList(scene.objects) ?: return
+                val updated = Workspace3DRigController.applySkeletonOrPoseDrag(
+                    armObj, scene.objects, cam, origin, maxDist, scaledDx, scaledDy, 800f, 600f, ui
+                ) ?: return
+                updateObjectById3D(armObj.id, "Precision Rig Transform", isContinuous = isContinuous) { updated }
+            }
+            else -> {
+                val mats = Workspace3DPhase2Controller.buildViewportMatrices(cam, origin, maxDist, 800f, 600f)
+                applyObjectTransformDelta3D(scaledDx, scaledDy, mats.camRight, mats.camUp, isContinuous)
+            }
+        }
+    }
+
+    private fun applyObjectTransformDelta3D(
+        scaledDx: Float,
+        scaledDy: Float,
+        camRight: Vec3,
+        camUp: Vec3,
+        isContinuous: Boolean
+    ) {
+        val ui = _ui3D.value
+        val cam = _liveCamera3D.value
+        val tool = when (ui.activeBottomOp) {
+            BottomOp3D.ROTATE -> TransformTool3D.ROTATE
+            BottomOp3D.SCALE, BottomOp3D.STRETCH, BottomOp3D.UNIFORM_THICKNESS -> TransformTool3D.SCALE
+            else -> if (ui.transformTool == TransformTool3D.SELECT) TransformTool3D.MOVE else ui.transformTool
+        }
+        val step = (cam.distance * 0.0020).coerceIn(0.001, 40.0)
+        val deltaWorld = camRight * (scaledDx * step.toFloat()) - camUp * (scaledDy * step.toFloat())
+        val ax = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.X) deltaWorld.x.toDouble() else 0.0
+        val ay = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Y) deltaWorld.y.toDouble() else 0.0
+        val az = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Z) deltaWorld.z.toDouble() else 0.0
+        updateSelectedObjects3D("Precision ${tool.label}", isContinuous = isContinuous) { obj ->
+            val t = obj.transform
+            val nextT = when (tool) {
+                TransformTool3D.MOVE, TransformTool3D.SELECT -> t.copy(
+                    locX = t.locX + ax, locY = t.locY + ay, locZ = t.locZ + az
+                )
+                TransformTool3D.ROTATE -> t.copy(
+                    rotX = t.rotX + (if (ui.axisConstraint == AxisConstraint3D.X) -scaledDy * 0.45f else 0f),
+                    rotY = t.rotY + (if (ui.axisConstraint == AxisConstraint3D.Y || ui.axisConstraint == AxisConstraint3D.ALL) scaledDx * 0.45f else 0f),
+                    rotZ = t.rotZ + (if (ui.axisConstraint == AxisConstraint3D.Z) -scaledDy * 0.45f else 0f)
+                )
+                TransformTool3D.SCALE -> {
+                    val f = (1.0 + (scaledDx - scaledDy) * 0.004).coerceIn(0.2, 5.0)
+                    t.copy(
+                        scaleX = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.X) (t.scaleX * f).coerceAtLeast(0.01) else t.scaleX,
+                        scaleY = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Y) (t.scaleY * f).coerceAtLeast(0.01) else t.scaleY,
+                        scaleZ = if (ui.axisConstraint == AxisConstraint3D.ALL || ui.axisConstraint == AxisConstraint3D.Z) (t.scaleZ * f).coerceAtLeast(0.01) else t.scaleZ
+                    )
+                }
+            }
+            obj.copy(transform = nextT)
+        }
+    }
+
+    fun applyPrecisionStep3D(sign: Float) {
+        val ui = _ui3D.value
+        val sens = ui.precisionController.sensitivity.coerceIn(0.10f, 2.50f)
+        val scene = _shell.value.project?.state3D ?: return
+        val primary = scene.objects.firstOrNull { it.id in ui.selectedObjectIds }
+        val effectiveRotate = ui.activeBottomOp == BottomOp3D.ROTATE || ui.transformTool == TransformTool3D.ROTATE
+        val effectiveScale = ui.activeBottomOp == BottomOp3D.SCALE || ui.activeBottomOp == BottomOp3D.STRETCH || ui.transformTool == TransformTool3D.SCALE
+        when {
+            ui.activeBottomOp == BottomOp3D.UNIFORM_THICKNESS -> {
+                val t = primary?.transform ?: return
+                val cur = (t.scaleX + t.scaleY + t.scaleZ) / 3.0
+                setUniformThickness3D(cur + 0.1 * sens * sign)
+            }
+            ui.activeBottomOp == BottomOp3D.TAPER -> {
+                val cur = primary?.taperFactor ?: 0f
+                setTaperSelected3D(cur + 0.08f * sens * sign)
+            }
+            ui.activeBottomOp == BottomOp3D.EXTRUDE -> {
+                val cur = primary?.vertexOffsetScale ?: 0f
+                setExtrudeOffsetSelected3D(cur + 0.08f * sens * sign)
+            }
+            ui.activeBottomOp == BottomOp3D.INSET || ui.activeBottomOp == BottomOp3D.BEVEL -> {
+                updateEditToolParams(amount = ui.editAmount + 0.04f * sens * sign)
+            }
+            effectiveRotate -> {
+                val degStep = 5f * sens * sign
+                updateSelectedObjects3D("Precision Rotate") { obj ->
+                    val t = obj.transform
+                    obj.copy(
+                        transform = when (ui.axisConstraint) {
+                            AxisConstraint3D.X -> t.copy(rotX = t.rotX + degStep)
+                            AxisConstraint3D.Z -> t.copy(rotZ = t.rotZ + degStep)
+                            else -> t.copy(rotY = t.rotY + degStep)
+                        }
+                    )
+                }
+            }
+            effectiveScale -> {
+                val t = primary?.transform ?: return
+                val axis = ui.axisConstraint
+                val cur = when (axis) {
+                    AxisConstraint3D.X -> t.scaleX
+                    AxisConstraint3D.Y -> t.scaleY
+                    AxisConstraint3D.Z -> t.scaleZ
+                    AxisConstraint3D.ALL -> (t.scaleX + t.scaleY + t.scaleZ) / 3.0
+                }
+                stretchSelected3D(axis, cur + 0.1 * sens * sign)
+            }
+            else -> {
+                val step = maxOf(0.05, scene.camera.distance * 0.025) * sens * sign
+                val (dx, dy, dz) = when (ui.axisConstraint) {
+                    AxisConstraint3D.X -> Triple(step, 0.0, 0.0)
+                    AxisConstraint3D.Y -> Triple(0.0, step, 0.0)
+                    AxisConstraint3D.Z -> Triple(0.0, 0.0, step)
+                    AxisConstraint3D.ALL -> Triple(step, 0.0, 0.0)
+                }
+                updateSelectedObjects3D("Precision Move") { obj ->
+                    val t = obj.transform
+                    obj.copy(transform = t.copy(locX = t.locX + dx, locY = t.locY + dy, locZ = t.locZ + dz))
+                }
+            }
+        }
+    }
+
+    // ---- Floating Precision Controller (2D) ----
+
+    fun togglePrecisionController2D() {
+        setPrecisionControllerEnabled2D(!_ui2D.value.precisionController.enabled)
+    }
+
+    fun setPrecisionControllerEnabled2D(enabled: Boolean) {
+        // Independent from active 2D tool: never resets activeTool or toolActive2D
+        val doc = _shell.value.project
+        _ui2D.update { st ->
+            st.copy(
+                precisionController = st.precisionController.copy(enabled = enabled),
+                precisionCursorX = st.precisionCursorX ?: (doc?.canvas2D?.widthPx?.toFloat()?.times(0.5f) ?: 512f),
+                precisionCursorY = st.precisionCursorY ?: (doc?.canvas2D?.heightPx?.toFloat()?.times(0.5f) ?: 512f)
+            )
+        }
+        _shell.update {
+            it.copy(statusHint = if (enabled) "Precision Controller ON — direct canvas touch editing locked" else "Precision Controller OFF — normal canvas touch restored")
+        }
+    }
+
+    fun updatePrecisionControllerPosition2D(
+        dxPx: Float,
+        dyPx: Float,
+        workspaceWidthPx: Float,
+        workspaceHeightPx: Float,
+        panelWidthPx: Float,
+        panelHeightPx: Float
+    ) {
+        val maxX = (workspaceWidthPx - panelWidthPx).coerceAtLeast(0f)
+        val maxY = (workspaceHeightPx - panelHeightPx).coerceAtLeast(0f)
+        _ui2D.update { st ->
+            val cur = st.precisionController
+            st.copy(
+                precisionController = cur.copy(
+                    offsetX = (cur.offsetX + dxPx).coerceIn(0f, maxX),
+                    offsetY = (cur.offsetY + dyPx).coerceIn(0f, maxY)
+                )
+            )
+        }
+    }
+
+    fun updatePrecisionControllerSettings2D(
+        sizeScale: Float? = null,
+        sensitivity: Float? = null,
+        settingsExpanded: Boolean? = null
+    ) {
+        _ui2D.update { st ->
+            val cur = st.precisionController
+            st.copy(
+                precisionController = cur.copy(
+                    sizeScale = sizeScale?.coerceIn(0.75f, 1.35f) ?: cur.sizeScale,
+                    sensitivity = sensitivity?.coerceIn(0.10f, 2.50f) ?: cur.sensitivity,
+                    settingsExpanded = settingsExpanded ?: cur.settingsExpanded
+                )
+            )
+        }
+    }
+
+    fun applyPrecisionNudge2D(dxPx: Float, dyPx: Float, isContinuous: Boolean = true) {
+        val ui = _ui2D.value
+        val doc = _shell.value.project ?: return
+        val cw = doc.canvas2D.widthPx.toFloat().coerceAtLeast(1f)
+        val ch = doc.canvas2D.heightPx.toFloat().coerceAtLeast(1f)
+        val sens = ui.precisionController.sensitivity.coerceIn(0.10f, 2.50f)
+        val dx = dxPx * sens
+        val dy = dyPx * sens
+        when (ui.activeTool) {
+            Tool2D.SELECT_MOVE, Tool2D.TRANSFORM -> moveSelected2DElement(dx, dy, isContinuous = isContinuous)
+            Tool2D.NODE_SELECT -> moveActive2DBezierNode(dx, dy, isContinuous = isContinuous)
+            else -> {
+                _ui2D.update { st ->
+                    val cx = ((st.precisionCursorX ?: (cw * 0.5f)) + dx).coerceIn(0f, cw)
+                    val cy = ((st.precisionCursorY ?: (ch * 0.5f)) + dy).coerceIn(0f, ch)
+                    st.copy(precisionCursorX = cx, precisionCursorY = cy)
+                }
+            }
+        }
+    }
+
+    fun applyPrecisionStep2D(sign: Float) {
+        val ui = _ui2D.value
+        val sens = ui.precisionController.sensitivity.coerceIn(0.10f, 2.50f)
+        when (ui.activeTool) {
+            Tool2D.TRANSFORM -> resizeSelected2DElement(12f * sens * sign, 12f * sens * sign, isContinuous = false)
+            Tool2D.SELECT_MOVE -> moveSelected2DElement(8f * sens * sign, 0f, isContinuous = false)
+            else -> update2DToolSettings { it.copy(brushSize = (it.brushSize + 2f * sens * sign).coerceIn(1f, 200f)) }
+        }
+    }
+
+    fun applyPrecisionAction2D() {
+        val ui = _ui2D.value
+        val doc = _shell.value.project ?: return
+        val cx = ui.precisionCursorX ?: (doc.canvas2D.widthPx * 0.5f)
+        val cy = ui.precisionCursorY ?: (doc.canvas2D.heightPx * 0.5f)
+        val step = 24f * ui.precisionController.sensitivity.coerceIn(0.10f, 2.50f)
+        when (ui.activeTool) {
+            Tool2D.BRUSH, Tool2D.PENCIL, Tool2D.ERASER, Tool2D.FREEHAND_PATH, Tool2D.LINE_DRAW -> {
+                add2DStroke(listOf(Point2D(cx - step, cy), Point2D(cx + step, cy)))
+            }
+            Tool2D.PEN_BEZIER, Tool2D.PATH_EDIT -> add2DBezierNode(Point2D(cx, cy))
+            Tool2D.SOLID_FILL -> solidFill2DAt(cx, cy)
+            Tool2D.SHAPE_CIRCLE -> add2DShape(ShapeKind2D.ELLIPSE, cx - 80f, cy - 80f, 160f, 160f)
+            Tool2D.SHAPE_RECT -> add2DShape(ShapeKind2D.RECTANGLE, cx - 90f, cy - 65f, 180f, 130f)
+            Tool2D.SHAPE_TRIANGLE -> add2DShape(ShapeKind2D.TRIANGLE, cx - 80f, cy - 70f, 160f, 140f)
+            Tool2D.SHAPE_POLYGON -> add2DShape(ShapeKind2D.POLYGON, cx - 80f, cy - 80f, 160f, 160f)
+            Tool2D.SHAPE_STAR -> add2DShape(ShapeKind2D.STAR, cx - 80f, cy - 80f, 160f, 160f)
+            Tool2D.SHAPE_LINE -> add2DShape(ShapeKind2D.LINE, cx - 90f, cy, 180f, 20f)
+            Tool2D.SHAPE_ARROW -> add2DShape(ShapeKind2D.ARROW, cx - 90f, cy - 35f, 180f, 70f)
+            Tool2D.SELECT_MOVE, Tool2D.TRANSFORM -> select2DElementAt(cx, cy)
+            else -> Unit
+        }
     }
 
     override fun onCleared() {

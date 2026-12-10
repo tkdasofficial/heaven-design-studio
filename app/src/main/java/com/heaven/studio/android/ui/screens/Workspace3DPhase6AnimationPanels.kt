@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
 import com.heaven.studio.android.ui.components.StudioIconButton
+import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioPrimaryButton
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
@@ -67,21 +68,19 @@ fun LeftAnimationStudioPage3D(
         }
 
         Column(modifier = pageScrollModifier, verticalArrangement = Arrangement.spacedBy(spacing)) {
-            // Quick Enter/Exit Animation Dock + Mode strip
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                StudioSegmentedTab(
-                    label = if (ui3D.mode == Mode3D.ANIMATE) "Animate On" else "Enter Animate",
-                    selected = ui3D.mode == Mode3D.ANIMATE,
-                    onClick = { viewModel.set3DMode(if (ui3D.mode == Mode3D.ANIMATE) Mode3D.OBJECT else Mode3D.ANIMATE) },
-                    modifier = Modifier.weight(1f).testTag("anim_mode_toggle_btn")
-                )
-                StudioSegmentedTab(
-                    label = if (ui3D.animDockExpanded) "Hide Dock" else "Timeline",
-                    selected = ui3D.animDockExpanded,
-                    onClick = { viewModel.setAnimDockExpanded(!ui3D.animDockExpanded) },
-                    modifier = Modifier.weight(1f).testTag("anim_dock_toggle")
-                )
-            }
+            // Animation Mode & Timeline Dock Toggles
+            StudioOnOffToggle(
+                label = "Animate Mode",
+                checked = ui3D.mode == Mode3D.ANIMATE,
+                onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.ANIMATE else Mode3D.OBJECT) },
+                testTag = "anim_mode_toggle_btn"
+            )
+            StudioOnOffToggle(
+                label = "Timeline Dock",
+                checked = ui3D.animDockExpanded,
+                onCheckedChange = { on -> viewModel.setAnimDockExpanded(on) },
+                testTag = "anim_dock_toggle"
+            )
 
             // Studio section pill selector
             Row(

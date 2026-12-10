@@ -52,6 +52,7 @@ import com.heaven.studio.android.ui.components.CapabilityBadge
 import com.heaven.studio.android.ui.components.StudioActionButton
 import com.heaven.studio.android.ui.components.StudioCategoryRow
 import com.heaven.studio.android.ui.components.StudioCollapsibleGroup
+import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioPanelHeader
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
@@ -722,20 +723,18 @@ private fun LeftEditModePage3D(
                 )
             }
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = if (ui3D.boxSelectMode) "Box Select: ON" else "Box Select: OFF",
-                selected = ui3D.boxSelectMode,
-                onClick = { viewModel.toggleBoxSelectMode3D() },
-                modifier = Modifier.weight(1f).testTag("edit_box_select_toggle")
-            )
-            StudioSegmentedTab(
-                label = "Select All",
-                selected = false,
-                onClick = { viewModel.selectAllComponents3D() },
-                modifier = Modifier.weight(1f)
-            )
-        }
+        StudioOnOffToggle(
+            label = "Box Select",
+            checked = ui3D.boxSelectMode,
+            onCheckedChange = { on -> if (on != ui3D.boxSelectMode) viewModel.toggleBoxSelectMode3D() },
+            testTag = "edit_box_select_toggle"
+        )
+        StudioSegmentedTab(
+            label = "Select All",
+            selected = false,
+            onClick = { viewModel.selectAllComponents3D() },
+            modifier = Modifier.fillMaxWidth()
+        )
         StudioSectionLabel("Topology Selection")
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             PanelActionButton3D("Edge Loop", onClick = { viewModel.selectEdgeLoop3D() }, modifier = Modifier.weight(1f))
@@ -796,21 +795,19 @@ private fun LeftMeshEditingPage3D(
     ) {
         val isMesh = selected != null && selected.kind == ObjectKind3D.MESH
         if (isMesh || ui3D.mode == Mode3D.EDIT) {
-            StudioSectionLabel("Mesh Edit Mode")
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioSegmentedTab(
-                    label = "Edit Mode: ON",
-                    selected = ui3D.mode == Mode3D.EDIT,
-                    onClick = { if (isMesh) viewModel.set3DMode(Mode3D.EDIT) },
-                    modifier = Modifier.weight(1f).testTag("mesh_edit_mode_on")
-                )
-                StudioSegmentedTab(
-                    label = "Edit Mode: OFF",
-                    selected = ui3D.mode != Mode3D.EDIT,
-                    onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                    modifier = Modifier.weight(1f).testTag("mesh_edit_mode_off")
-                )
-            }
+            StudioOnOffToggle(
+                label = "Edit Mode",
+                checked = ui3D.mode == Mode3D.EDIT,
+                onCheckedChange = { on ->
+                    if (on) {
+                        if (isMesh) viewModel.set3DMode(Mode3D.EDIT)
+                    } else {
+                        viewModel.set3DMode(Mode3D.OBJECT)
+                    }
+                },
+                enabled = isMesh || ui3D.mode == Mode3D.EDIT,
+                testTag = "mesh_edit_mode_toggle"
+            )
         }
         if (!isMesh) {
             Text("Select a mesh object to use mesh editing tools.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
@@ -860,20 +857,19 @@ private fun LeftSculptingPage3D(
         }
         val isMesh = selected != null && selected.kind == ObjectKind3D.MESH
         if (isMesh || ui3D.mode == Mode3D.SCULPT) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                StudioSegmentedTab(
-                    label = "Sculpt: ON",
-                    selected = ui3D.mode == Mode3D.SCULPT,
-                    onClick = { if (isMesh) viewModel.set3DMode(Mode3D.SCULPT) },
-                    modifier = Modifier.weight(1f).testTag("sculpt_mode_on")
-                )
-                StudioSegmentedTab(
-                    label = "Sculpt: OFF",
-                    selected = ui3D.mode != Mode3D.SCULPT,
-                    onClick = { viewModel.set3DMode(Mode3D.OBJECT) },
-                    modifier = Modifier.weight(1f).testTag("sculpt_mode_off")
-                )
-            }
+            StudioOnOffToggle(
+                label = "Sculpt Mode",
+                checked = ui3D.mode == Mode3D.SCULPT,
+                onCheckedChange = { on ->
+                    if (on) {
+                        if (isMesh) viewModel.set3DMode(Mode3D.SCULPT)
+                    } else {
+                        viewModel.set3DMode(Mode3D.OBJECT)
+                    }
+                },
+                enabled = isMesh || ui3D.mode == Mode3D.SCULPT,
+                testTag = "sculpt_mode_toggle"
+            )
         }
         SculptBrushType.entries.chunked(2).forEach { pair ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -913,11 +909,11 @@ private fun LeftSculptingPage3D(
             StudioSegmentedTab("Sym Z", ui3D.sculptSymmetryZ, { viewModel.updateSculptSettings(symZ = !ui3D.sculptSymmetryZ) }, Modifier.weight(1f))
         }
 
-        StudioSegmentedTab(
-            label = if (ui3D.sculptDyntopo) "Dyntopo Dynamic Subdiv: ON" else "Dyntopo Dynamic Subdiv: OFF",
-            selected = ui3D.sculptDyntopo,
-            onClick = { viewModel.updateSculptSettings(dyntopo = !ui3D.sculptDyntopo) },
-            modifier = Modifier.fillMaxWidth()
+        StudioOnOffToggle(
+            label = "Dyntopo Dynamic Subdiv",
+            checked = ui3D.sculptDyntopo,
+            onCheckedChange = { on -> viewModel.updateSculptSettings(dyntopo = on) },
+            testTag = "sculpt_dyntopo_toggle"
         )
         if (ui3D.sculptDyntopo) {
             Text("Dyntopo Detail Size: ${String.format(Locale.US, "%.2f", ui3D.sculptDyntopoDetail)}", style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
@@ -997,14 +993,16 @@ private fun LeftOrganizationPage3D(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        if (ui3D.isolatedObjectIds.isNotEmpty()) {
-            PanelActionButton3D(
-                label = "Exit Isolate View",
-                icon = Icons.Outlined.Visibility,
-                onClick = { viewModel.toggleIsolateSelected3D() },
-                modifier = Modifier.fillMaxWidth().testTag("exit_isolate_view_button")
-            )
-        }
+        val isIsolated = ui3D.isolatedObjectIds.isNotEmpty()
+        StudioOnOffToggle(
+            label = "Isolate Selected",
+            checked = isIsolated,
+            onCheckedChange = { on ->
+                if (on != isIsolated) viewModel.toggleIsolateSelected3D()
+            },
+            enabled = isIsolated || selectedObjects.isNotEmpty(),
+            testTag = "isolate_selected_toggle"
+        )
         if (selectedObjects.isEmpty()) {
             Text("Select one or more objects to organize.", style = MaterialTheme.typography.bodySmall, color = sc.textSecondary)
             return
@@ -1012,14 +1010,6 @@ private fun LeftOrganizationPage3D(
         PanelActionButton3D("Duplicate Selected", Icons.Outlined.ContentCopy, { viewModel.duplicateSelected3D() }, Modifier.fillMaxWidth())
         PanelActionButton3D("Align to Origin", Icons.Outlined.MyLocation, { viewModel.alignSelectedToOrigin3D() }, Modifier.fillMaxWidth())
         PanelActionButton3D("Origin to Geometry", Icons.Outlined.CenterFocusWeak, { viewModel.setOriginToGeometry3D() }, Modifier.fillMaxWidth())
-        if (ui3D.isolatedObjectIds.isEmpty()) {
-            PanelActionButton3D(
-                label = "Isolate Selected",
-                icon = Icons.Outlined.Visibility,
-                onClick = { viewModel.toggleIsolateSelected3D() },
-                modifier = Modifier.fillMaxWidth().testTag("isolate_selected_button")
-            )
-        }
         PanelActionButton3D("Separate Loose Parts", Icons.Outlined.CallSplit, { viewModel.separateLooseParts3D() }, Modifier.fillMaxWidth())
 
         if (selectedObjects.size > 1) {

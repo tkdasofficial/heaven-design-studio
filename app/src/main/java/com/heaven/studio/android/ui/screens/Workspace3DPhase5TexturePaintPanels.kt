@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.heaven.studio.android.domain.model.*
+import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioPrimaryButton
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
@@ -66,28 +67,26 @@ internal fun LeftTexturePaintStudioPage3D(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Mode & Layout Quick Toggles
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            StudioSegmentedTab(
-                label = if (ui3D.mode == Mode3D.TEXTURE_PAINT) "3D Paint: ON" else "Enable 3D Paint",
-                selected = ui3D.mode == Mode3D.TEXTURE_PAINT,
-                onClick = { viewModel.set3DMode(if (ui3D.mode == Mode3D.TEXTURE_PAINT) Mode3D.OBJECT else Mode3D.TEXTURE_PAINT) },
-                modifier = Modifier.weight(1f).testTag("toggle_3d_paint_mode_btn")
-            )
-            val splitActive = paint.texturePaintLayoutSplit || ui3D.texture2DEditorOpen
-            StudioSegmentedTab(
-                label = if (splitActive) "2D Split: ON" else "2D Split",
-                selected = splitActive,
-                onClick = {
-                    if (splitActive) {
-                        viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = false) }
-                        viewModel.setTexture2DEditorOpen(false)
-                    } else {
-                        viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = true) }
-                    }
-                },
-                modifier = Modifier.testTag("toggle_2d_paint_split_btn")
-            )
-        }
+        StudioOnOffToggle(
+            label = "3D Texture Paint",
+            checked = ui3D.mode == Mode3D.TEXTURE_PAINT,
+            onCheckedChange = { on -> viewModel.set3DMode(if (on) Mode3D.TEXTURE_PAINT else Mode3D.OBJECT) },
+            testTag = "toggle_3d_paint_mode_btn"
+        )
+        val splitActive = paint.texturePaintLayoutSplit || ui3D.texture2DEditorOpen
+        StudioOnOffToggle(
+            label = "2D Texture Split View",
+            checked = splitActive,
+            onCheckedChange = { on ->
+                if (!on) {
+                    viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = false) }
+                    viewModel.setTexture2DEditorOpen(false)
+                } else {
+                    viewModel.updatePaintSettings { it.copy(texturePaintLayoutSplit = true) }
+                }
+            },
+            testTag = "toggle_2d_paint_split_btn"
+        )
 
         // Paint Stroke Undo / Redo + Hit Telemetry
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

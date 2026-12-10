@@ -26,6 +26,7 @@ import com.heaven.studio.android.engine3d.MeshEditingEngine
 import com.heaven.studio.android.engine3d.ProceduralGeometryEngine
 import com.heaven.studio.android.engine3d.RetopologyEngine
 import com.heaven.studio.android.engine3d.Vec3
+import com.heaven.studio.android.ui.components.StudioOnOffToggle
 import com.heaven.studio.android.ui.components.StudioPrimaryButton
 import com.heaven.studio.android.ui.components.StudioSectionLabel
 import com.heaven.studio.android.ui.components.StudioSegmentedTab
@@ -214,11 +215,10 @@ internal fun LeftCurveSplinePage3D(
             }
         }
 
-        StudioSegmentedTab(
-            label = if (curveData.closed) "Closed Loop: ON" else "Closed Loop: OFF",
-            selected = curveData.closed,
-            onClick = { viewModel.updateSelectedCurve3D("Toggled closed spline") { it.copy(closed = !it.closed) } },
-            modifier = Modifier.fillMaxWidth()
+        StudioOnOffToggle(
+            label = "Closed Loop",
+            checked = curveData.closed,
+            onCheckedChange = { on -> viewModel.updateSelectedCurve3D("Toggled closed spline") { it.copy(closed = on) } }
         )
 
         Text("Bevel Radius: ${String.format(Locale.US, "%.2fm", curveData.bevelRadius)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
@@ -305,23 +305,20 @@ internal fun LeftCharacterStudioPage3D(viewModel: WorkspaceViewModel) {
         Text("Height Scale: ${String.format(Locale.US, "%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
 
-        StudioSegmentedTab(
-            label = if (includeFingers) "Detailed Fingers (10): ON" else "Detailed Fingers: OFF",
-            selected = includeFingers,
-            onClick = { includeFingers = !includeFingers },
-            modifier = Modifier.fillMaxWidth()
+        StudioOnOffToggle(
+            label = "Detailed Fingers (10)",
+            checked = includeFingers,
+            onCheckedChange = { includeFingers = it }
         )
-        StudioSegmentedTab(
-            label = if (includeClothing) "Clothing & Jacket: ON" else "Clothing & Jacket: OFF",
-            selected = includeClothing,
-            onClick = { includeClothing = !includeClothing },
-            modifier = Modifier.fillMaxWidth()
+        StudioOnOffToggle(
+            label = "Clothing & Jacket",
+            checked = includeClothing,
+            onCheckedChange = { includeClothing = it }
         )
-        StudioSegmentedTab(
-            label = if (includeHair) "Sculpted Hair Cap: ON" else "Sculpted Hair Cap: OFF",
-            selected = includeHair,
-            onClick = { includeHair = !includeHair },
-            modifier = Modifier.fillMaxWidth()
+        StudioOnOffToggle(
+            label = "Sculpted Hair Cap",
+            checked = includeHair,
+            onCheckedChange = { includeHair = it }
         )
 
         Spacer(Modifier.height(4.dp))
@@ -378,11 +375,10 @@ internal fun LeftVehicleStudioPage3D(viewModel: WorkspaceViewModel) {
         Text("Scale: ${String.format(Locale.US, "%.2fx", scale)}", style = MaterialTheme.typography.labelSmall, color = sc.textPrimary)
         Slider(value = scale, onValueChange = { scale = it }, valueRange = 0.5f..2.0f)
 
-        StudioSegmentedTab(
-            label = if (includeInterior) "Cockpit Interior (Seats/Wheel): ON" else "Cockpit Interior: OFF",
-            selected = includeInterior,
-            onClick = { includeInterior = !includeInterior },
-            modifier = Modifier.fillMaxWidth()
+        StudioOnOffToggle(
+            label = "Cockpit Interior (Seats/Wheel)",
+            checked = includeInterior,
+            onCheckedChange = { includeInterior = it }
         )
 
         StudioPrimaryButton(

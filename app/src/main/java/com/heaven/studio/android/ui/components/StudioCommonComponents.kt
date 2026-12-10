@@ -19,6 +19,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -41,8 +42,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -707,6 +710,108 @@ fun StudioSliderRow(
 }
 
 @Composable
+fun StudioOnOffToggle(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    subtitle: String? = null,
+    testTag: String? = null
+) {
+    val sc = LocalStudioColors.current
+    val bg = when {
+        !enabled -> sc.panelElevated
+        checked -> sc.activeFill.copy(alpha = 0.14f)
+        else -> sc.buttonIdleFill
+    }
+    val border = when {
+        !enabled -> sc.hairlineBorder
+        checked -> sc.activeFill
+        else -> sc.buttonIdleBorder
+    }
+    val badgeBg = when {
+        !enabled -> sc.panelBg
+        checked -> sc.activeFill
+        else -> sc.panelBg
+    }
+    val badgeFg = when {
+        !enabled -> sc.textDisabled
+        checked -> sc.onActiveFill
+        else -> sc.textSecondary
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 42.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .semantics {
+                stateDescription = if (checked) "ON" else "OFF"
+            }
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                color = if (!enabled) sc.textDisabled else sc.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = sc.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(badgeBg)
+                    .border(0.75.dp, if (checked && enabled) sc.activeFill else sc.hairlineBorder, CircleShape)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (checked) "ON" else "OFF",
+                    style = StudioMonoTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    color = badgeFg
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = sc.onActiveFill,
+                    checkedTrackColor = sc.activeFill,
+                    checkedBorderColor = sc.activeFill,
+                    uncheckedThumbColor = sc.textSecondary,
+                    uncheckedTrackColor = sc.panelBg,
+                    uncheckedBorderColor = sc.strongBorder
+                )
+            )
+        }
+    }
+}
+
+@Composable
 fun StudioToggleRow(
     label: String,
     checked: Boolean,
@@ -721,21 +826,42 @@ fun StudioToggleRow(
             .fillMaxWidth()
             .defaultMinSize(minHeight = 40.dp)
             .clip(CircleShape)
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .background(if (checked) sc.activeFill.copy(alpha = 0.10f) else Color.Transparent)
+            .border(
+                width = 1.dp,
+                color = if (checked) sc.activeFill.copy(alpha = 0.55f) else sc.hairlineBorder.copy(alpha = 0.45f),
+                shape = CircleShape
+            )
+            .semantics { stateDescription = if (checked) "ON" else "OFF" }
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = sc.textPrimary)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = sc.textPrimary
+            )
             if (!subtitle.isNullOrBlank()) {
                 Text(subtitle, style = MaterialTheme.typography.labelSmall, color = sc.textSecondary)
             }
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = sc.onActiveFill,
+                checkedTrackColor = sc.activeFill,
+                checkedBorderColor = sc.activeFill,
+                uncheckedThumbColor = sc.textSecondary,
+                uncheckedTrackColor = sc.panelBg,
+                uncheckedBorderColor = sc.strongBorder
+            )
         )
     }
 }

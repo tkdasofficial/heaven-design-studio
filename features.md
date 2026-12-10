@@ -1,7 +1,7 @@
 # HEAVEN STUDIO — Master Technical Audit & Feature Status Documentation
 
 **Package:** `com.heaven.studio.android`  
-**Audit & Repair Basis:** Complete engineering repair, UI design unification, workspace refinement, application-wide latency & rendering optimization pass, and verification across Kotlin, C++/CMake NDK (`app/src/main/cpp`), and unit/Robolectric tests (**24 test suites**), verified by the full offline Gradle unit/Robolectric test suite (**142/142 passing across 24 test suites**), NDK/APK compilation (`compile_applet`), and `./gradlew :app:assembleDebug --no-configuration-cache` (`outputs/debug/app-debug.apk`).
+**Audit & Repair Basis:** Complete engineering repair, UI design unification, workspace refinement, application-wide latency & rendering optimization pass, TASK 1 (Dynamic Controls & Floating Precision Controller + `.env.example` Secrets plugin removal), and verification across Kotlin, C++/CMake NDK (`app/src/main/cpp`), and unit/Robolectric tests (**26 test suites**), verified by the full offline Gradle unit/Robolectric test suite (**149/149 passing across 26 test suites**) and full APK + NDK compilation (`compile_applet`).
 
 > **Verification Honesty Notice:** Every classification below is grounded strictly in inspected implementation code, C++ shader/JNI code, and executed CPU/Robolectric tests (`@GraphicsMode(GraphicsMode.Mode.NATIVE)` for real Android Skia/Canvas pixel verification). Because this environment is a headless Linux container without an attached GPU emulator or `adb`, the **C++ OpenGL ES 3.0 GPU rendering pipeline** (`libheaven_renderer.so`) is verified through NDK CMake compilation across all 4 ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), JNI binding checks, and Kotlin/C++ state-upload tests, while **runtime GPU shader execution, real-device touch responsiveness, and physical-hardware frame profiling remain `NOT EXECUTED`**.
 
@@ -145,9 +145,8 @@ Summary across all 7 repaired engineering domains:
 
 - **Typography & Dead-Button Audit (`grep` across `app/src/main/java`)**: 0 remaining `FontFamily.Monospace` usages; 0 unintended dead controls (`CreateProjectScreen.kt` uses a deliberate single-option `RGB (8-bit)` chip next to `"CMYK / Linear staged for later"`).
 - **Android Debug + C++ NDK Compile (`compile_applet`)**: **PASSED** (`app:compileDebugKotlin`, `app:buildCMakeDebug` across `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`).
-- **Debug APK Assembly (`./gradlew :app:assembleDebug --no-configuration-cache`)**: **PASSED** (`outputs/debug/app-debug.apk`).
-- **Full Offline JVM & Robolectric Test Suite (`./gradlew :app:testDebugUnitTest --rerun-tasks --no-configuration-cache -Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7`)**: **142 tests across 24 test suites — 142 passed, 0 failed, 0 errors, 0 skipped**:
-  - Original 22 test classes (`136` tests) + `PerformanceOptimizationBenchmarkTest` (5 benchmarks) + `UiLatencyOptimizationRobolectricTest` (1 Compose latency test) = **142 passing, 0 failures**.
+- **Full Offline JVM & Robolectric Test Suite (`./gradlew :app:testDebugUnitTest --rerun-tasks --no-configuration-cache -Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7`)**: **149 tests across 26 test suites — 149 passed, 0 failed, 0 errors, 0 skipped**:
+  - Core & Phase 1–7 suites (`136` tests) + `PerformanceOptimizationBenchmarkTest` (5) + `UiLatencyOptimizationRobolectricTest` (1) + `BidirectionalControlsRobolectricTest` (3) + `DynamicControlsAndPrecisionControllerTest` (4) = **149 passing, 0 failures**.
 - **Before vs. After Performance Benchmark Comparison (Container CPU / Skia `GraphicsMode.Mode.NATIVE`):**
 
 | Benchmark Probe | Before | After | Change |
@@ -176,10 +175,24 @@ Summary across all 7 repaired engineering domains:
 | :--- | :--- |
 | Main Kotlin Source Files / Lines | 128 files / 82,742 lines |
 | Native C++ / CMake Source Files / Lines | 11 files / 3,493 lines |
-| Unit & Robolectric Test Suites | 24 suites (`142` tests) |
-| Executed Tests Passing | **142 / 142 (100%)** |
+| Unit & Robolectric Test Suites | 26 suites (`149` tests) |
+| Executed Tests Passing | **149 / 149 (100%)** |
 
 **Explicit Remaining Boundaries (Intentional / Spec-Bound / Environment Limits):**
 1. **Inspect-Only External Formats**: `STEP`, `IGES`, `.blend`, and binary `.usdc` require massive external C/C++ kernels (OpenCASCADE B-Rep, Blender SDNA scene graph, Pixar Crate binary) and remain honestly inspect-only without fake exporters.
 2. **Unsupported Export Targets**: `ABC` (Alembic), `TGA`, and `MP4` video export remain `isImplementedNow = false` in `ExportFormatsCatalog`.
 3. **Physical Hardware & GPU Verification**: Frame pacing, touch latency, and visual output of `studio_renderer.cpp` 11-channel PBR & Specular-Glossiness OpenGL ES shaders on low-end/mid-range Android GPUs could not be measured in this headless container.
+
+---
+
+## 12. TASK 1 — Dynamic Controls, Dynamic Header Tool Button & Floating Precision Controller
+
+Implemented and verified across `build.gradle.kts`, `app/build.gradle.kts`, `gradle/libs.versions.toml`, `StudioCommonComponents.kt`, `DynamicHeaderToolButton.kt`, `FloatingPrecisionController.kt`, `WorkspaceViewModel.kt`, `WorkspaceShell.kt`, `Workspace3DContent.kt`, `Workspace2DContent.kt`, `Viewport3DGLView.kt`, and 3D Phase 1–6 tool panels:
+
+| Feature / Change | Implementation Details | Verification |
+| :--- | :--- | :--- |
+| **`.env.example` / Secrets Plugin Removal** | Removed `secretsGradlePlugin` / `com.google.android.libraries.mapsplatform.secrets-gradle-plugin` from `build.gradle.kts`, `app/build.gradle.kts`, and `gradle/libs.versions.toml` since the app makes no external API calls. | `compile_applet` build succeeded with 0 Gradle/repo grep hits for `secrets` or `.env.example`. |
+| **Unified Single ON/OFF Toggles** | Added `StudioOnOffToggle` (with Compose `Modifier.toggleable(role = Role.Switch)`, `stateDescription` `"ON"`/`"OFF"`, distinct badge/border/switch contrast) and updated `StudioToggleRow` in `StudioCommonComponents.kt`. Replaced separate Enable/Disable and Enter/Exit button pairs across Mesh Editing, Sculpting, Skeleton Studio, Rigging Studio, UV Unwrap Studio, Texture Paint, and Driver Recording panels. Action buttons remain actions. | Verified via `BidirectionalControlsRobolectricTest` (Edit Mode, Sculpt, Skeleton, Rigging, UV, Isolate single toggles). |
+| **Dynamic Header Tool Button** | Implemented permanent circular `DynamicHeaderToolButton` (`dynamic_header_tool_button`) in 3D and 2D workspace headers. Reflects real tool state: prohibited-circle icon (`Icons.Outlined.Block`) when no tool is selected (tapping does nothing); selected active tool's exact `ImageVector` in white with subtle radial glow; inactive selected tool in grey. Tapping active tool deactivates it and closes only its corresponding tool sub-panel while preserving unrelated panels; tapping inactive tool reactivates it. When multiple independent features are active, shows a compact popover (`dynamic_header_features_menu`) listing individual controls without duplicates. | Verified in `DynamicControlsAndPrecisionControllerTest` (UI + ViewModel) and `BidirectionalControlsRobolectricTest`. |
+| **Floating Precision Controller** | Added optional `FloatingPrecisionController` (`floating_precision_controller`) toggled via header switch (`precision_controller_toggle`) in both 3D and 2D workspaces and integrated into `DynamicHeaderToolButton`. When ON, direct finger-touch geometry/object/canvas editing is blocked (`Viewport3DGLView` forces camera orbit on 1-finger drag and `Workspace2DContent` disables direct draw/tap edits while 1-finger drags pan safely), 2-finger pinch zoom/pan stays intact, and precision editing runs via the draggable bounds-clamped controller (`precision_joystick_pad`, axis/op chips, `-`/`+` step nudges, 2D `Apply`, collapsible size presets & sensitivity slider). Position, visibility, and settings stay stable while the project is open and remain completely independent of the active editing tool. | Verified in `DynamicControlsAndPrecisionControllerTest` (UI + 3D & 2D ViewModel precision transforms, sensitivity scaling, bounds clamping, camera gesture preservation, tool independence). |
+

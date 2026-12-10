@@ -86,6 +86,7 @@ data class Viewport3DRenderState(
     val materialPreviewChannel: MaterialPreviewChannel = MaterialPreviewChannel.COMBINED_PBR,
     val materialRevision: Long = 0L,
     val texturePaintBrushRadiusPx: Float = 24f,
+    val precisionControllerActive: Boolean = false,
     val primarySelectedObjectId: String? = selectedObjectIds.firstOrNull()
 )
 
@@ -148,7 +149,10 @@ fun Viewport3DView(
                     val hasActiveBone = curSt.scene.objects.any {
                         it.kind == ObjectKind3D.ARMATURE && it.armatureData?.activeBoneId != null
                     }
-                    if (curSt.activeMode == Mode3D.EDIT && curSt.boxSelectMode) {
+                    if (curSt.precisionControllerActive) {
+                        // Floating Precision Controller ON: 1-finger drag rotates camera; disable direct touch editing
+                        dragMode = 0
+                    } else if (curSt.activeMode == Mode3D.EDIT && curSt.boxSelectMode) {
                         dragMode = 1
                         boxDragStart = firstDown.position
                         boxDragEnd = firstDown.position

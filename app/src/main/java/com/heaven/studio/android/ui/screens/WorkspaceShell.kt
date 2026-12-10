@@ -66,7 +66,8 @@ fun WorkspaceShell(
     onOpenHelp: () -> Unit,
     onLeaveConfirmed: () -> Unit,
     onToggleAiCreate: (() -> Unit)? = null,
-    aiCreateSelected: Boolean = false
+    aiCreateSelected: Boolean = false,
+    workspaceOverlay: (@Composable BoxWithConstraintsScope.() -> Unit)? = null
 ) {
     val doc = shellState.project ?: return
 
@@ -457,6 +458,7 @@ fun WorkspaceShell(
                     }
                 }
             }
+            workspaceOverlay?.invoke(this)
         }
     }
 
