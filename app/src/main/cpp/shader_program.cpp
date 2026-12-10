@@ -12,24 +12,38 @@ ShaderProgram::~ShaderProgram() {
     destroy();
 }
 
-GLuint ShaderProgram::compileStage(GLenum type, const char* src, const char* debugName) {
-    GLuint shader = glCreateShader(type);
-    if (!shader) return 0;
+void ShaderProgram::destroy() {
+    if (program_ != 0) {
+        glDeleteProgram(program_);
+        program_ = 0;
+    }
+}
 
+GLuint ShaderProgram::compileStage(GLenum type, const char* src, const char* debugName) {
+    if (!src) return 0;
+    GLuint shader = glCreateShader(type);
+    if (shader == 0) {
+        LOGE("glCreateShader failed for %s (type=0x%x)", debugName ? debugName : "unknown", type);
+        return 0;
+    }
     glShaderSource(shader, 1, &src, nullptr);
     glCompileShader(shader);
 
     GLint compiled = 0;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (!compiled) {
-        GLint logLen = 0;
-        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &logLen);
-        std::vector<char> log(static_cast<size_t>(logLen > 1 ? logLen : 1));
-        glGetShaderInfoLog(shader, logLen, nullptr, log.data());
-        LOGE("[%s] Shader compile error (%s): %s",
-             debugName,
-             type == GL_VERTEX_SHADER ? "VERT" : "FRAG",
-             log.data());
+    if (compiled == GL_FALSE) {
+        GLint infoLen = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &infoLen);
+        std::string infoLog;
+        if (infoLen > 1) {
+            std::vector<char> buf(static_cast<size_t>(infoLen));
+            glGetShaderInfoLog(shader, infoLen, nullptr, buf.data());
+            infoLog.assign(buf.data());
+        }
+        LOGE("Shader compile failed [%s] (0x%x): %s",
+             debugName ? debugName : "unknown",
+             type,
+             infoLog.c_str());
         glDeleteShader(shader);
         return 0;
     }
@@ -40,16 +54,16 @@ bool ShaderProgram::compileAndLink(const char* vertexSrc, const char* fragmentSr
     destroy();
 
     GLuint vs = compileStage(GL_VERTEX_SHADER, vertexSrc, debugName);
-    if (!vs) return false;
+    if (vs == 0) return false;
 
     GLuint fs = compileStage(GL_FRAGMENT_SHADER, fragmentSrc, debugName);
-    if (!fs) {
+    if (fs == 0) {
         glDeleteShader(vs);
         return false;
     }
 
     GLuint prog = glCreateProgram();
-    if (!prog) {
+    if (prog == 0) {
         glDeleteShader(vs);
         glDeleteShader(fs);
         return false;
@@ -59,17 +73,23 @@ bool ShaderProgram::compileAndLink(const char* vertexSrc, const char* fragmentSr
     glAttachShader(prog, fs);
     glLinkProgram(prog);
 
+    glDetachShader(prog, vs);
+    glDetachShader(prog, fs);
     glDeleteShader(vs);
     glDeleteShader(fs);
 
     GLint linked = 0;
     glGetProgramiv(prog, GL_LINK_STATUS, &linked);
-    if (!linked) {
-        GLint logLen = 0;
-        glGetProgramiv(prog, GL_INFO_LOG_LENGTH, &logLen);
-        std::vector<char> log(static_cast<size_t>(logLen > 1 ? logLen : 1));
-        glGetProgramInfoLog(prog, logLen, nullptr, log.data());
-        LOGE("[%s] Program link error: %s", debugName, log.data());
+    if (linked == GL_FALSE) {
+        GLint infoLen = 0;
+        glGetProgramiv(prog, GL_INFO_LOG_LENGTH, &infoLen);
+        std::string infoLog;
+        if (infoLen > 1) {
+            std::vector<char> buf(static_cast<size_t>(infoLen));
+            glGetProgramInfoLog(prog, infoLen, nullptr, buf.data());
+            infoLog.assign(buf.data());
+        }
+        LOGE("Program link failed [%s]: %s", debugName ? debugName : "unknown", infoLog.c_str());
         glDeleteProgram(prog);
         return false;
     }
@@ -78,15 +98,9 @@ bool ShaderProgram::compileAndLink(const char* vertexSrc, const char* fragmentSr
     return true;
 }
 
-void ShaderProgram::destroy() {
-    if (program_ != 0) {
-        glDeleteProgram(program_);
-        program_ = 0;
-    }
-}
-
 GLint ShaderProgram::uniformLocation(const char* name) const {
-    return program_ ? glGetUniformLocation(program_, name) : -1;
+    if (program_ == 0 || !name) return -1;
+    return glGetUniformLocation(program_, name);
 }
 
 } // namespace heaven
