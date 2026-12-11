@@ -15,4 +15,7 @@
 .cxx
 local.properties
 .env
+.release-signing.env
 debug.keystore
+*.jks
+*.keystore

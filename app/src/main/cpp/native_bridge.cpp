@@ -27,7 +27,7 @@ std::string jstringToStdString(JNIEnv* env, jstring jstr) {
 extern "C" {
 
 JNIEXPORT jlong JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeCreate(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeCreate(
     JNIEnv* /*env*/,
     jobject /*thiz*/
 ) {
@@ -36,7 +36,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeCreate(
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeDestroy(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeDestroy(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle
@@ -48,7 +48,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeDestroy(
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceAvailable(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceAvailable(
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
@@ -64,7 +64,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceAvai
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceDestroyed(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceDestroyed(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle
@@ -74,7 +74,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceDest
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceResized(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceResized(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle,
@@ -86,7 +86,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeOnSurfaceResi
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSetPaused(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeSetPaused(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle,
@@ -97,7 +97,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSetPaused(
 }
 
 JNIEXPORT jbooleanArray JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeFindMissingMeshes(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeFindMissingMeshes(
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
@@ -130,7 +130,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeFindMissingMe
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
@@ -216,7 +216,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadMesh(
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadTexture(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeUploadTexture(
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
@@ -255,7 +255,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeUploadTexture
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
@@ -449,7 +449,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitFrame(
 }
 
 JNIEXPORT void JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitCameraUpdate(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeSubmitCameraUpdate(
     JNIEnv* env,
     jobject /*thiz*/,
     jlong handle,
@@ -488,7 +488,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeSubmitCameraU
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasPresentedFirstFrame(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeHasPresentedFirstFrame(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle
@@ -498,7 +498,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasPresentedF
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasFatalError(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeHasFatalError(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle
@@ -508,7 +508,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeHasFatalError
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeGetContextResetGeneration(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeGetContextResetGeneration(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle
@@ -518,7 +518,7 @@ Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeGetContextRes
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_heaven_studio_android_engine3d_NativeRendererBridge_nativeGetLastFrameRenderUs(
+Java_com_heaven_design_studio_android_engine3d_NativeRendererBridge_nativeGetLastFrameRenderUs(
     JNIEnv* /*env*/,
     jobject /*thiz*/,
     jlong handle

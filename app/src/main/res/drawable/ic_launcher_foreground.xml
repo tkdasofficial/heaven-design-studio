@@ -1,23 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Top isometric face (Cyan studio accent) -->
-    <path
-        android:fillColor="#38BDF8"
-        android:pathData="M54,28 L76,40.5 L54,53 L32,40.5 Z" />
-    <!-- Left isometric face (Crisp light slate) -->
-    <path
-        android:fillColor="#E2E8F0"
-        android:pathData="M32,42 L53,54 L53,79 L32,67 Z" />
-    <!-- Right isometric face (Cool mid slate) -->
-    <path
-        android:fillColor="#94A3B8"
-        android:pathData="M76,42 L76,67 L55,79 L55,54 Z" />
-    <!-- Center precision studio diamond / apex -->
-    <path
-        android:fillColor="#0F172A"
-        android:pathData="M54,36.5 L61,40.5 L54,44.5 L47,40.5 Z" />
-</vector>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="66dp"
+        android:height="66dp"
+        android:drawable="@drawable/ic_hds_launcher_fg"
+        android:gravity="center" />
+</layer-list>

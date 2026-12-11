@@ -8,15 +8,15 @@ plugins {
 }
 
 android {
-  namespace = "com.heaven.studio.android"
+  namespace = "com.heaven.design.studio.android"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.heaven.studio.android"
+    applicationId = "com.heaven.design.studio.android"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 10001
+    versionName = "1.000.1-alpha"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -162,5 +162,13 @@ tasks.register<Copy>("copyDebugApkToOutputs") {
     include("*.apk", "output-metadata.json")
   }
   into(rootProject.layout.projectDirectory.dir("outputs/debug"))
+}
+
+tasks.register<Copy>("copyReleaseApkToOutputs") {
+  dependsOn("assembleRelease")
+  from(layout.buildDirectory.dir("outputs/apk/release")) {
+    include("*.apk", "output-metadata.json")
+  }
+  into(rootProject.layout.projectDirectory.dir("outputs/release"))
 }
 

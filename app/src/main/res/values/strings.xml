@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">HEAVEN STUDIO</string>
-    <string name="brand_wordmark">HEAVEN STUDIO</string>
+    <string name="app_name">HEAVEN DESIGN STUDIO</string>
+    <string name="launcher_app_name">HEAVEN DS</string>
+    <string name="brand_wordmark">HEAVEN DESIGN STUDIO</string>
+    <string name="app_slug">heaven-design-studio</string>
+    <string name="app_publisher">HEAVEN</string>
+    <string name="app_author">Tushar Kanti Das</string>
+    <string name="app_release_channel">Alpha</string>
+    <string name="splash_brand_name">HEAVEN</string>
+    <string name="splash_brand_icon_cd">HEAVEN brand icon</string>
     <string name="my_projects">My Projects</string>
     <string name="create_new_project">Create New Project</string>
     <string name="import_project">Import Project</string>
