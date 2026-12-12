@@ -224,6 +224,9 @@ object OfflineReconstructionEngine {
         val reliefFile = java.io.File(context.filesDir, reliefRel)
         writeArgbPng(cutoutFile, cutoutPixels, outW, outH)
         writeArgbPng(reliefFile, reliefPixels, outW, outH)
+        val safStorage = com.heaven.design.studio.android.data.local.ProjectFolderStorageRegistry.getInstance(context)
+        runCatching { safStorage.saveRelativeAssetBlocking(cutoutRel, cutoutFile.readBytes(), "image/png") }
+        runCatching { safStorage.saveRelativeAssetBlocking(reliefRel, reliefFile.readBytes(), "image/png") }
         return cutoutRel to reliefRel
     }
 

@@ -1518,8 +1518,11 @@ private fun Canvas2DViewport(
         if (missing.isEmpty()) return@LaunchedEffect
         var loadedAny = false
         withContext(Dispatchers.IO) {
+            val safStorage = com.heaven.design.studio.android.data.local.ProjectFolderStorageRegistry.getInstance(context)
             for (relPath in missing) {
-                val decoded = decodeStudioImage2D(File(context.filesDir, relPath), decodeCapPx)
+                val targetFile = File(context.filesDir, relPath)
+                safStorage.materializeRelativeAssetToCacheIfMissing(relPath, targetFile)
+                val decoded = decodeStudioImage2D(targetFile, decodeCapPx)
                 if (decoded != null) {
                     imageCache.put(relPath, decoded)
                     loadedAny = true

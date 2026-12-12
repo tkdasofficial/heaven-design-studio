@@ -77,7 +77,11 @@ fun HomeScreen(
     onDeleteProjects: (Set<String>) -> Unit,
     onExportProject: (ProjectDocument) -> Unit,
     onRecoverProject: (String) -> Unit,
-    onDiscardRecovery: (String) -> Unit
+    onDiscardRecovery: (String) -> Unit,
+    folderInfo: ProjectFolderInfo = ProjectFolderInfo(onboardingDismissed = true),
+    onSelectProjectFolder: () -> Unit = {},
+    onDismissFolderOnboarding: () -> Unit = {},
+    onDismissFolderRevoked: () -> Unit = {}
 ) {
     var showSearchOverlay by remember { mutableStateOf(false) }
     var showArchiveModal by remember { mutableStateOf(false) }
@@ -296,6 +300,157 @@ fun HomeScreen(
                             modifier = Modifier.defaultMinSize(minHeight = 40.dp).testTag("recover_project_button")
                         ) {
                             Text("Recover")
+                        }
+                    }
+                }
+            }
+        }
+
+        // First-launch scoped project folder setup banner (non-blocking, privacy-first SAF)
+        if (folderInfo.status == FolderAccessStatus.NOT_CONFIGURED && !folderInfo.onboardingDismissed) {
+            Surface(
+                color = sc.panelElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("saf_folder_setup_banner"),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, sc.info.copy(alpha = 0.65f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CreateNewFolder,
+                            contentDescription = "Project folder access",
+                            tint = sc.info,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Set up \"HEAVEN DESIGN STUDIO\" folder",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = sc.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Choose or create a dedicated folder to save projects & assets. Only the folder you pick is accessed.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = sc.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TextButton(
+                            onClick = onDismissFolderOnboarding,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.textButtonColors(contentColor = sc.textSecondary),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("saf_dismiss_onboarding_button")
+                        ) {
+                            Text("Not Now")
+                        }
+                        Button(
+                            onClick = onSelectProjectFolder,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = sc.activeFill,
+                                contentColor = sc.onActiveFill
+                            ),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("saf_select_folder_button")
+                        ) {
+                            Text("Select Folder")
+                        }
+                    }
+                }
+            }
+        } else if (folderInfo.status == FolderAccessStatus.REVOKED_OR_INVALID && !folderInfo.revokedNoticeDismissed) {
+            Surface(
+                color = sc.warning.copy(alpha = 0.12f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("saf_folder_revoked_banner"),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, sc.warning.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOff,
+                            contentDescription = "Folder access lost",
+                            tint = sc.warning,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Project folder access lost",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = sc.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Access to '${folderInfo.displayName ?: "HEAVEN DESIGN STUDIO"}' was revoked or moved. Reselect it to resume saving.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = sc.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TextButton(
+                            onClick = onDismissFolderRevoked,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.textButtonColors(contentColor = sc.textSecondary),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("saf_dismiss_revoked_button")
+                        ) {
+                            Text("Dismiss")
+                        }
+                        Button(
+                            onClick = onSelectProjectFolder,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = sc.activeFill,
+                                contentColor = sc.onActiveFill
+                            ),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("saf_reselect_folder_button")
+                        ) {
+                            Text("Select Again")
                         }
                     }
                 }

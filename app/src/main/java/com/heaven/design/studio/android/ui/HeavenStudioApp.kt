@@ -1,5 +1,7 @@
 package com.heaven.design.studio.android.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -7,6 +9,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -45,6 +50,24 @@ fun HeavenStudioApp(
     val importState by appViewModel.importState.collectAsStateWithLifecycle()
     val exportState by appViewModel.exportState.collectAsStateWithLifecycle()
     val ioJobs by appViewModel.ioJobs.collectAsStateWithLifecycle()
+    val projectFolderInfo by appViewModel.projectFolderInfo.collectAsStateWithLifecycle()
+
+    val projectFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        appViewModel.onProjectFolderSelected(treeUri)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                appViewModel.revalidateProjectFolder()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var showImportDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -115,7 +138,11 @@ fun HeavenStudioApp(
                     onRecoverProject = { id ->
                         appViewModel.recoverProject(id) { recoveredId -> openProjectById(recoveredId) }
                     },
-                    onDiscardRecovery = appViewModel::discardRecovery
+                    onDiscardRecovery = appViewModel::discardRecovery,
+                    folderInfo = projectFolderInfo,
+                    onSelectProjectFolder = { projectFolderLauncher.launch(null) },
+                    onDismissFolderOnboarding = appViewModel::dismissProjectFolderOnboarding,
+                    onDismissFolderRevoked = appViewModel::dismissProjectFolderRevokedNotice
                 )
             }
 
@@ -152,7 +179,11 @@ fun HeavenStudioApp(
                     capabilities = appViewModel.deviceCapabilities,
                     onUpdate = appViewModel::updateSetting,
                     onResetAll = appViewModel::resetAllSettings,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.popBackStack() },
+                    folderInfo = projectFolderInfo,
+                    onSelectProjectFolder = { projectFolderLauncher.launch(null) },
+                    onVerifyProjectFolder = appViewModel::revalidateProjectFolder,
+                    onDisconnectProjectFolder = appViewModel::disconnectProjectFolder
                 )
             }
 

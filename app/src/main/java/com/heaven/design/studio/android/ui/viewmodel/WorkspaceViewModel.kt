@@ -338,7 +338,8 @@ class WorkspaceViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val repo = ProjectRepository(
         HeavenStudioDatabase.getInstance(application).projectDao(),
-        storageDir = application.filesDir
+        storageDir = application.filesDir,
+        folderStorageManager = com.heaven.design.studio.android.data.local.ProjectFolderStorageRegistry.getInstance(application)
     )
     internal val settingsRepo = SettingsRepository(application)
     private val trimUnregister = MemoryTrimDispatcher.register { aggressive ->

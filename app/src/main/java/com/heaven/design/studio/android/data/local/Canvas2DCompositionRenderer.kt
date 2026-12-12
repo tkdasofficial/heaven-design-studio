@@ -128,11 +128,12 @@ object Canvas2DCompositionRenderer {
         doc: ProjectDocument,
         options: ExportOptions2D = ExportOptions2D(),
         filesDir: File? = null,
-        imageLoader: ((String) -> Bitmap?)? = null
+        imageLoader: ((String) -> Bitmap?)? = null,
+        folderStorageManager: ProjectFolderStorageManager? = null
     ): UniversalRasterImage {
         val w = doc.canvas2D.widthPx.coerceIn(16, 4096)
         val h = doc.canvas2D.heightPx.coerceIn(16, 4096)
-        val bmp = renderToBitmap(doc, options, filesDir, imageLoader)
+        val bmp = renderToBitmap(doc, options, filesDir, imageLoader, folderStorageManager = folderStorageManager)
         return try {
             val px = IntArray(w * h)
             bmp.getPixels(px, 0, w, 0, 0, w, h)
@@ -148,7 +149,8 @@ object Canvas2DCompositionRenderer {
         filesDir: File? = null,
         imageLoader: ((String) -> Bitmap?)? = null,
         targetWidthPx: Int = doc.canvas2D.widthPx.coerceIn(16, 4096),
-        targetHeightPx: Int = doc.canvas2D.heightPx.coerceIn(16, 4096)
+        targetHeightPx: Int = doc.canvas2D.heightPx.coerceIn(16, 4096),
+        folderStorageManager: ProjectFolderStorageManager? = null
     ): Bitmap {
         val canvasW = doc.canvas2D.widthPx.coerceIn(16, 4096)
         val canvasH = doc.canvas2D.heightPx.coerceIn(16, 4096)
@@ -223,7 +225,8 @@ object Canvas2DCompositionRenderer {
                         paint = drawPaint,
                         scratchPath = scratchPath,
                         scratchRectF = scratchRectF,
-                        passBitmapCache = passBitmapCache
+                        passBitmapCache = passBitmapCache,
+                        folderStorageManager = folderStorageManager
                     )
                     mainCanvas.restore()
                     continue
@@ -242,7 +245,8 @@ object Canvas2DCompositionRenderer {
                         paint = drawPaint,
                         scratchPath = scratchPath,
                         scratchRectF = scratchRectF,
-                        passBitmapCache = passBitmapCache
+                        passBitmapCache = passBitmapCache,
+                        folderStorageManager = folderStorageManager
                     )
                     layerCanvas.restore()
 
@@ -444,13 +448,17 @@ object Canvas2DCompositionRenderer {
         paint: Paint,
         scratchPath: Path,
         scratchRectF: RectF,
-        passBitmapCache: MutableMap<String, Bitmap?>?
+        passBitmapCache: MutableMap<String, Bitmap?>?,
+        folderStorageManager: ProjectFolderStorageManager? = null
     ) {
         // 1. Raster Images
         for (ii in layer.images.indices) {
             val imgElem = layer.images[ii]
             val assetBmp = imageLoader?.invoke(imgElem.filePath) ?: run {
                 val f = if (filesDir != null) File(filesDir, imgElem.filePath) else null
+                if (f != null && !f.exists()) {
+                    folderStorageManager?.materializeRelativeAssetToCacheIfMissing(imgElem.filePath, f)
+                }
                 if (f != null && f.exists()) {
                     val key = f.absolutePath
                     val localHit = passBitmapCache?.get(key)

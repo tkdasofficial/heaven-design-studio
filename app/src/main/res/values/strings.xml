@@ -20,4 +20,13 @@
     <string name="export_project_title">Export Project</string>
     <string name="empty_library_title">Your local workspace is empty</string>
     <string name="empty_library_subtitle">Create a blank 2D or 3D project to start designing from scratch, or open the import flow to inspect a local file.</string>
+    <string name="project_folder_onboarding_title">Set Up Your HEAVEN DESIGN STUDIO Folder</string>
+    <string name="project_folder_onboarding_desc">Select or create a dedicated \"HEAVEN DESIGN STUDIO\" folder to keep your projects and assets organized across restarts. Access is strictly limited to the folder you choose.</string>
+    <string name="project_folder_select_button">Select Folder</string>
+    <string name="project_folder_not_now">Not Now</string>
+    <string name="project_folder_revoked_title">Project folder access lost</string>
+    <string name="project_folder_revoked_desc">Permission for your selected project folder was revoked or the folder is no longer available. Select the folder again to continue syncing.</string>
+    <string name="project_folder_reselect_button">Select Folder Again</string>
+    <string name="project_folder_dismiss">Dismiss</string>
+    <string name="project_folder_settings_desc">HEAVEN DESIGN STUDIO uses Android Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE) so it can read and save projects only inside the folder you select, without broad storage permissions.</string>
 </resources>

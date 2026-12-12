@@ -66,9 +66,11 @@ import com.heaven.design.studio.android.data.local.ExportFormatsCatalog
 import com.heaven.design.studio.android.domain.model.AppSettings
 import com.heaven.design.studio.android.domain.model.DensityMode
 import com.heaven.design.studio.android.domain.model.DeviceCapabilities
+import com.heaven.design.studio.android.domain.model.FolderAccessStatus
 import com.heaven.design.studio.android.domain.model.GestureMapping
 import com.heaven.design.studio.android.domain.model.LongPressBehavior
 import com.heaven.design.studio.android.domain.model.PanelStartupBehavior
+import com.heaven.design.studio.android.domain.model.ProjectFolderInfo
 import com.heaven.design.studio.android.domain.model.ProjectionMode
 import com.heaven.design.studio.android.domain.model.SceneUnits
 import com.heaven.design.studio.android.domain.model.SettingsCategory
@@ -86,7 +88,11 @@ fun SettingsScreen(
     capabilities: DeviceCapabilities,
     onUpdate: ((AppSettings) -> AppSettings) -> Unit,
     onResetAll: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    folderInfo: ProjectFolderInfo = ProjectFolderInfo(),
+    onSelectProjectFolder: () -> Unit = {},
+    onVerifyProjectFolder: () -> Unit = {},
+    onDisconnectProjectFolder: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -226,7 +232,10 @@ fun SettingsScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f).padding(end = 12.dp)
                             )
-                            if (selectedCategory != SettingsCategory.ABOUT && selectedCategory != SettingsCategory.RESET) {
+                            if (selectedCategory != SettingsCategory.ABOUT &&
+                                selectedCategory != SettingsCategory.RESET &&
+                                selectedCategory != SettingsCategory.STORAGE
+                            ) {
                                 OutlinedButton(
                                     onClick = {
                                         val def = AppSettings()
@@ -570,6 +579,132 @@ fun SettingsScreen(
                                                 selected = settings.localRecoveryHistoryLimit == lim,
                                                 onClick = { onUpdate { it.copy(localRecoveryHistoryLimit = lim) } }
                                             )
+                                        }
+                                    }
+                                }
+                            }
+
+                            SettingsCategory.STORAGE -> {
+                                val badgeColor = when (folderInfo.status) {
+                                    FolderAccessStatus.GRANTED -> sc.success
+                                    FolderAccessStatus.REVOKED_OR_INVALID -> sc.danger
+                                    FolderAccessStatus.NOT_CONFIGURED -> sc.info
+                                }
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = sc.panelElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, sc.hairlineBorder)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Scoped Project Folder (SAF)",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = sc.textPrimary
+                                            )
+                                            Surface(
+                                                color = badgeColor.copy(alpha = 0.14f),
+                                                shape = CircleShape,
+                                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
+                                            ) {
+                                                Text(
+                                                    text = folderInfo.status.label,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = badgeColor,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                        .testTag("settings_storage_status_badge")
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Active Folder: ${folderInfo.displayName ?: "Not selected (using app-private storage)"}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = sc.textPrimary,
+                                            modifier = Modifier.testTag("settings_storage_folder_name")
+                                        )
+                                        folderInfo.statusMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = sc.textSecondary
+                                            )
+                                        }
+                                        Text(
+                                            text = "HEAVEN DESIGN STUDIO requests access strictly to the folder you pick via Android Storage Access Framework (ACTION_OPEN_DOCUMENT_TREE). We never request broad storage or media library permissions.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = sc.textSecondary
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = onSelectProjectFolder,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = sc.activeFill,
+                                                    contentColor = sc.onActiveFill
+                                                ),
+                                                shape = CircleShape,
+                                                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .testTag("settings_change_project_folder_button")
+                                            ) {
+                                                Text(
+                                                    text = if (folderInfo.status == FolderAccessStatus.GRANTED) {
+                                                        "Change Project Folder"
+                                                    } else {
+                                                        "Select HEAVEN DESIGN STUDIO Folder"
+                                                    }
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onVerifyProjectFolder()
+                                                    statusNotice = "Verified folder permission"
+                                                },
+                                                shape = CircleShape,
+                                                colors = ButtonDefaults.outlinedButtonColors(
+                                                    containerColor = sc.buttonIdleFill,
+                                                    contentColor = sc.textPrimary
+                                                ),
+                                                border = BorderStroke(1.dp, sc.strongBorder),
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .testTag("settings_verify_project_folder_button")
+                                            ) {
+                                                Text("Verify Access")
+                                            }
+                                            if (!folderInfo.treeUriString.isNullOrBlank()) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onDisconnectProjectFolder()
+                                                        statusNotice = "Folder disconnected"
+                                                    },
+                                                    shape = CircleShape,
+                                                    colors = ButtonDefaults.outlinedButtonColors(
+                                                        containerColor = sc.buttonIdleFill,
+                                                        contentColor = sc.danger
+                                                    ),
+                                                    border = BorderStroke(1.dp, sc.danger.copy(alpha = 0.5f)),
+                                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minHeight = 48.dp)
+                                                        .testTag("settings_clear_project_folder_button")
+                                                ) {
+                                                    Text("Disconnect")
+                                                }
+                                            }
                                         }
                                     }
                                 }

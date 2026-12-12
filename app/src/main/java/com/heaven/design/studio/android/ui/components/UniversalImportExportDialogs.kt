@@ -1,6 +1,7 @@
 package com.heaven.design.studio.android.ui.components
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -51,6 +52,11 @@ fun ImportFlowDialog(
 ) {
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) onFilesPicked(uris)
+    }
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(8)
     ) { uris ->
         if (uris.isNotEmpty()) onFilesPicked(uris)
     }
@@ -130,6 +136,22 @@ fun ImportFlowDialog(
                             Icon(Icons.Outlined.FolderOpen, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Browse Local Files")
+                        }
+                        if (state.category == ImportCategory.MODEL_OR_IMAGE) {
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !state.isInspecting && state.uiState != ImportUiState.IMPORTING,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp).testTag("import_photo_picker_button")
+                            ) {
+                                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Pick Images (Photo Picker)")
+                            }
                         }
 
                         if (state.isInspecting) {

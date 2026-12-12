@@ -166,12 +166,28 @@ data class DeviceCapabilities(
     }
 }
 
+enum class FolderAccessStatus(val label: String) {
+    NOT_CONFIGURED("Not Configured"),
+    GRANTED("Connected"),
+    REVOKED_OR_INVALID("Access Lost")
+}
+
+data class ProjectFolderInfo(
+    val status: FolderAccessStatus = FolderAccessStatus.NOT_CONFIGURED,
+    val treeUriString: String? = null,
+    val displayName: String? = null,
+    val statusMessage: String? = null,
+    val onboardingDismissed: Boolean = false,
+    val revokedNoticeDismissed: Boolean = false
+)
+
 enum class SettingsCategory(val label: String) {
     APPEARANCE("Appearance"),
     WORKSPACE("Workspace"),
     INTERACTION("Interaction"),
     PERFORMANCE("Performance"),
     AUTOSAVE("Autosave & Recovery"),
+    STORAGE("Project Storage"),
     PROJECT_DEFAULTS("Project Defaults"),
     EXPORT_DEFAULTS("Files & Export Defaults"),
     KEYBOARD_SHORTCUTS("Keyboard & Shortcuts"),

@@ -274,7 +274,8 @@ object FileImportEngine {
         candidate: ImportFileCandidate,
         payload: PendingImportPayload?,
         replaceExistingId: String?,
-        repository: ProjectRepository
+        repository: ProjectRepository,
+        folderStorageManager: ProjectFolderStorageManager? = null
     ): ProjectDocument {
         val hook = AndroidPlatformIoHook(context)
         return when (payload) {
@@ -285,7 +286,7 @@ object FileImportEngine {
             is PendingImportPayload.Scene3D -> {
                 val targetId = replaceExistingId ?: UUID.randomUUID().toString()
                 val safeDirId = targetId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                saveSceneTexturesLocally(context, safeDirId, payload.scene.textures)
+                saveSceneTexturesLocally(context, safeDirId, payload.scene.textures, folderStorageManager)
                 val projectName = deriveCleanProjectName(candidate.fileName, payload.scene.name.ifBlank { "Imported 3D" })
                 val doc = Universal3DEngine.toProjectDocument(payload.scene, projectName, replaceExistingId = targetId)
                 repository.importNativeProject(doc, replaceExistingId, forcedTargetId = targetId)
@@ -296,7 +297,7 @@ object FileImportEngine {
                 val safeDirId = targetId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
                 val projectName = deriveCleanProjectName(candidate.fileName, payload.document.name.ifBlank { "Imported 2D" })
                 val doc = Universal2DEngine.toProjectDocument(payload.document, projectName, replaceExistingId = targetId) { layerKey, img ->
-                    saveRasterImageLocally(context, hook, safeDirId, layerKey, img)
+                    saveRasterImageLocally(context, hook, safeDirId, layerKey, img, folderStorageManager)
                 }
                 repository.importNativeProject(doc, replaceExistingId, forcedTargetId = targetId)
             }
@@ -308,7 +309,7 @@ object FileImportEngine {
                 val w = (payload.info.width ?: 1280).coerceIn(320, 1920)
                 val h = (payload.info.height ?: 720).coerceIn(240, 1080)
                 val previewElem = payload.info.previewImage?.let { img ->
-                    val path = saveRasterImageLocally(context, hook, safeDirId, "media_poster", img)
+                    val path = saveRasterImageLocally(context, hook, safeDirId, "media_poster", img, folderStorageManager)
                     RasterImageElement2D("img_poster", payload.info.fileName, path, 0f, 0f, w.toFloat(), h.toFloat(), 1f)
                 }
                 val summaryText = buildString {
@@ -336,7 +337,7 @@ object FileImportEngine {
                         is UniversalImportPayload.Scene3D -> {
                             val subId = UUID.randomUUID().toString()
                             val safeDirId = subId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                            saveSceneTexturesLocally(context, safeDirId, np.scene.textures)
+                            saveSceneTexturesLocally(context, safeDirId, np.scene.textures, folderStorageManager)
                             val subName = deriveCleanProjectName(nested.detected.fileName, np.scene.name)
                             Universal3DEngine.toProjectDocument(np.scene, subName, replaceExistingId = subId)
                         }
@@ -345,7 +346,7 @@ object FileImportEngine {
                             val safeDirId = subId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
                             val subName = deriveCleanProjectName(nested.detected.fileName, np.document.name)
                             Universal2DEngine.toProjectDocument(np.document, subName, replaceExistingId = subId) { lk, img ->
-                                saveRasterImageLocally(context, hook, safeDirId, lk, img)
+                                saveRasterImageLocally(context, hook, safeDirId, lk, img, folderStorageManager)
                             }
                         }
                         else -> null
@@ -413,7 +414,8 @@ object FileImportEngine {
         hook: AndroidPlatformIoHook,
         safeDirId: String,
         layerKey: String,
-        img: UniversalRasterImage
+        img: UniversalRasterImage,
+        folderStorageManager: ProjectFolderStorageManager?
     ): String {
         val dir = File(context.filesDir, "studio_assets/$safeDirId")
         if (!dir.exists()) dir.mkdirs()
@@ -422,10 +424,16 @@ object FileImportEngine {
         val pngBytes = hook.encodeStandardRaster(img, FileFormatId.PNG, 100)
             ?: throw IllegalStateException("Failed to encode imported PNG asset.")
         File(context.filesDir, relPath).writeBytes(pngBytes)
+        folderStorageManager?.saveRelativeAssetBlocking(relPath, pngBytes, "image/png")
         return relPath
     }
 
-    private fun saveSceneTexturesLocally(context: Context, safeDirId: String, textures: List<UniversalTexture>) {
+    private fun saveSceneTexturesLocally(
+        context: Context,
+        safeDirId: String,
+        textures: List<UniversalTexture>,
+        folderStorageManager: ProjectFolderStorageManager?
+    ) {
         if (textures.isEmpty()) return
         val dir = File(context.filesDir, "studio_assets/$safeDirId/textures")
         if (!dir.exists()) dir.mkdirs()
@@ -433,6 +441,14 @@ object FileImportEngine {
             val bytes = tex.encodedBytes ?: return@forEachIndexed
             val safeName = tex.name.substringAfterLast('/').replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "tex_$idx.bin" }
             runCatching { File(dir, safeName).writeBytes(bytes) }
+            val relPath = "studio_assets/$safeDirId/textures/$safeName"
+            val mime = when {
+                safeName.endsWith(".png", true) -> "image/png"
+                safeName.endsWith(".jpg", true) || safeName.endsWith(".jpeg", true) -> "image/jpeg"
+                safeName.endsWith(".webp", true) -> "image/webp"
+                else -> "application/octet-stream"
+            }
+            folderStorageManager?.saveRelativeAssetBlocking(relPath, bytes, mime)
         }
     }
 

@@ -100,7 +100,8 @@ class AndroidPlatformIoHook(private val context: Context) : PlatformRasterCodecH
         return Canvas2DCompositionRenderer.renderToUniversalImage(
             doc = doc,
             options = options,
-            filesDir = context.filesDir
+            filesDir = context.filesDir,
+            folderStorageManager = ProjectFolderStorageRegistry.getInstance(context)
         )
     }
 

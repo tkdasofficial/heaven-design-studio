@@ -28,7 +28,8 @@ class ProjectRepository(
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val encodeJson: (ProjectDocument) -> String = ProjectJsonCodec::encode,
     private val decodeJson: (String) -> ProjectDocument = ProjectJsonCodec::decode,
-    private val storageDir: File? = null
+    private val storageDir: File? = null,
+    private val folderStorageManager: ProjectFolderStorageManager? = null
 ) {
 
     companion object {
@@ -362,6 +363,7 @@ class ProjectRepository(
                     )
                 )
             }
+            folderStorageManager?.saveProjectJson(id, json)
         }
         enrichedDoc
     }
@@ -422,6 +424,7 @@ class ProjectRepository(
                     )
                 )
             }
+            folderStorageManager?.saveProjectJson(enriched.metadata.id, json)
         }
         enriched
     }
@@ -499,6 +502,7 @@ class ProjectRepository(
                     documentJson = dbPayload
                 )
             )
+            folderStorageManager?.saveProjectJson(id, encoded)
         }
     }
 
@@ -540,6 +544,7 @@ class ProjectRepository(
                     documentJson = dbPayload
                 )
             )
+            folderStorageManager?.saveProjectJson(enriched.metadata.id, json)
             enriched
         }
     }
@@ -561,6 +566,7 @@ class ProjectRepository(
             deleteExternalDocFile(id, ".json")
             deleteExternalDocFile(id, ".rec.json")
             dao.deleteById(id)
+            folderStorageManager?.deleteProjectData(id)
         }
     }
 
@@ -614,6 +620,7 @@ class ProjectRepository(
                         )
                     )
                 }
+                folderStorageManager?.saveProjectJson(targetId, json)
             }
             enriched
         }

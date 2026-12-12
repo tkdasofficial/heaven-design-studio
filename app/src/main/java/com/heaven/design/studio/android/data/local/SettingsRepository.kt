@@ -57,7 +57,18 @@ class SettingsRepository(private val context: Context) {
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val USER_SKELETON_TEMPLATES = stringPreferencesKey("user_skeleton_templates")
         val USER_MATERIAL_TEMPLATES = stringPreferencesKey("user_material_templates")
+        val PROJECT_FOLDER_TREE_URI = stringPreferencesKey("project_folder_tree_uri")
+        val PROJECT_FOLDER_DISPLAY_NAME = stringPreferencesKey("project_folder_display_name")
+        val PROJECT_FOLDER_ONBOARDING_DISMISSED = booleanPreferencesKey("project_folder_onboarding_dismissed")
+        val PROJECT_FOLDER_REVOKED_DISMISSED = booleanPreferencesKey("project_folder_revoked_dismissed")
     }
+
+    data class StoredProjectFolderPrefs(
+        val treeUriString: String? = null,
+        val displayName: String? = null,
+        val onboardingDismissed: Boolean = false,
+        val revokedNoticeDismissed: Boolean = false
+    )
 
     private val cachedCapabilities: DeviceCapabilities by lazy {
         DeviceCapabilities.detect(context)
@@ -224,6 +235,50 @@ class SettingsRepository(private val context: Context) {
                 arr.put(ProjectJsonCodec.encodeMaterialTemplateJson(tpl))
             }
             p[Keys.USER_MATERIAL_TEMPLATES] = arr.toString()
+        }
+    }
+
+    val projectFolderPrefsFlow: Flow<StoredProjectFolderPrefs> = context.studioDataStore.data.map { p ->
+        StoredProjectFolderPrefs(
+            treeUriString = p[Keys.PROJECT_FOLDER_TREE_URI]?.takeIf { it.isNotBlank() },
+            displayName = p[Keys.PROJECT_FOLDER_DISPLAY_NAME]?.takeIf { it.isNotBlank() },
+            onboardingDismissed = p[Keys.PROJECT_FOLDER_ONBOARDING_DISMISSED] ?: false,
+            revokedNoticeDismissed = p[Keys.PROJECT_FOLDER_REVOKED_DISMISSED] ?: false
+        )
+    }
+
+    suspend fun saveProjectFolderPrefs(
+        treeUriString: String?,
+        displayName: String?,
+        onboardingDismissed: Boolean = true,
+        revokedNoticeDismissed: Boolean = false
+    ) {
+        context.studioDataStore.edit { p ->
+            if (treeUriString.isNullOrBlank()) {
+                p.remove(Keys.PROJECT_FOLDER_TREE_URI)
+                p.remove(Keys.PROJECT_FOLDER_DISPLAY_NAME)
+            } else {
+                p[Keys.PROJECT_FOLDER_TREE_URI] = treeUriString
+                if (!displayName.isNullOrBlank()) {
+                    p[Keys.PROJECT_FOLDER_DISPLAY_NAME] = displayName
+                } else {
+                    p.remove(Keys.PROJECT_FOLDER_DISPLAY_NAME)
+                }
+            }
+            p[Keys.PROJECT_FOLDER_ONBOARDING_DISMISSED] = onboardingDismissed
+            p[Keys.PROJECT_FOLDER_REVOKED_DISMISSED] = revokedNoticeDismissed
+        }
+    }
+
+    suspend fun setProjectFolderOnboardingDismissed(dismissed: Boolean) {
+        context.studioDataStore.edit { p ->
+            p[Keys.PROJECT_FOLDER_ONBOARDING_DISMISSED] = dismissed
+        }
+    }
+
+    suspend fun setProjectFolderRevokedDismissed(dismissed: Boolean) {
+        context.studioDataStore.edit { p ->
+            p[Keys.PROJECT_FOLDER_REVOKED_DISMISSED] = dismissed
         }
     }
 

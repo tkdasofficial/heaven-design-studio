@@ -113,8 +113,14 @@ data class ExportFlowUiState(
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = HeavenStudioDatabase.getInstance(application)
-    val projectRepository = ProjectRepository(db.projectDao(), storageDir = application.filesDir)
     val settingsRepository = SettingsRepository(application)
+    val folderStorageManager: ProjectFolderStorageManager = ProjectFolderStorageRegistry.getInstance(application)
+    val projectFolderInfo: StateFlow<ProjectFolderInfo> = folderStorageManager.folderInfo
+    val projectRepository = ProjectRepository(
+        dao = db.projectDao(),
+        storageDir = application.filesDir,
+        folderStorageManager = folderStorageManager
+    )
     private val creationPipeline = ProjectCreationPipeline(projectRepository)
     private val trimUnregister = MemoryTrimDispatcher.register { aggressive ->
         projectRepository.trimMemory(aggressive)
@@ -221,8 +227,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { DeviceCapabilities.detect(getApplication()) }
+            runCatching { folderStorageManager.initializeAndValidate() }
         }
         refreshRecoveryCandidates()
+    }
+
+    fun revalidateProjectFolder() {
+        viewModelScope.launch {
+            runCatching { folderStorageManager.revalidate() }
+        }
+    }
+
+    fun onProjectFolderSelected(treeUri: Uri?) {
+        viewModelScope.launch {
+            val info = folderStorageManager.onUserSelectedTreeUri(treeUri)
+            if (info.status == FolderAccessStatus.GRANTED) {
+                runCatching {
+                    val active = projectRepository.activeProjectsFlow.first()
+                    val archived = projectRepository.archivedProjectsFlow.first()
+                    folderStorageManager.syncExistingProjectsToFolder(
+                        projects = active + archived,
+                        appFilesDir = getApplication<Application>().filesDir
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissProjectFolderOnboarding() {
+        viewModelScope.launch {
+            folderStorageManager.dismissFirstLaunchPrompt()
+        }
+    }
+
+    fun dismissProjectFolderRevokedNotice() {
+        viewModelScope.launch {
+            folderStorageManager.dismissRevokedPrompt()
+        }
+    }
+
+    fun disconnectProjectFolder() {
+        viewModelScope.launch {
+            folderStorageManager.disconnectFolder()
+        }
     }
 
     fun refreshRecoveryCandidates() {
@@ -626,7 +673,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             candidate = item.candidate,
                             payload = item.payload,
                             replaceExistingId = replaceId,
-                            repository = projectRepository
+                            repository = projectRepository,
+                            folderStorageManager = folderStorageManager
                         )
                     }
                     lastImported = imported
