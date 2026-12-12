@@ -12,29 +12,10 @@
 #   public *;
 #}
 
-# Keep line numbers for diagnostics
--keepattributes SourceFile,LineNumberTable
--renamesourcefileattribute SourceFile
+# Uncomment this to preserve the line number information for
+# debugging stack traces.
+#-keepattributes SourceFile,LineNumberTable
 
-# Keep all JNI native methods and NativeRendererBridge exact signatures
--keepclasseswithmembernames,includedescriptorclasses class * {
-    native <methods>;
-}
--keep class com.heaven.design.studio.android.engine3d.NativeRendererBridge { *; }
-
-# Keep Room database, entities, and DAOs
--keep class com.heaven.design.studio.android.data.local.HeavenStudioDatabase { *; }
--keep class com.heaven.design.studio.android.data.local.HeavenStudioDatabase_Impl { *; }
--keep class com.heaven.design.studio.android.data.local.ProjectEntity { *; }
--keep class com.heaven.design.studio.android.data.local.ProjectDao { *; }
--keep class * extends androidx.room.RoomDatabase
--keepclassmembers class * {
-    @androidx.room.* <methods>;
-}
-
-# Keep domain enums used with JSON name()/valueOf serialization
--keep enum com.heaven.design.studio.android.domain.model.** { *; }
--keep enum com.heaven.design.studio.android.io.** { *; }
-
--dontwarn javax.annotation.**
--dontwarn org.slf4j.**
+# If you keep the line number information, uncomment this to
+# hide the original source file name.
+#-renamesourcefileattribute SourceFile
