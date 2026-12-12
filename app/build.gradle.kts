@@ -55,7 +55,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -166,16 +167,18 @@ tasks.register<Copy>("copyDebugApkToOutputs") {
 
 tasks.register<Copy>("copyReleaseApkToOutputs") {
   dependsOn("assembleRelease")
+  outputs.upToDateWhen { false }
   from(layout.buildDirectory.dir("outputs/apk/release")) {
-    include("*.apk", "output-metadata.json")
+    include("*.apk", "output-metadata.json", "baselineProfiles/**")
   }
   into(rootProject.layout.projectDirectory.dir("outputs/release"))
 }
 
 tasks.register<Copy>("syncReleaseApkToOutputs") {
   mustRunAfter("assembleRelease")
+  outputs.upToDateWhen { false }
   from(layout.buildDirectory.dir("outputs/apk/release")) {
-    include("*.apk", "output-metadata.json")
+    include("*.apk", "output-metadata.json", "baselineProfiles/**")
   }
   into(rootProject.layout.projectDirectory.dir("outputs/release"))
 }
